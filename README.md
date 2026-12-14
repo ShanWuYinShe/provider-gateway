@@ -1,0 +1,184 @@
+# provider-gateway
+
+把三家已有渠道统一成一个标准 API 服务，让任意 harness（Claude Code、Codex、Cline、Continue、Aider、OpenAI SDK 等）都能用，不再局限于 DSH：
+
+- **DeepSeek 官方 API**（`DEEPSEEK_API_KEY`）：`deepseek-flash`、`deepseek-v4-pro`，OpenAI 兼容端点直连。
+- **OpenCode Go**（`OPENCODE_GO_API_KEY`，回退 `OPENCODE_API_KEY`）：31 个文本模型，按各模型原生 wire（Anthropic / OpenAI Chat / OpenAI Responses）直连；`gemini-4-argon` 走网关 OpenAI 入口（官方文档说明网关自带协议转换）。
+- **WorkBuddy 国内版 / 国际版**（`workbuddy` / `workbuddy-ai`）：复用本机 WorkBuddy 桌面 App 的登录态，自动读取桌面凭据、解密 `$wbEncrypted` 信封、刷新 token、拉取模型目录，聊天走官方 OpenAI 形 `/v2/chat/completions` 并补齐渠道校验头。
+
+命令行核心纯 Go 标准库实现，零第三方依赖；桌面版（`desktop/`，独立 `go.mod`）额外依赖 Wails v2。
+
+## 对外接口
+
+| 端点 | 说明 |
+| --- | --- |
+| `GET /v1/models` | 模型列表（`provider/model` 全名）。带 `anthropic-version` 头时返回 Anthropic 目录形 |
+| `GET /v1/models/{provider}/{model}` | 单个模型 |
+| `POST /v1/chat/completions` | OpenAI Chat Completions（流式/非流式） |
+| `POST /v1/messages` | Anthropic Messages（流式/非流式），Claude Code 的 `ANTHROPIC_BASE_URL` 指到网关根即可 |
+| `POST /v1/messages/count_tokens` | Anthropic 计数端点（本地估算，Claude Code 等客户端的上下文预算兜底） |
+| `POST /v1/responses` | OpenAI Responses（流式/非流式），供 Codex 等 responses 客户端使用 |
+| `GET /healthz` | 健康检查 |
+
+所有模型共用同一个 API URL，网关只做中转与协议转换：请求体里的 `model` 填 `provider/model` 全名（或无歧义的裸名）即路由到对应渠道。harness 只需配置一次 base URL（`http://127.0.0.1:11435/v1`），切换模型改请求里的 `model` 字段即可。
+
+三种入站格式任意组合都能调任意模型：同格式时请求原样透传（只改写 `model` 与鉴权头，最大限度保留 `reasoning_content`、缓存标记、签名思考块等上游细节）；跨格式时网关做请求/响应/流式事件翻译。
+
+协议选路原则：**真实上游支持客户端所用的协议时就同协议直转**（只改写 `model` 与鉴权头，最大限度保留思考签名、缓存标记、工具字段等原生细节）；**上游不支持时才由网关翻译**（请求/响应/流式事件）。每个模型在注册表里声明自己真实支持的协议集：
+
+| 渠道 | 上游支持的协议 | 不支持时的处理 |
+| --- | --- | --- |
+| DeepSeek 官方 | OpenAI Chat、Anthropic、Responses（三端点齐全；Responses 为官方面向 Codex 新增） | 三种入站均可直转 |
+| OpenCode Go | OpenAI Chat、Anthropic、Responses（三协议网关，控制台自带转换） | 三种入站均可直转 |
+| WorkBuddy 国内/国际 | 仅 OpenAI Chat 形（`/v2/chat/completions`，强制流式） | Anthropic / Responses 入站 → 网关翻译并聚合流式。国内版网关另有 `/v1/messages`、`/responses` 路由注册痕迹，但 2026-12-14 带真实凭据与渠道头实测仍返回 500，不可用于个人账号模型，故不计入支持集 |
+
+桌面版里每个模型行会以「直通: OpenAI·Anthropic…」徽标标出它的支持协议集。
+
+## 模型命名与路由
+
+模型名统一为 `provider/model`，例如：
+
+- `deepseek/deepseek-flash`
+- `opencode-go/deepseek-v4.1-flash`、`opencode-go/claude-haiku-5-5`、`opencode-go/gpt-5.6-luna`
+- `workbuddy/hy3-x`、`workbuddy-ai/gpt-5.6-luna`
+
+裸模型名（如 `deepseek-flash`）在无歧义时也能解析；歧义时报错并列出候选全名。配置里的 `aliases` 可加自定义别名。
+
+## 快速开始
+
+```bash
+cd provider-gateway
+export DEEPSEEK_API_KEY=...          # 用 DeepSeek 官方渠道时
+export OPENCODE_GO_API_KEY=...       # 用 OpenCode Go 时
+# WorkBuddy 渠道无需 key：先在本机登录 WorkBuddy 桌面 App 即可
+go build -o provider-gateway ./cmd/gateway
+./provider-gateway -config config.example.json   # 或不带 -config 走默认渠道
+```
+
+默认监听 `127.0.0.1:11435`。不设网关 API key 时本机任何进程都能调用（耗你的上游额度）；需要时设置 `GATEWAY_API_KEY` 或在配置里填 `apiKey`，客户端带 `Authorization: Bearer <key>` 或 `x-api-key: <key>`。
+
+冒烟：
+
+```bash
+curl http://127.0.0.1:11435/v1/models
+curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/json' -d '{
+  "model": "deepseek/deepseek-flash",
+  "messages": [{"role": "user", "content": "hi"}]
+}'
+```
+
+## 配置
+
+见 `config.example.json`。要点：
+
+| 字段 | 说明 |
+| --- | --- |
+| `listen` | 监听地址，默认 `127.0.0.1:11435`（也可用 `-listen` 或 `GATEWAY_LISTEN`） |
+| `apiKey` | 网关自身密钥，空=不校验（也可用 `GATEWAY_API_KEY`） |
+| `providers.<name>.type` | `deepseek` / `opencode-go` / `workbuddy` |
+| `providers.<name>.apiKeyEnv` | 上游密钥的环境变量名（`apiKey` 字段可直接填值或 `${ENV}` 展开） |
+| `providers.<name>.enabled` | 是否启用该渠道（不启用则其模型不可见、也不会去读凭据） |
+| `providers.<name>.models` | 仅激活列表内的模型 id（裸 id）；缺省/`null`=全部激活，`[]`=全部停用。桌面版里逐个勾选即写这个字段 |
+| `providers.workbuddy*.authFile` | 显式指定 WorkBuddy 桌面凭据文件（默认自动探测 `~/Library/Application Support/CodeBuddyExtension/Data/Public/auth/` 下对应文件；环境变量 `WORKBUDDY_AUTH_FILE` / `WORKBUDDY_AI_AUTH_FILE` 亦可） |
+| `providers.workbuddy*.electronBin` | Electron 解密助手路径（默认自动定位桌面 App；环境变量 `WORKBUDDY_ELECTRON_BIN` / `WORKBUDDY_AI_ELECTRON_BIN` 亦可） |
+| `aliases` | 模型别名映射 |
+
+网关会在 `~/.provider-gateway/`（可用 `PROVIDER_GATEWAY_HOME` 改）维护 WorkBuddy 的刷新后凭据副本（0600）与模型目录缓存；桌面端凭据文件只读、永不写回。
+
+## 接入各 harness
+
+### Claude Code（Anthropic 入口）
+
+```bash
+export ANTHROPIC_BASE_URL=http://127.0.0.1:11435
+export ANTHROPIC_API_KEY=<网关key，没有就随便填一个非空值>
+export ANTHROPIC_MODEL=workbuddy/hy3-x
+```
+
+### Codex（Responses 入口）
+
+在 Codex 配置（`~/.codex/config.toml`）里加：
+
+```toml
+model = "opencode-go/gpt-5.6-luna"
+model_provider = "provider-gateway"
+
+[model_providers.provider-gateway]
+name = "Provider Gateway"
+base_url = "http://127.0.0.1:11435/v1"
+wire_api = "responses"
+env_key = "PROVIDER_GATEWAY_API_KEY"
+```
+
+### 其他 OpenAI 兼容客户端（Cline / Continue / Aider / SDK）
+
+- base URL：`http://127.0.0.1:11435/v1`
+- API key：网关 key（或任意非空值，前提是网关未设 `apiKey`）
+- model：任意 `provider/model` 全名
+
+## WorkBuddy 渠道说明
+
+- 前置条件：本机安装并登录 WorkBuddy（国内版）与/或 WorkBuddy AI（国际版）桌面 App。两版共用同一套上游 wire，仅基址、目录端点与凭据文件不同，分别以 `workbuddy`、`workbuddy-ai` 两个渠道名出现。
+- WorkBuddy 5.6+ 桌面端把 `accessToken` / `refreshToken` 以 `$wbEncrypted` 信封（AES-256-GCM + 认证上下文 AAD）加密落盘。网关按 dsh-any-connect 插件实测的协议，以 `ELECTRON_RUN_AS_NODE=1 <桌面App Electron> -e <helper脚本>` 子进程取出 at-rest 密钥后在内存解密，不启动 GUI。
+- 上游强制流式、拒绝非流式：网关对客户端的非流式请求在回程聚合 SSE 分片；`developer` 角色自动改写为 `system`，`tool_choice` 归一为上游要求的字符串形，`reasoning_effort: off` 在不能关闭思考的模型上自动补默认档位，国际版缺 system 首消息时自动插入占位 system。
+- 模型目录启动时先用本地缓存（网关自有缓存，或同机 dsh-any-connect 插件的目录缓存），随后后台拉取上游目录刷新，之后每 30 分钟刷新一次；拉取失败保留旧目录。离线且无缓存时回退插件实测的静态名单。
+- token 过期前 5 分钟自动刷新（单飞合并），新凭据只写网关自己的状态文件。
+
+## 转换与已知限制
+
+- 跨格式翻译覆盖：消息（文本/图片/工具调用与结果）、工具定义与 `tool_choice`、推理档位（`reasoning_effort` ↔ Anthropic `thinking` 预算 ↔ Responses `reasoning.effort`）、`max_tokens` / `stop`、三方流式事件互转、usage 汇总。
+- 结构化输出跨格式有翻译：Responses `text.format` ↔ Chat `response_format` ↔ Anthropic `output_config.format`；Chat 的 `json_object` 转 Anthropic 无等价写法，会被丢弃。
+- 翻译路径下历史消息里的思考文本在【转入 Anthropic】时会丢弃未签名思考块（Anthropic 对签名有校验），文本与工具调用不受影响；同格式透传不受此限制。
+- Responses 入站为无状态翻译：`previous_response_id` 不会带回服务端历史（客户端每轮发送完整 `input` 即可正常工作）。原生 Responses 模型同格式透传时不受影响。
+- OpenCode Go 的决策（system-one）与 embedding 模型不在聊天目录内，未收录。
+- WorkBuddy 上游流式分片里的思考字段名插件仓内无实测证据，网关按 OpenAI 兼容惯例识别 `reasoning_content` / `reasoning` 增量字段。
+
+## 安全与风险提示
+
+- 默认只监听回环地址；若把 `listen` 改到非回环地址，务必同时设置网关密钥。
+- `GET /healthz` 豁免鉴权（响应仅含状态与计数），其余端点均校验网关密钥。
+- 上游密钥只从环境变量/配置读取，不落日志；WorkBuddy 凭据副本以 0600 保存于网关状态目录。
+- WorkBuddy 通道复用桌面 App 登录态、模拟官方客户端请求头，属于对上游客户端通道的使用，可能违反上游服务条款并存在限流/封禁风险；只使用你本人合法拥有的账号。协议细节与免责口径源自 dsh-any-connect 插件（`~/work/dsh-plugins/packages/dsh-any-connect`，MIT），本程序为独立 Go 复刻。
+
+## 桌面版（Wails）
+
+`desktop/` 下是 Wails v2 桌面应用（与命令行版共用同一套核心：配置、注册表、三家适配、翻译与 HTTP 服务）。界面里可以按 provider 逐个勾选要激活的模型、整渠道启停、修改监听地址与网关密钥、启动/停止网关、刷新 WorkBuddy 目录并检查桌面登录态；每个模型行可一键复制模型名（填到 harness 的 model 配置即可，全部模型共用页眉显示的同一个 API URL）。所有改动自动写入配置文件（默认 `~/.provider-gateway/config.json`，与命令行版 `-config` 可指同一文件）。
+
+构建（前端为纯静态文件，无需 Node 构建步骤）：
+
+```bash
+# 一次性安装 Wails CLI（本机已装 v2.15.0 时可跳过）
+go install github.com/wailsapp/wails/v2/cmd/wails@latest
+
+cd desktop
+wails build
+# 若自签名因 resource fork 失败（sandbox 下常见），清理后手动签名：
+xattr -cr build/bin/provider-gateway.app
+codesign --force --deep --sign - build/bin/provider-gateway.app
+open build/bin/provider-gateway.app
+```
+
+## 开发
+
+```bash
+go vet ./...
+go test ./...
+go build -o provider-gateway ./cmd/gateway
+# 发布构建注入版本：
+go build -ldflags "-X main.version=v0.2.0" -o provider-gateway ./cmd/gateway
+./provider-gateway -version
+```
+
+桌面端是独立 Go 模块（`desktop/go.mod`，通过 `replace` 引用根模块），校验桌面端需在 `desktop/` 下另跑 `go vet ./... && go test ./...`；根模块的 `./...` 不含桌面端。CI 分两个 job 分别覆盖根模块（Ubuntu）与桌面端（macOS）。
+
+结构：`cmd/gateway` 入口；`internal/config` 配置；`internal/registry` 模型注册与路由；`internal/providers` 三家渠道（WorkBuddy 的凭据/解密/目录/整形分别在 `wb_auth.go`、`wb_token.go`、`wb_catalog.go`、`wb_prepare.go`）；`internal/translate` 跨格式翻译与流式转换；`internal/server` HTTP 服务与分发；`internal/upstream` 上游客户端；`scripts/refresh-opencode-go-models.py` OpenCode Go 目录刷新脚本。
+
+### OpenCode Go 目录刷新
+
+`internal/providers/opencodego_models.go` 是静态生成文件（数据源为 pi-ai 内置目录 `opencode-go.json`，当前为 pi-ai@1.9.0 快照）。上游模型增减或单个模型调用 404 时，准备好新版 pi-ai 的 `opencode-go.json`，先校验再生成：
+
+```bash
+python3 scripts/refresh-opencode-go-models.py --source <opencode-go.json 路径> --source-label "pi-ai@<新版本> opencode-go.json" --check
+python3 scripts/refresh-opencode-go-models.py --source <opencode-go.json 路径> --source-label "pi-ai@<新版本> opencode-go.json"
+go test ./internal/providers/...
+```

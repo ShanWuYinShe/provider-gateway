@@ -1,0 +1,14 @@
+# 构建产物
+/provider-gateway
+desktop/build/bin/
+*.test
+coverage.out
+
+# 本机运行配置与凭据状态（切勿提交）
+/config.json
+.provider-gateway/
+
+.DS_Store
+.agents/worktrees/
+
+.workwork/

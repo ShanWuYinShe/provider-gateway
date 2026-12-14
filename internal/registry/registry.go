@@ -1,0 +1,164 @@
+package registry
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"sort"
+	"sync"
+)
+
+// Format 是上游 wire 格式。
+type Format string
+
+const (
+	FormatOpenAI    Format = "openai"    // POST {base}/chat/completions
+	FormatAnthropic Format = "anthropic" // POST {base}/v1/messages
+	FormatResponses Format = "responses" // POST {base}/responses
+)
+
+// Model 是一个可路由的模型条目。
+type Model struct {
+	Provider      string            // 渠道名，如 deepseek
+	ID            string            // 上游模型 id，如 deepseek-flash
+	Format        Format            // 首选（原生）上游格式
+	BaseURL       string            // Format 对应的上游 base（已含版本段，如 .../openai/v1 或 https://api.deepseek.com）
+	AltBase       map[Format]string // 额外被真实上游支持的格式 -> 该格式的 base（不含路径后缀）；支持则同协议直转
+	ContextWindow int
+	MaxTokens     int
+	Input         []string // text / image
+	Reasoning     bool
+}
+
+func (m *Model) PublicID() string { return m.Provider + "/" + m.ID }
+
+// Supports 判断真实上游是否支持以该格式直接接入。
+func (m *Model) Supports(f Format) bool {
+	if f == m.Format {
+		return true
+	}
+	_, ok := m.AltBase[f]
+	return ok
+}
+
+// BaseFor 返回某格式的 base 与是否支持。
+func (m *Model) BaseFor(f Format) (string, bool) {
+	if f == m.Format {
+		return m.BaseURL, true
+	}
+	base, ok := m.AltBase[f]
+	return base, ok
+}
+
+// SupportedFormats 返回全部支持格式（原生 + 额外），按 openai/anthropic/responses 的固定顺序。
+func (m *Model) SupportedFormats() []Format {
+	order := []Format{FormatOpenAI, FormatAnthropic, FormatResponses}
+	var out []Format
+	for _, f := range order {
+		if m.Supports(f) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+type Registry struct {
+	mu       sync.RWMutex
+	byPublic map[string]*Model
+	byBare   map[string][]*Model
+	aliases  map[string]string
+	models   []*Model
+}
+
+func New(aliases map[string]string) *Registry {
+	r := &Registry{byPublic: map[string]*Model{}, byBare: map[string][]*Model{}, aliases: aliases}
+	if r.aliases == nil {
+		r.aliases = map[string]string{}
+	}
+	return r
+}
+
+func (r *Registry) Add(m Model) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.addLocked(m)
+}
+
+func (r *Registry) addLocked(m Model) {
+	mm := m
+	r.models = append(r.models, &mm)
+	r.byPublic[mm.PublicID()] = &mm
+	r.byBare[mm.ID] = append(r.byBare[mm.ID], &mm)
+}
+
+// ReplaceProvider 用新列表替换某渠道的全部模型（目录刷新用），返回是否有变化。
+func (r *Registry) ReplaceProvider(provider string, models []Model) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var old []Model
+	kept := make([]*Model, 0, len(r.models))
+	for _, m := range r.models {
+		if m.Provider != provider {
+			kept = append(kept, m)
+		} else {
+			old = append(old, *m)
+		}
+	}
+	changed := len(old) != len(models)
+	if !changed {
+		for i := range old {
+			if !modelEqual(old[i], models[i]) {
+				changed = true
+				break
+			}
+		}
+	}
+	r.models = kept
+	r.byPublic = map[string]*Model{}
+	r.byBare = map[string][]*Model{}
+	for _, m := range r.models {
+		r.byPublic[m.PublicID()] = m
+		r.byBare[m.ID] = append(r.byBare[m.ID], m)
+	}
+	for _, m := range models {
+		r.addLocked(m)
+	}
+	return changed
+}
+
+func modelEqual(a, b Model) bool {
+	return a.Provider == b.Provider && a.ID == b.ID && a.Format == b.Format &&
+		a.BaseURL == b.BaseURL && maps.Equal(a.AltBase, b.AltBase) &&
+		a.ContextWindow == b.ContextWindow && a.MaxTokens == b.MaxTokens &&
+		slices.Equal(a.Input, b.Input) && a.Reasoning == b.Reasoning
+}
+
+func (r *Registry) Models() []*Model {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := append([]*Model(nil), r.models...)
+	sort.Slice(out, func(i, j int) bool { return out[i].PublicID() < out[j].PublicID() })
+	return out
+}
+
+// Resolve 按别名、全名 provider/model、或唯一裸 id 解析模型。
+func (r *Registry) Resolve(name string) (*Model, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if target, ok := r.aliases[name]; ok {
+		name = target
+	}
+	if m, ok := r.byPublic[name]; ok {
+		return m, nil
+	}
+	if cands := r.byBare[name]; len(cands) == 1 {
+		return cands[0], nil
+	} else if len(cands) > 1 {
+		ids := make([]string, len(cands))
+		for i, c := range cands {
+			ids[i] = c.PublicID()
+		}
+		return nil, fmt.Errorf("model %q ambiguous, use full id: %v", name, ids)
+	}
+	return nil, fmt.Errorf("model %q not found", name)
+}

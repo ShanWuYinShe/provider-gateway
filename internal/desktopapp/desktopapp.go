@@ -1,0 +1,430 @@
+package desktopapp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"providergateway/internal/config"
+	"providergateway/internal/providers"
+	"providergateway/internal/registry"
+	"providergateway/internal/server"
+)
+
+// App 是桌面端的应用核心（与 Wails 框架解耦，便于测试）。
+type App struct {
+	mu          sync.Mutex
+	cfg         *config.Config
+	cfgPath     string
+	reg         *registry.Registry
+	runtimes    map[string]*providers.Runtime
+	httpServer  *http.Server
+	running     bool
+	serveErr    error
+	catalogErrs map[string]string
+}
+
+func DefaultConfigPath() string {
+	if v := os.Getenv("PROVIDER_GATEWAY_HOME"); v != "" {
+		return filepath.Join(v, "config.json")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "config.json"
+	}
+	return filepath.Join(home, ".provider-gateway", "config.json")
+}
+
+func New(cfgPath string) (*App, error) {
+	if cfgPath == "" {
+		cfgPath = DefaultConfigPath()
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return nil, err
+	}
+	reg, runtimes, err := providers.Build(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &App{cfg: cfg, cfgPath: cfgPath, reg: reg, runtimes: runtimes, catalogErrs: map[string]string{}}, nil
+}
+
+type ModelView struct {
+	ID        string   `json:"id"`
+	PublicID  string   `json:"publicId"`
+	Context   int      `json:"contextWindow"`
+	MaxTokens int      `json:"maxTokens"`
+	Input     []string `json:"input"`
+	Reasoning bool     `json:"reasoning"`
+	Enabled   bool     `json:"enabled"`
+	Formats   []string `json:"formats"` // 上游真实支持的协议集（直通徽标用）
+}
+
+type ProviderView struct {
+	Name        string      `json:"name"`
+	Type        string      `json:"type"`
+	Enabled     bool        `json:"enabled"`
+	KeyEnvs     []string    `json:"keyEnvs"`
+	IsWorkBuddy bool        `json:"isWorkBuddy"`
+	CatalogErr  string      `json:"catalogErr"`
+	Models      []ModelView `json:"models"`
+}
+
+type State struct {
+	Listen        string         `json:"listen"`
+	DisplayBase   string         `json:"displayBase"`
+	ApiBase       string         `json:"apiBase"`
+	GatewayKeySet bool           `json:"gatewayKeySet"`
+	Running       bool           `json:"running"`
+	ServeErr      string         `json:"serveErr"`
+	ConfigPath    string         `json:"configPath"`
+	EnabledCount  int            `json:"enabledCount"`
+	TotalCount    int            `json:"totalCount"`
+	Providers     []ProviderView `json:"providers"`
+}
+
+func providerOrder(names []string) []string {
+	prio := map[string]int{"deepseek": 0, "opencode-go": 1, "workbuddy": 2, "workbuddy-ai": 3}
+	sort.Slice(names, func(i, j int) bool {
+		pi, oki := prio[names[i]]
+		pj, okj := prio[names[j]]
+		if oki && okj {
+			return pi < pj
+		}
+		if oki != okj {
+			return oki
+		}
+		return names[i] < names[j]
+	})
+	return names
+}
+
+func displayHost(listen string) string {
+	host := listen
+	if strings.HasPrefix(host, "0.0.0.0") {
+		host = "127.0.0.1" + strings.TrimPrefix(host, "0.0.0.0")
+	} else if strings.HasPrefix(host, ":") {
+		host = "127.0.0.1" + host
+	} else if strings.HasPrefix(host, "[::]") {
+		host = "127.0.0.1" + strings.TrimPrefix(host, "[::]")
+	}
+	return "http://" + host
+}
+
+func (a *App) GetState() State {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	base := displayHost(a.cfg.Listen)
+	names := make([]string, 0, len(a.runtimes))
+	for n := range a.runtimes {
+		names = append(names, n)
+	}
+	providerOrder(names)
+	st := State{
+		Listen: a.cfg.Listen, DisplayBase: base, ApiBase: base + "/v1", GatewayKeySet: a.cfg.APIKey != "",
+		Running: a.running, ConfigPath: a.cfgPath, EnabledCount: len(a.reg.Models()),
+	}
+	if a.serveErr != nil {
+		st.ServeErr = a.serveErr.Error()
+	}
+	for _, name := range names {
+		rt := a.runtimes[name]
+		pc := a.cfg.Providers[name]
+		pv := ProviderView{Name: name, Type: rt.Type, Enabled: pc.IsEnabled(), KeyEnvs: rt.KeyEnvs, IsWorkBuddy: rt.Type == "workbuddy", CatalogErr: a.catalogErrs[name]}
+		enabledSet := map[string]bool{}
+		allEnabled := pc.Models == nil
+		for _, id := range pc.Models {
+			enabledSet[id] = true
+		}
+		for _, m := range rt.AllModels() {
+			st.TotalCount++
+			pub := m.PublicID()
+			formats := make([]string, 0, 3)
+			for _, f := range m.SupportedFormats() {
+				formats = append(formats, string(f))
+			}
+			mv := ModelView{
+				ID: m.ID, PublicID: pub, Context: m.ContextWindow, MaxTokens: m.MaxTokens,
+				Input: m.Input, Reasoning: m.Reasoning, Enabled: allEnabled || enabledSet[m.ID],
+				Formats: formats,
+			}
+			pv.Models = append(pv.Models, mv)
+		}
+		st.Providers = append(st.Providers, pv)
+	}
+	return st
+}
+
+func (a *App) saveLocked() error {
+	dir := filepath.Dir(a.cfgPath)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(a.cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := a.cfgPath + ".tmp"
+	out := append(data, byte(10))
+	if err := os.WriteFile(tmp, out, 0600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, a.cfgPath)
+}
+
+func (a *App) syncProviderLocked(name string) {
+	rt := a.runtimes[name]
+	if rt == nil {
+		return
+	}
+	rt.Cfg = a.cfg.Providers[name]
+	a.reg.ReplaceProvider(name, rt.LiveModels())
+}
+
+func (a *App) SetListen(addr string) error {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return fmt.Errorf("listen address is empty")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if addr == a.cfg.Listen {
+		return a.saveLocked()
+	}
+	probe := *a.cfg
+	probe.Listen = addr
+	if err := probe.Validate(); err != nil {
+		return err
+	}
+	if !a.running {
+		a.cfg.Listen = addr
+		return a.saveLocked()
+	}
+	// 运行中改地址：先在新地址上绑好监听，失败则保持旧服务不动；成功后切换并停掉旧服务。
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("listen %s: %w", addr, err)
+	}
+	oldAddr := a.cfg.Listen
+	oldSrv := a.httpServer
+	a.cfg.Listen = addr
+	if err := a.saveLocked(); err != nil {
+		_ = listener.Close()
+		a.cfg.Listen = oldAddr
+		return err
+	}
+	srv := &http.Server{Addr: addr, Handler: server.New(a.cfg, a.reg, a.runtimes).Handler(), ReadHeaderTimeout: 30 * time.Second}
+	a.httpServer = srv
+	a.serveErr = nil
+	if oldSrv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = oldSrv.Shutdown(ctx)
+		cancel()
+	}
+	a.serveAsync(srv, listener)
+	return nil
+}
+
+func (a *App) SetGatewayAPIKey(key string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.cfg.APIKey = strings.TrimSpace(key)
+	return a.saveLocked()
+}
+
+func (a *App) SetProviderEnabled(name string, enabled bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	pc, ok := a.cfg.Providers[name]
+	if !ok {
+		return fmt.Errorf("unknown provider %q", name)
+	}
+	b := enabled
+	pc.Enabled = &b
+	a.cfg.Providers[name] = pc
+	if err := a.saveLocked(); err != nil {
+		return err
+	}
+	a.syncProviderLocked(name)
+	return nil
+}
+
+func (a *App) SetModelEnabled(provider, modelID string, enabled bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	rt, ok := a.runtimes[provider]
+	if !ok {
+		return fmt.Errorf("unknown provider %q", provider)
+	}
+	pc := a.cfg.Providers[provider]
+	all := rt.AllModels()
+	found := false
+	for _, m := range all {
+		if m.ID == modelID {
+			found = true
+		}
+	}
+	if !found {
+		return fmt.Errorf("unknown model %s/%s", provider, modelID)
+	}
+	var current []string
+	if pc.Models == nil {
+		for _, m := range all {
+			current = append(current, m.ID)
+		}
+	} else {
+		current = append([]string{}, pc.Models...)
+	}
+	has := false
+	for _, id := range current {
+		if id == modelID {
+			has = true
+		}
+	}
+	if enabled && !has {
+		current = append(current, modelID)
+	}
+	if !enabled && has {
+		next := make([]string, 0, len(current))
+		for _, id := range current {
+			if id != modelID {
+				next = append(next, id)
+			}
+		}
+		current = next
+	}
+	if current == nil {
+		current = []string{}
+	}
+	order := map[string]int{}
+	for i, m := range all {
+		order[m.ID] = i
+	}
+	sort.Slice(current, func(i, j int) bool { return order[current[i]] < order[current[j]] })
+	pc.Models = current
+	a.cfg.Providers[provider] = pc
+	if err := a.saveLocked(); err != nil {
+		return err
+	}
+	a.syncProviderLocked(provider)
+	return nil
+}
+
+func (a *App) SetAllModelsEnabled(provider string, enabled bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, ok := a.runtimes[provider]; !ok {
+		return fmt.Errorf("unknown provider %q", provider)
+	}
+	pc := a.cfg.Providers[provider]
+	if enabled {
+		pc.Models = nil
+	} else {
+		pc.Models = []string{}
+	}
+	a.cfg.Providers[provider] = pc
+	if err := a.saveLocked(); err != nil {
+		return err
+	}
+	a.syncProviderLocked(provider)
+	return nil
+}
+
+func (a *App) StartGateway() error {
+	a.mu.Lock()
+	if a.running {
+		addr := a.cfg.Listen
+		a.mu.Unlock()
+		return fmt.Errorf("gateway already running on %s", addr)
+	}
+	srv := &http.Server{Addr: a.cfg.Listen, Handler: server.New(a.cfg, a.reg, a.runtimes).Handler(), ReadHeaderTimeout: 30 * time.Second}
+	a.httpServer = srv
+	a.running = true
+	a.serveErr = nil
+	a.mu.Unlock()
+	a.serveAsync(srv, nil)
+	return nil
+}
+
+// serveAsync 在后台跑 HTTP 服务；仅当退出的是当前服务时才回写运行状态，
+// 避免改地址重绑后旧服务 goroutine 把新服务的状态冲掉。
+func (a *App) serveAsync(srv *http.Server, listener net.Listener) {
+	go func() {
+		var err error
+		if listener != nil {
+			err = srv.Serve(listener)
+		} else {
+			err = srv.ListenAndServe()
+		}
+		a.mu.Lock()
+		if a.httpServer == srv {
+			a.running = false
+			if err != nil && err != http.ErrServerClosed {
+				a.serveErr = err
+			}
+		}
+		a.mu.Unlock()
+	}()
+}
+
+func (a *App) StopGateway() error {
+	a.mu.Lock()
+	srv := a.httpServer
+	a.mu.Unlock()
+	if srv == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := srv.Shutdown(ctx)
+	a.mu.Lock()
+	a.httpServer = nil
+	a.running = false
+	a.mu.Unlock()
+	return err
+}
+
+func (a *App) IsRunning() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.running
+}
+
+func (a *App) RefreshCatalog(provider string) (int, error) {
+	a.mu.Lock()
+	rt, ok := a.runtimes[provider]
+	a.mu.Unlock()
+	if !ok {
+		return 0, fmt.Errorf("unknown provider %q", provider)
+	}
+	n, err := rt.RefreshCatalog()
+	a.mu.Lock()
+	if err != nil {
+		a.catalogErrs[provider] = err.Error()
+	} else {
+		delete(a.catalogErrs, provider)
+	}
+	a.mu.Unlock()
+	return n, err
+}
+
+func (a *App) CheckCredential(provider string) (string, error) {
+	a.mu.Lock()
+	rt, ok := a.runtimes[provider]
+	a.mu.Unlock()
+	if !ok {
+		return "", fmt.Errorf("unknown provider %q", provider)
+	}
+	return rt.CheckCredential()
+}
+
+func (a *App) Registry() *registry.Registry { return a.reg }

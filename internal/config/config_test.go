@@ -1,0 +1,110 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func clearGatewayEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("GATEWAY_LISTEN", "")
+	t.Setenv("GATEWAY_API_KEY", "")
+}
+
+func writeConfig(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestLoadMissingFileUsesDefaults(t *testing.T) {
+	clearGatewayEnv(t)
+	cfg, err := Load(filepath.Join(t.TempDir(), "absent.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Listen != "127.0.0.1:11435" {
+		t.Fatalf("listen = %q", cfg.Listen)
+	}
+	if len(cfg.Providers) != 4 {
+		t.Fatalf("providers = %d, want defaults", len(cfg.Providers))
+	}
+}
+
+func TestLoadOverlayMergesAndEnvOverrides(t *testing.T) {
+	clearGatewayEnv(t)
+	path := writeConfig(t, `{
+		"listen": "127.0.0.1:9999",
+		"apiKey": "${GW_TEST_KEY}",
+		"providers": {
+			"deepseek": {"baseUrl": "https://example.com/ds", "models": []},
+			"opencode-go": {"models": ["glm-5.3"]}
+		},
+		"aliases": {"flash": "deepseek/deepseek-flash"}
+	}`)
+	t.Setenv("GW_TEST_KEY", "secret-from-env")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.APIKey != "secret-from-env" {
+		t.Fatalf("apiKey = %q, want expanded env", cfg.APIKey)
+	}
+	if cfg.Providers["deepseek"].BaseURL != "https://example.com/ds" {
+		t.Fatalf("deepseek baseUrl = %q", cfg.Providers["deepseek"].BaseURL)
+	}
+	if cfg.Providers["deepseek"].Type != "deepseek" || cfg.Providers["deepseek"].APIKeyEnv != "DEEPSEEK_API_KEY" {
+		t.Fatalf("defaults lost on merge: %+v", cfg.Providers["deepseek"])
+	}
+	if got := cfg.Providers["deepseek"].Models; got == nil || len(got) != 0 {
+		t.Fatalf("empty models list must stay non-nil (all disabled), got %#v", got)
+	}
+	if got := cfg.Providers["opencode-go"].Models; len(got) != 1 || got[0] != "glm-5.3" {
+		t.Fatalf("opencode-go models = %v", got)
+	}
+	if cfg.Providers["workbuddy"].Models != nil {
+		t.Fatalf("unset models must stay nil (all enabled), got %#v", cfg.Providers["workbuddy"].Models)
+	}
+	if cfg.Aliases["flash"] != "deepseek/deepseek-flash" {
+		t.Fatalf("alias lost: %v", cfg.Aliases)
+	}
+	t.Setenv("GATEWAY_LISTEN", "127.0.0.1:8888")
+	t.Setenv("GATEWAY_API_KEY", "env-key")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Listen != "127.0.0.1:8888" || cfg.APIKey != "env-key" {
+		t.Fatalf("env override failed: listen=%q key=%q", cfg.Listen, cfg.APIKey)
+	}
+}
+
+func TestLoadRejectsUnknownProviderType(t *testing.T) {
+	clearGatewayEnv(t)
+	path := writeConfig(t, `{"providers": {"acme": {"type": "acme", "baseUrl": "https://example.com"}}}`)
+	_, err := Load(path)
+	if err == nil || !strings.Contains(err.Error(), "unknown type") {
+		t.Fatalf("unknown type must be rejected, err = %v", err)
+	}
+}
+
+func TestLoadRejectsInvalidListenAndBaseURL(t *testing.T) {
+	clearGatewayEnv(t)
+	path := writeConfig(t, `{"listen": "not-a-listen-addr"}`)
+	if _, err := Load(path); err == nil {
+		t.Fatal("invalid listen must be rejected")
+	}
+	path = writeConfig(t, `{"listen": "127.0.0.1:notaport"}`)
+	if _, err := Load(path); err == nil {
+		t.Fatal("non-numeric port must be rejected")
+	}
+	path = writeConfig(t, `{"providers": {"deepseek": {"baseUrl": "ftp://example.com"}}}`)
+	if _, err := Load(path); err == nil {
+		t.Fatal("non-http baseUrl must be rejected")
+	}
+}

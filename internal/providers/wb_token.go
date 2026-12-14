@@ -1,0 +1,489 @@
+package providers
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"providergateway/internal/upstream"
+)
+
+// wbHelperScript 与插件一致：向 Electron 要 at-rest 密钥（loggerGet 的私有绑定通道）。
+const wbHelperScript = "process.stdout.write(String(process._linkedBinding('electron_browser_workbuddy_storage').loggerGet()))"
+
+type cappedBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	if c.buf.Len() >= c.limit {
+		return len(p), nil
+	}
+	remain := c.limit - c.buf.Len()
+	if len(p) > remain {
+		_, _ = c.buf.Write(p[:remain])
+		return len(p), nil
+	}
+	return c.buf.Write(p)
+}
+
+func wbHelperEnv() []string {
+	allow := map[string]bool{"PATH": true, "HOME": true, "TMPDIR": true, "TEMP": true, "TMP": true, "LANG": true, "LC_ALL": true, "LC_CTYPE": true, "TZ": true, "USER": true, "LOGNAME": true, "SHELL": true, "SystemRoot": true, "windir": true}
+	var env []string
+	for _, kv := range os.Environ() {
+		idx := strings.Index(kv, "=")
+		if idx < 0 {
+			continue
+		}
+		if allow[kv[:idx]] {
+			env = append(env, kv)
+		}
+	}
+	return append(env, "ELECTRON_RUN_AS_NODE=1")
+}
+
+func (p *workBuddyProvider) atRestSecret() (string, error) {
+	p.secretMu.Lock()
+	defer p.secretMu.Unlock()
+	if p.secret != "" {
+		return p.secret, nil
+	}
+	bin, err := p.electronPath()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "-e", wbHelperScript)
+	cmd.Env = wbHelperEnv()
+	cmd.Stdin = nil
+	cmd.Stderr = io.Discard
+	out := &cappedBuffer{limit: 1 << 20}
+	cmd.Stdout = out
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("electron at-rest helper %s failed: %w", bin, err)
+	}
+	secret, err := parseAtRestPayload(out.buf.Bytes())
+	if err != nil {
+		return "", err
+	}
+	p.secret = secret
+	return secret, nil
+}
+
+func parseAtRestPayload(data []byte) (string, error) {
+	var payload struct {
+		Version         int    `json:"version"`
+		AtRestSecretKey string `json:"atRestSecretKey"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(data), &payload); err != nil {
+		return "", fmt.Errorf("parse at-rest helper output: %w", err)
+	}
+	if payload.Version != 1 {
+		return "", fmt.Errorf("at-rest helper payload version %d unsupported", payload.Version)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(payload.AtRestSecretKey)
+	if err != nil || len(decoded) != 32 {
+		return "", fmt.Errorf("at-rest secret is not canonical base64 of 32 bytes")
+	}
+	if base64.StdEncoding.EncodeToString(decoded) != payload.AtRestSecretKey {
+		return "", fmt.Errorf("at-rest secret is not canonical base64")
+	}
+	allZero := true
+	for _, b := range decoded {
+		if b != 0 {
+			allZero = false
+		}
+	}
+	if allZero {
+		return "", fmt.Errorf("at-rest secret is all zero")
+	}
+	return payload.AtRestSecretKey, nil
+}
+
+func (p *workBuddyProvider) electronPath() (string, error) {
+	if p.cfg.ElectronBin != "" {
+		b := expandHome(p.cfg.ElectronBin)
+		if isExecutableFile(b) {
+			return b, nil
+		}
+		return "", fmt.Errorf("configured electronBin %s is not executable", b)
+	}
+	if v := os.Getenv(p.electronEnvName()); v != "" {
+		b := expandHome(v)
+		if isExecutableFile(b) {
+			return b, nil
+		}
+		return "", fmt.Errorf("%s=%s is not executable", p.electronEnvName(), b)
+	}
+	var defaults []string
+	switch runtime.GOOS {
+	case "darwin":
+		app := "WorkBuddy.app"
+		if p.name == "workbuddy-ai" {
+			app = "WorkBuddy AI.app"
+		}
+		home, _ := os.UserHomeDir()
+		defaults = []string{
+			filepath.Join("/Applications", app, "Contents", "MacOS", "Electron"),
+			filepath.Join(home, "Applications", app, "Contents", "MacOS", "Electron"),
+		}
+	case "windows":
+		for _, base := range []string{os.Getenv("LOCALAPPDATA"), os.Getenv("ProgramFiles")} {
+			if base != "" {
+				defaults = append(defaults, filepath.Join(base, "Programs", "WorkBuddy", "WorkBuddy.exe"))
+				defaults = append(defaults, filepath.Join(base, "WorkBuddy", "WorkBuddy.exe"))
+			}
+		}
+	default:
+		for _, c := range []string{"workbuddy", "codebuddy", "WorkBuddy"} {
+			if path, err := exec.LookPath(c); err == nil {
+				defaults = append(defaults, path)
+			}
+		}
+	}
+	for _, d := range defaults {
+		if isExecutableFile(d) {
+			return d, nil
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		bundleID := "com.tencent.workbuddy.mac"
+		if p.name == "workbuddy-ai" {
+			bundleID = "com.workbuddy.workbuddy-ai"
+		}
+		if found, err := discoverElectronDarwin(bundleID); err == nil && found != "" {
+			return found, nil
+		}
+	}
+	return "", fmt.Errorf("workbuddy electron helper not found; install the WorkBuddy app or set %s", p.electronEnvName())
+}
+
+func isExecutableFile(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	return info.Mode()&0111 != 0
+}
+
+func discoverElectronDarwin(bundleID string) (string, error) {
+	query := "kMDItemCFBundleIdentifier == '" + bundleID + "'"
+	out, err := exec.Command("mdfind", query).Output()
+	if err != nil {
+		return "", fmt.Errorf("mdfind: %w", err)
+	}
+	seen := map[string]bool{}
+	var found []string
+	sep := string([]byte{10})
+	for _, line := range strings.Split(string(out), sep) {
+		app := strings.TrimSpace(line)
+		if app == "" || !strings.HasSuffix(app, ".app") {
+			continue
+		}
+		plistOut, perr := exec.Command("plutil", "-extract", "CFBundleIdentifier", "raw", filepath.Join(app, "Contents", "Info.plist")).Output()
+		if perr != nil || strings.TrimSpace(string(plistOut)) != bundleID {
+			continue
+		}
+		bin := filepath.Join(app, "Contents", "MacOS", "Electron")
+		if !isExecutableFile(bin) {
+			continue
+		}
+		real, rerr := filepath.EvalSymlinks(bin)
+		if rerr != nil {
+			real = bin
+		}
+		if !seen[real] {
+			seen[real] = true
+			found = append(found, real)
+		}
+	}
+	if len(found) == 1 {
+		return found[0], nil
+	}
+	if len(found) == 0 {
+		return "", fmt.Errorf("no app with bundle %s found via mdfind", bundleID)
+	}
+	return "", fmt.Errorf("multiple apps with bundle %s found via mdfind", bundleID)
+}
+
+func (p *workBuddyProvider) ownStatePath() string {
+	return filepath.Join(gatewayStateDir(), "auth-"+p.name+".json")
+}
+
+func credFromFlatMap(m map[string]any) *wbCredential {
+	if m == nil {
+		return nil
+	}
+	c := &wbCredential{
+		AccessToken:        strField(m, "accessToken"),
+		RefreshToken:       strField(m, "refreshToken"),
+		ExpiresAtMs:        normalizeExpiryMs(m, "expiresAt"),
+		RefreshExpiresAtMs: normalizeExpiryMs(m, "refreshExpiresAt"),
+		Domain:             strField(m, "domain"),
+		UID:                strField(m, "uid"),
+		EnterpriseID:       strField(m, "enterpriseId"),
+		Nickname:           strField(m, "nickname"),
+	}
+	if c.AccessToken == "" {
+		return nil
+	}
+	return c
+}
+
+func (p *workBuddyProvider) loadOwnCredential() *wbCredential {
+	data, err := os.ReadFile(p.ownStatePath())
+	if err != nil {
+		return nil
+	}
+	var m map[string]any
+	if json.Unmarshal(data, &m) != nil {
+		return nil
+	}
+	return credFromFlatMap(m)
+}
+
+func (p *workBuddyProvider) loadPluginCopyCredential() *wbCredential {
+	home, _ := os.UserHomeDir()
+	file := ".workbuddy-auth.json"
+	if p.name == "workbuddy-ai" {
+		file = ".workbuddy-ai-auth.json"
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".dsh", ".dsh-any-connect", file))
+	if err != nil {
+		return nil
+	}
+	var root map[string]any
+	if json.Unmarshal(data, &root) != nil {
+		return nil
+	}
+	if cred := credFromFlatMap(asStringMap(root["credential"])); cred != nil {
+		return cred
+	}
+	return credFromFlatMap(root)
+}
+
+func (p *workBuddyProvider) saveOwnCredential(c *wbCredential) {
+	dir := gatewayStateDir()
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return
+	}
+	doc := map[string]any{"accessToken": c.AccessToken, "refreshToken": c.RefreshToken, "expiresAt": c.ExpiresAtMs, "refreshExpiresAt": c.RefreshExpiresAtMs, "domain": c.Domain, "uid": c.UID, "enterpriseId": c.EnterpriseID, "nickname": c.Nickname}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		return
+	}
+	tmp := p.ownStatePath() + ".tmp"
+	if err := os.WriteFile(tmp, data, 0600); err != nil {
+		return
+	}
+	_ = os.Rename(tmp, p.ownStatePath())
+}
+
+// credential 解析并缓存有效凭据：桌面文件优先，自己保存的刷新结果在更新时胜出，最后回落插件副本。
+func (p *workBuddyProvider) credential() (*wbCredential, error) {
+	p.credMu.Lock()
+	defer p.credMu.Unlock()
+	if p.cred != nil {
+		return p.cred, nil
+	}
+	desk, deskErr := p.loadDesktopCredential()
+	own := p.loadOwnCredential()
+	pluginCopy := p.loadPluginCopyCredential()
+	var chosen *wbCredential
+	if desk != nil {
+		chosen = desk
+		for _, other := range []*wbCredential{own, pluginCopy} {
+			if other != nil && other.ExpiresAtMs > chosen.ExpiresAtMs && (other.UID == "" || chosen.UID == "" || other.UID == chosen.UID) {
+				chosen = other
+			}
+		}
+	} else if own != nil {
+		chosen = own
+	} else if pluginCopy != nil {
+		chosen = pluginCopy
+	}
+	if chosen == nil {
+		if deskErr != nil {
+			return nil, fmt.Errorf("workbuddy credential unavailable: %v", deskErr)
+		}
+		return nil, fmt.Errorf("workbuddy credential unavailable; sign in to the WorkBuddy app first")
+	}
+	expected := "cn"
+	if p.name == "workbuddy-ai" {
+		expected = "global"
+	}
+	if chosen.region() != expected {
+		return nil, fmt.Errorf("workbuddy credential domain %q does not match provider %s (expected region %s); sign in to the corresponding WorkBuddy app", chosen.Domain, p.name, expected)
+	}
+	p.cred = chosen
+	return chosen, nil
+}
+
+func (p *workBuddyProvider) cachedCredential() *wbCredential {
+	p.credMu.Lock()
+	defer p.credMu.Unlock()
+	return p.cred
+}
+
+// accessToken 返回仍有至少 5 分钟有效期的 accessToken，必要时先刷新（单飞 + 30 秒节流）。
+func (p *workBuddyProvider) accessToken() (string, error) {
+	cred, err := p.credential()
+	if err != nil {
+		return "", err
+	}
+	now := time.Now().UnixMilli()
+	if cred.validAt(now, 5*60*1000) {
+		return cred.AccessToken, nil
+	}
+	if cred.RefreshToken == "" {
+		if cred.AccessToken != "" {
+			return cred.AccessToken, nil
+		}
+		return "", fmt.Errorf("workbuddy: no access token; sign in to the WorkBuddy app first")
+	}
+	p.refreshMu.Lock()
+	defer p.refreshMu.Unlock()
+	cred = p.cachedCredential()
+	if cred == nil {
+		return "", fmt.Errorf("workbuddy credential disappeared during refresh")
+	}
+	now = time.Now().UnixMilli()
+	if cred.validAt(now, 5*60*1000) {
+		return cred.AccessToken, nil
+	}
+	if time.Since(p.lastRefresh) < 30*time.Second && cred.AccessToken != "" {
+		return cred.AccessToken, nil
+	}
+	c := *cred
+	if err := p.doRefresh(&c); err != nil {
+		return "", err
+	}
+	p.lastRefresh = time.Now()
+	p.credMu.Lock()
+	p.cred = &c
+	p.credMu.Unlock()
+	p.saveOwnCredential(&c)
+	return c.AccessToken, nil
+}
+
+func (p *workBuddyProvider) doRefresh(cred *wbCredential) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	url := p.chatBaseFor(cred) + "/v2/plugin/auth/token/refresh"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, nil)
+	if err != nil {
+		return err
+	}
+	for k, v := range p.commonHeaders(cred) {
+		httpReq.Header.Set(k, v)
+	}
+	httpReq.Header.Set("X-Refresh-Token", cred.RefreshToken)
+	httpReq.Header.Set("X-Auth-Refresh-Source", "workbuddy")
+	if cred.EnterpriseID != "" {
+		httpReq.Header.Set("X-Enterprise-Id", cred.EnterpriseID)
+	}
+	resp, err := upstream.Client.Do(httpReq)
+	if err != nil {
+		return fmt.Errorf("workbuddy token refresh transport: %w", err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	env, err := parseEnvelope(data)
+	if err != nil {
+		return fmt.Errorf("workbuddy token refresh: %w", err)
+	}
+	if resp.StatusCode != 200 || env.Code != 0 {
+		return fmt.Errorf("workbuddy token refresh failed (HTTP_%d): %s", resp.StatusCode, truncateStr(env.Msg, 160))
+	}
+	access := strField(env.Data, "accessToken")
+	if access == "" {
+		return fmt.Errorf("workbuddy token refresh returned no accessToken; sign in again in the WorkBuddy app")
+	}
+	cred.AccessToken = access
+	if rt := strField(env.Data, "refreshToken"); rt != "" {
+		cred.RefreshToken = rt
+	}
+	if secs, ok := numField(env.Data, "expiresIn"); ok && secs > 0 {
+		cred.ExpiresAtMs = time.Now().UnixMilli() + int64(secs)*1000
+	} else {
+		cred.ExpiresAtMs = time.Now().UnixMilli() + 10*60*1000
+	}
+	if d := strField(env.Data, "domain"); d != "" {
+		cred.Domain = d
+	}
+	return nil
+}
+
+func truncateStr(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+func (p *workBuddyProvider) chatBaseFor(cred *wbCredential) string {
+	if p.cfg.BaseURL != "" {
+		return strings.TrimRight(p.cfg.BaseURL, "/")
+	}
+	if cred != nil && cred.region() == "global" {
+		return wbGlobalBase
+	}
+	return wbCNChatBase
+}
+
+func (p *workBuddyProvider) billingBaseFor(cred *wbCredential) string {
+	if cred != nil && cred.region() == "global" {
+		return wbGlobalBase
+	}
+	return wbCNBillingBase
+}
+
+func (p *workBuddyProvider) commonHeaders(cred *wbCredential) map[string]string {
+	origin := p.billingBaseFor(cred)
+	return map[string]string{
+		"Accept":           "application/json, text/plain, */*",
+		"X-Requested-With": "XMLHttpRequest",
+		"Origin":           origin,
+		"Referer":          origin + "/",
+		"User-Agent":       wbClientUA,
+		"Content-Type":     "application/json",
+	}
+}
+
+type wbEnvelope struct {
+	Code int
+	Msg  string
+	Data map[string]any
+}
+
+func parseEnvelope(data []byte) (*wbEnvelope, error) {
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("non-JSON upstream document: %s", truncateStr(string(data), 160))
+	}
+	env := &wbEnvelope{Msg: strField(raw, "msg")}
+	if code, ok := numField(raw, "code"); ok {
+		env.Code = int(code)
+	}
+	if d := asStringMap(raw["data"]); d != nil {
+		env.Data = d
+	} else {
+		env.Data = map[string]any{}
+	}
+	return env, nil
+}

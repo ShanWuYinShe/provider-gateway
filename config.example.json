@@ -1,0 +1,29 @@
+{
+  "listen": "127.0.0.1:11435",
+  "apiKey": "",
+  "providers": {
+    "deepseek": {
+      "type": "deepseek",
+      "apiKeyEnv": "DEEPSEEK_API_KEY",
+      "baseUrl": "https://api.deepseek.com",
+      "enabled": true
+    },
+    "opencode-go": {
+      "type": "opencode-go",
+      "apiKeyEnv": "OPENCODE_GO_API_KEY",
+      "baseUrl": "https://opencode.ai/inference/go",
+      "enabled": true
+    },
+    "workbuddy": {
+      "type": "workbuddy",
+      "enabled": true
+    },
+    "workbuddy-ai": {
+      "type": "workbuddy",
+      "enabled": true
+    }
+  },
+  "aliases": {
+    "flash": "deepseek/deepseek-flash"
+  }
+}

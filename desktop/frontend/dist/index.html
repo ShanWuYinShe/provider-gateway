@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Provider Gateway</title>
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+<header class="toolbar">
+  <div class="brand">
+    <div class="logo">PG</div>
+    <div>
+      <div class="title">Provider Gateway</div>
+      <div class="subtitle" id="statsText">加载中…</div>
+    </div>
+  </div>
+  <div class="toolbar-controls">
+    <label class="field"><span>监听地址</span><input id="listenInput" type="text" spellcheck="false" /></label>
+    <button id="btnListen" class="btn">保存</button>
+    <label class="field"><span>网关密钥</span><input id="keyInput" type="password" autocomplete="off" /></label>
+    <button id="btnKey" class="btn">保存</button>
+    <label class="field grow"><span>搜索模型</span><input id="searchInput" type="text" placeholder="输入模型名过滤" spellcheck="false" /></label>
+    <span id="runPill" class="pill pill-off">未启动</span>
+    <button id="btnToggleGateway" class="btn btn-primary">启动网关</button>
+  </div>
+</header>
+<div id="serveErr" class="banner hidden"></div>
+<main id="providersEl" class="providers"></main>
+<footer class="footer" id="configPathText"></footer>
+<script src="/app.js"></script>
+</body>
+</html>

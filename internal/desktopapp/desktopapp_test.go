@@ -1,0 +1,250 @@
+package desktopapp
+
+import (
+	"encoding/json"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"providergateway/internal/config"
+)
+
+func setupApp(t *testing.T) (*App, string) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("PROVIDER_GATEWAY_HOME", filepath.Join(dir, "state"))
+	cfgPath := filepath.Join(dir, "config.json")
+	doc := map[string]any{
+		"listen": "127.0.0.1:11437",
+		"providers": map[string]any{
+			"deepseek":     map[string]any{"enabled": true},
+			"opencode-go":  map[string]any{"enabled": true},
+			"workbuddy":    map[string]any{"enabled": false},
+			"workbuddy-ai": map[string]any{"enabled": false},
+		},
+	}
+	data, _ := json.Marshal(doc)
+	if err := os.WriteFile(cfgPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app, err := New(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return app, cfgPath
+}
+
+func findProvider(t *testing.T, st State, name string) ProviderView {
+	t.Helper()
+	for _, p := range st.Providers {
+		if p.Name == name {
+			return p
+		}
+	}
+	t.Fatalf("provider %s missing in state", name)
+	return ProviderView{}
+}
+
+func TestModelToggleSyncsRegistryAndPersists(t *testing.T) {
+	app, cfgPath := setupApp(t)
+	st := app.GetState()
+	ds := findProvider(t, st, "deepseek")
+	if len(ds.Models) != 2 {
+		t.Fatalf("deepseek models = %d", len(ds.Models))
+	}
+	for _, m := range ds.Models {
+		if !m.Enabled {
+			t.Fatalf("model %s should start enabled", m.ID)
+		}
+		if m.PublicID == "" {
+			t.Fatalf("model %s missing public id", m.ID)
+		}
+	}
+	if err := app.SetModelEnabled("deepseek", "deepseek-flash", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.Registry().Resolve("deepseek/deepseek-flash"); err == nil {
+		t.Fatal("disabled model still resolvable")
+	}
+	if _, err := app.Registry().Resolve("deepseek/deepseek-v4-pro"); err != nil {
+		t.Fatalf("enabled model broken: %v", err)
+	}
+	ds = findProvider(t, app.GetState(), "deepseek")
+	for _, m := range ds.Models {
+		if m.ID == "deepseek-flash" && m.Enabled {
+			t.Fatal("state still shows flash enabled")
+		}
+	}
+	loaded, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if models := loaded.Providers["deepseek"].Models; len(models) != 1 || models[0] != "deepseek-v4-pro" {
+		t.Fatalf("persisted models = %v", models)
+	}
+	if err := app.SetModelEnabled("deepseek", "deepseek-flash", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.Registry().Resolve("deepseek/deepseek-flash"); err != nil {
+		t.Fatalf("re-enabled model not resolvable: %v", err)
+	}
+}
+
+func TestProviderAndAllToggle(t *testing.T) {
+	app, cfgPath := setupApp(t)
+	if err := app.SetAllModelsEnabled("opencode-go", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.Registry().Resolve("opencode-go/glm-5.3"); err == nil {
+		t.Fatal("all-disabled provider still resolvable")
+	}
+	loaded, _ := config.Load(cfgPath)
+	if got := loaded.Providers["opencode-go"].Models; got == nil || len(got) != 0 {
+		t.Fatalf("all-disabled must persist as empty non-nil list, got %#v", got)
+	}
+	if err := app.SetAllModelsEnabled("opencode-go", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.Registry().Resolve("opencode-go/glm-5.3"); err != nil {
+		t.Fatalf("re-enabled all broken: %v", err)
+	}
+	if err := app.SetProviderEnabled("deepseek", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.Registry().Resolve("deepseek/deepseek-flash"); err == nil {
+		t.Fatal("disabled provider still resolvable")
+	}
+	if err := app.SetProviderEnabled("deepseek", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.Registry().Resolve("deepseek/deepseek-flash"); err != nil {
+		t.Fatalf("re-enabled provider broken: %v", err)
+	}
+}
+
+func TestGatewayStartStop(t *testing.T) {
+	app, _ := setupApp(t)
+	if err := app.StartGateway(); err != nil {
+		t.Fatal(err)
+	}
+	defer app.StopGateway()
+	ok := false
+	for i := 0; i < 30; i++ {
+		resp, err := http.Get("http://127.0.0.1:11437/healthz")
+		if err == nil && resp.StatusCode == 200 {
+			resp.Body.Close()
+			ok = true
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !ok {
+		t.Fatal("gateway did not come up")
+	}
+	if err := app.StopGateway(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 30 && app.IsRunning(); i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if app.IsRunning() {
+		t.Fatal("gateway still running after stop")
+	}
+}
+
+func waitHealth(t *testing.T, addr string) {
+	t.Helper()
+	for i := 0; i < 50; i++ {
+		resp, err := http.Get("http://" + addr + "/healthz")
+		if err == nil && resp.StatusCode == 200 {
+			resp.Body.Close()
+			return
+		}
+		if resp != nil {
+			resp.Body.Close()
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("gateway not healthy on %s", addr)
+}
+
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+	return addr
+}
+
+func TestStateIncludesDirectFormats(t *testing.T) {
+	app, _ := setupApp(t)
+	st := app.GetState()
+	ds := findProvider(t, st, "deepseek")
+	if len(ds.Models) == 0 {
+		t.Fatal("no deepseek models in state")
+	}
+	want := map[string]bool{"openai": true, "anthropic": true, "responses": true}
+	for _, m := range ds.Models {
+		if len(m.Formats) != 3 {
+			t.Fatalf("model %s formats = %v, want 3 direct formats", m.ID, m.Formats)
+		}
+		for _, f := range m.Formats {
+			if !want[f] {
+				t.Fatalf("model %s unexpected format %q", m.ID, f)
+			}
+		}
+	}
+}
+
+func TestSetListenRebindsWhileRunning(t *testing.T) {
+	app, cfgPath := setupApp(t)
+	if err := app.StartGateway(); err != nil {
+		t.Fatal(err)
+	}
+	defer app.StopGateway()
+	waitHealth(t, "127.0.0.1:11437")
+	// 非法地址：应报错且旧服务不受影响。
+	if err := app.SetListen("127.0.0.1:notaport"); err == nil {
+		t.Fatal("invalid listen must be rejected")
+	}
+	waitHealth(t, "127.0.0.1:11437")
+	// 已被占用的地址：绑定失败，旧服务继续跑。
+	held, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	if err := app.SetListen(held.Addr().String()); err == nil {
+		t.Fatal("occupied listen must be rejected")
+	}
+	if got := app.GetState().Listen; got != "127.0.0.1:11437" {
+		t.Fatalf("listen changed after failed rebind: %q", got)
+	}
+	waitHealth(t, "127.0.0.1:11437")
+	// 合法新地址：自动重绑，旧地址关闭，新地址可达且已落盘。
+	newAddr := freeAddr(t)
+	if err := app.SetListen(newAddr); err != nil {
+		t.Fatalf("rebind: %v", err)
+	}
+	if !app.IsRunning() {
+		t.Fatal("gateway must still be running after rebind")
+	}
+	waitHealth(t, newAddr)
+	if resp, err := http.Get("http://127.0.0.1:11437/healthz"); err == nil {
+		resp.Body.Close()
+		t.Fatal("old listen address must be closed after rebind")
+	}
+	loaded, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Listen != newAddr {
+		t.Fatalf("persisted listen = %q, want %q", loaded.Listen, newAddr)
+	}
+}

@@ -1,0 +1,456 @@
+package providers
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"providergateway/internal/config"
+	"providergateway/internal/registry"
+	"providergateway/internal/upstream"
+)
+
+const (
+	wbCNChatBase                = "https://copilot.tencent.com"
+	wbCNBillingBase             = "https://www.codebuddy.cn"
+	wbGlobalBase                = "https://www.workbuddy.ai"
+	wbCLIVersion                = "2.63.2"
+	wbClientUA                  = "CLI/2.63.2 CodeBuddy/2.63.2"
+	wbInternationalSystemPrompt = "You are a helpful assistant."
+)
+
+var wbEffortOrder = []string{"low", "medium", "high", "xhigh", "max"}
+
+func wbEffortValid(s string) bool {
+	for _, e := range wbEffortOrder {
+		if e == s {
+			return true
+		}
+	}
+	return false
+}
+
+type wbModelMeta struct {
+	OnlyReasoning      bool
+	DefaultEffort      string
+	SupportedEfforts   []string
+	CanDisableThinking bool
+}
+
+// workBuddyProvider 负责 WorkBuddy 通道：桌面凭据、目录、渠道头与请求整形。
+// 协议细节对齐 dsh-any-connect 插件的 upstream-workbuddy 系列实现（见 README 出处）。
+type workBuddyProvider struct {
+	name        string
+	cfg         config.ProviderConfig
+	credMu      sync.Mutex
+	cred        *wbCredential
+	secretMu    sync.Mutex
+	secret      string
+	refreshMu   sync.Mutex
+	lastRefresh time.Time
+	catalogMu   sync.RWMutex
+	catalog     []registry.Model
+	meta        map[string]wbModelMeta
+	reg         *registry.Registry
+	enabledFn   func() bool
+	modelsFn    func() []string
+}
+
+func (p *workBuddyProvider) liveEnabled() bool {
+	if p.enabledFn != nil {
+		return p.enabledFn()
+	}
+	return p.cfg.IsEnabled()
+}
+
+func (p *workBuddyProvider) liveModels() []string {
+	if p.modelsFn != nil {
+		return p.modelsFn()
+	}
+	return p.cfg.Models
+}
+
+func newWorkBuddyProvider(name string, cfg config.ProviderConfig) (*workBuddyProvider, error) {
+	p := &workBuddyProvider{name: name, cfg: cfg, meta: map[string]wbModelMeta{}}
+	p.catalog = p.loadInitialCatalog()
+	return p, nil
+}
+
+func (p *workBuddyProvider) models() []registry.Model {
+	p.catalogMu.RLock()
+	defer p.catalogMu.RUnlock()
+	return append([]registry.Model(nil), p.catalog...)
+}
+
+func (p *workBuddyProvider) metaFor(modelID string) wbModelMeta {
+	p.catalogMu.RLock()
+	defer p.catalogMu.RUnlock()
+	return p.meta[modelID]
+}
+
+func (p *workBuddyProvider) variantBase() string {
+	if p.cfg.BaseURL != "" {
+		return strings.TrimRight(p.cfg.BaseURL, "/")
+	}
+	if p.name == "workbuddy-ai" {
+		return wbGlobalBase
+	}
+	return wbCNChatBase
+}
+
+func (p *workBuddyProvider) loadInitialCatalog() []registry.Model {
+	if models := p.loadOwnCatalogCache(); len(models) > 0 {
+		return models
+	}
+	if models := p.loadPluginCatalogCache(); len(models) > 0 {
+		return models
+	}
+	return p.staticFallbackModels()
+}
+
+func (p *workBuddyProvider) catalogCachePath() string {
+	return filepath.Join(gatewayStateDir(), "catalog-"+p.name+".json")
+}
+
+type wbCatalogCacheEntry struct {
+	ID            string      `json:"id"`
+	ContextWindow int         `json:"contextWindow"`
+	MaxTokens     int         `json:"maxTokens"`
+	Input         []string    `json:"input"`
+	Reasoning     bool        `json:"reasoning"`
+	BaseURL       string      `json:"baseUrl"`
+	Meta          wbModelMeta `json:"meta"`
+}
+
+func (p *workBuddyProvider) loadOwnCatalogCache() []registry.Model {
+	data, err := os.ReadFile(p.catalogCachePath())
+	if err != nil {
+		return nil
+	}
+	var doc struct {
+		Models []wbCatalogCacheEntry `json:"models"`
+	}
+	if json.Unmarshal(data, &doc) != nil {
+		return nil
+	}
+	var out []registry.Model
+	p.catalogMu.Lock()
+	defer p.catalogMu.Unlock()
+	for _, e := range doc.Models {
+		if e.ID == "" {
+			continue
+		}
+		base := e.BaseURL
+		if base == "" {
+			base = p.variantBase() + "/v2"
+		}
+		out = append(out, registry.Model{Provider: p.name, ID: e.ID, Format: registry.FormatOpenAI, BaseURL: base, ContextWindow: e.ContextWindow, MaxTokens: e.MaxTokens, Input: e.Input, Reasoning: e.Reasoning})
+		p.meta[e.ID] = e.Meta
+	}
+	return out
+}
+
+// loadPluginCatalogCache 读取 dsh-any-connect 插件的目录缓存（同机复用，取 fetchedAtMs 最新条目）。
+func (p *workBuddyProvider) loadPluginCatalogCache() []registry.Model {
+	home, _ := os.UserHomeDir()
+	file := "workbuddy-catalog.json"
+	if p.name == "workbuddy-ai" {
+		file = "workbuddy-ai-catalog.json"
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".dsh", "cache", "dsh-any-connect", file))
+	if err != nil {
+		return nil
+	}
+	var doc struct {
+		Entries map[string]struct {
+			FetchedAtMs int64            `json:"fetchedAtMs"`
+			Models      []map[string]any `json:"models"`
+		} `json:"entries"`
+	}
+	if json.Unmarshal(data, &doc) != nil {
+		return nil
+	}
+	var best []map[string]any
+	var bestAt int64 = -1
+	for _, e := range doc.Entries {
+		if e.FetchedAtMs > bestAt {
+			bestAt = e.FetchedAtMs
+			best = e.Models
+		}
+	}
+	if len(best) == 0 {
+		return nil
+	}
+	var out []registry.Model
+	p.catalogMu.Lock()
+	defer p.catalogMu.Unlock()
+	for _, row := range best {
+		id := strField(row, "id")
+		if id == "" {
+			continue
+		}
+		ctxW, _ := numField(row, "contextWindow")
+		maxT, _ := numField(row, "maxTokens")
+		input := []string{"text"}
+		if row["supportsImages"] == true {
+			input = []string{"text", "image"}
+		}
+		reasoning := false
+		meta := wbModelMeta{}
+		if rm := asStringMap(row["reasoning"]); rm != nil {
+			reasoning = rm["supports"] == true
+			meta.OnlyReasoning = rm["onlyReasoning"] == true
+			meta.DefaultEffort = strField(rm, "defaultEffort")
+			meta.CanDisableThinking = rm["canDisableThinking"] == true
+			if arr, ok := rm["supportedEfforts"].([]any); ok {
+				for _, v := range arr {
+					if s, ok := v.(string); ok && wbEffortValid(s) {
+						meta.SupportedEfforts = append(meta.SupportedEfforts, s)
+					}
+				}
+			}
+		}
+		out = append(out, registry.Model{Provider: p.name, ID: id, Format: registry.FormatOpenAI, BaseURL: p.variantBase() + "/v2", ContextWindow: int(ctxW), MaxTokens: int(maxT), Input: input, Reasoning: reasoning})
+		p.meta[id] = meta
+	}
+	return out
+}
+
+func (p *workBuddyProvider) saveOwnCatalogCache(models []registry.Model) {
+	dir := gatewayStateDir()
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return
+	}
+	p.catalogMu.RLock()
+	entries := make([]wbCatalogCacheEntry, 0, len(models))
+	for _, m := range models {
+		entries = append(entries, wbCatalogCacheEntry{ID: m.ID, ContextWindow: m.ContextWindow, MaxTokens: m.MaxTokens, Input: m.Input, Reasoning: m.Reasoning, BaseURL: m.BaseURL, Meta: p.meta[m.ID]})
+	}
+	p.catalogMu.RUnlock()
+	doc := map[string]any{"fetchedAtMs": time.Now().UnixMilli(), "models": entries}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		return
+	}
+	tmp := p.catalogCachePath() + ".tmp"
+	if err := os.WriteFile(tmp, data, 0600); err != nil {
+		return
+	}
+	_ = os.Rename(tmp, p.catalogCachePath())
+}
+
+// startCatalogRefresh 启动后台目录刷新：先拉一次，之后每 30 分钟一次（失败保留旧目录）。
+func (p *workBuddyProvider) startCatalogRefresh(reg *registry.Registry) {
+	p.reg = reg
+	go func() {
+		if _, err := p.refreshCatalogOnce(); err != nil {
+			log.Printf("workbuddy %s: %v", p.name, err)
+		}
+		ticker := time.NewTicker(30 * time.Minute)
+		defer ticker.Stop()
+		for range ticker.C {
+			if _, err := p.refreshCatalogOnce(); err != nil {
+				log.Printf("workbuddy %s: %v", p.name, err)
+			}
+		}
+	}()
+}
+
+func (p *workBuddyProvider) refreshCatalogOnce() (int, error) {
+	if !p.liveEnabled() {
+		return 0, nil
+	}
+	cred, err := p.credential()
+	if err != nil {
+		return 0, fmt.Errorf("catalog refresh skipped: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	models, metas, err := p.fetchCatalog(ctx, cred)
+	if err != nil {
+		return 0, fmt.Errorf("catalog refresh failed: %w (keeping %d models)", err, len(p.models()))
+	}
+	p.catalogMu.Lock()
+	p.catalog = models
+	p.meta = metas
+	p.catalogMu.Unlock()
+	if p.reg != nil {
+		var live []registry.Model
+		if p.liveEnabled() {
+			live = FilterModels(models, p.liveModels())
+		}
+		p.reg.ReplaceProvider(p.name, live)
+	}
+	p.saveOwnCatalogCache(models)
+	log.Printf("workbuddy %s: catalog refreshed, %d models", p.name, len(models))
+	return len(models), nil
+}
+
+func (p *workBuddyProvider) appVersion() string {
+	if v := os.Getenv("WORKBUDDY_APP_VERSION"); v != "" {
+		return v
+	}
+	home, _ := os.UserHomeDir()
+	for _, app := range []string{filepath.Join("/Applications", "WorkBuddy AI.app"), filepath.Join(home, "Applications", "WorkBuddy AI.app")} {
+		plist := filepath.Join(app, "Contents", "Info.plist")
+		out, err := exec.Command("plutil", "-extract", "CFBundleShortVersionString", "raw", plist).Output()
+		if err == nil {
+			if v := strings.TrimSpace(string(out)); v != "" {
+				return v
+			}
+		}
+	}
+	return "5.6.2"
+}
+
+func (p *workBuddyProvider) fetchCatalog(ctx context.Context, cred *wbCredential) ([]registry.Model, map[string]wbModelMeta, error) {
+	international := cred.region() == "global"
+	chatBase := p.chatBaseFor(cred)
+	path := "/console/enterprises/personal/models"
+	ua := wbClientUA
+	if international {
+		path = "/v3/config"
+		ua = "WorkBuddyAI/" + p.appVersion()
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, chatBase+path, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	httpReq.Header.Set("Authorization", "Bearer "+cred.AccessToken)
+	httpReq.Header.Set("Accept", "application/json")
+	origin := p.billingBaseFor(cred)
+	httpReq.Header.Set("Origin", origin)
+	httpReq.Header.Set("Referer", origin+"/")
+	httpReq.Header.Set("User-Agent", ua)
+	if international {
+		httpReq.Header.Set("X-Requested-With", "XMLHttpRequest")
+		httpReq.Header.Set("X-Product", "SaaS")
+	}
+	resp, err := upstream.Client.Do(httpReq)
+	if err != nil {
+		return nil, nil, fmt.Errorf("catalog transport: %w", err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	env, err := parseEnvelope(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	if resp.StatusCode != 200 || env.Code != 0 {
+		return nil, nil, fmt.Errorf("catalog failed (HTTP_%d): %s", resp.StatusCode, truncateStr(env.Msg, 160))
+	}
+	var rawRows []map[string]any
+	if arr, ok := env.Data["models"].([]any); ok {
+		for _, item := range arr {
+			if m := asStringMap(item); m != nil {
+				rawRows = append(rawRows, m)
+			}
+		}
+	}
+	var cliIDs []string
+	if agents, ok := env.Data["agents"].([]any); ok {
+		for _, item := range agents {
+			ag := asStringMap(item)
+			if ag == nil || strField(ag, "name") != "cli" {
+				continue
+			}
+			if arr, ok := ag["models"].([]any); ok {
+				for _, v := range arr {
+					if s, ok := v.(string); ok {
+						cliIDs = append(cliIDs, s)
+					}
+				}
+			}
+			break
+		}
+	}
+	if len(cliIDs) == 0 {
+		return nil, nil, fmt.Errorf("workbuddy catalog lists no cli agent models")
+	}
+	byID := map[string]registry.Model{}
+	metas := map[string]wbModelMeta{}
+	for _, row := range rawRows {
+		m, meta, ok := parseWbModelRow(p.name, chatBase+"/v2", row, international)
+		if ok {
+			byID[m.ID] = m
+			metas[m.ID] = meta
+		}
+	}
+	var out []registry.Model
+	for _, id := range cliIDs {
+		if m, ok := byID[id]; ok {
+			out = append(out, m)
+		}
+	}
+	if len(out) == 0 {
+		return nil, nil, fmt.Errorf("workbuddy catalog resolved to an empty list")
+	}
+	return out, metas, nil
+}
+
+func parseWbModelRow(provider, baseURL string, row map[string]any, international bool) (registry.Model, wbModelMeta, bool) {
+	id := strField(row, "id")
+	if id == "" || row["disabled"] == true {
+		return registry.Model{}, wbModelMeta{}, false
+	}
+	inputTok, _ := numField(row, "maxInputTokens")
+	outputTok, _ := numField(row, "maxOutputTokens")
+	if inputTok <= 0 || outputTok <= 0 {
+		return registry.Model{}, wbModelMeta{}, false
+	}
+	ctxW := int(inputTok)
+	if international {
+		preferred := 0.0
+		if cm := asStringMap(row["contextWindow"]); cm != nil {
+			if v, ok := numField(cm, "defaultLength"); ok && v > preferred {
+				preferred = v
+			}
+			if arr, ok := cm["supportedLengths"].([]any); ok {
+				for _, item := range arr {
+					if f, ok := item.(float64); ok && f > preferred {
+						preferred = f
+					}
+				}
+			}
+		}
+		if preferred > 0 {
+			ctxW = int(preferred)
+			if ctxW > int(inputTok) {
+				ctxW = int(inputTok)
+			}
+		}
+	}
+	input := []string{"text"}
+	if row["supportsImages"] == true && row["disabledMultimodal"] != true {
+		input = []string{"text", "image"}
+	}
+	meta := wbModelMeta{}
+	meta.OnlyReasoning = row["onlyReasoning"] == true
+	reasoning := row["supportsReasoning"] == true
+	if rm := asStringMap(row["reasoning"]); rm != nil {
+		if arr, ok := rm["supportedEfforts"].([]any); ok {
+			for _, v := range arr {
+				if s, ok := v.(string); ok && wbEffortValid(s) {
+					meta.SupportedEfforts = append(meta.SupportedEfforts, s)
+				}
+			}
+		}
+		if d := strField(rm, "defaultEffort"); wbEffortValid(d) {
+			meta.DefaultEffort = d
+		} else if d := strField(rm, "effort"); wbEffortValid(d) {
+			meta.DefaultEffort = d
+		}
+		meta.CanDisableThinking = rm["canDisableThinking"] == true
+	}
+	m := registry.Model{Provider: provider, ID: id, Format: registry.FormatOpenAI, BaseURL: baseURL, ContextWindow: ctxW, MaxTokens: int(outputTok), Input: input, Reasoning: reasoning}
+	return m, meta, true
+}

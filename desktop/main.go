@@ -1,0 +1,38 @@
+package main
+
+import (
+	"embed"
+	"log"
+
+	"github.com/wailsapp/wails/v2"
+	"github.com/wailsapp/wails/v2/pkg/options"
+	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+
+	"providergateway/internal/desktopapp"
+)
+
+//go:embed all:frontend/dist
+var assets embed.FS
+
+func main() {
+	core, err := desktopapp.New("")
+	if err != nil {
+		log.Fatalf("init app: %v", err)
+	}
+	app := &App{core: core}
+	err = wails.Run(&options.App{
+		Title:            "Provider Gateway",
+		Width:            1120,
+		Height:           780,
+		MinWidth:         860,
+		MinHeight:        600,
+		AssetServer:      &assetserver.Options{Assets: assets},
+		BackgroundColour: &options.RGBA{R: 18, G: 20, B: 26, A: 1},
+		OnStartup:        app.startup,
+		OnShutdown:       app.shutdown,
+		Bind:             []interface{}{app},
+	})
+	if err != nil {
+		log.Fatalf("run wails app: %v", err)
+	}
+}

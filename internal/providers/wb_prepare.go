@@ -1,0 +1,315 @@
+package providers
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"providergateway/internal/registry"
+)
+
+func newUUID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "00000000-0000-4000-8000-000000000000"
+	}
+	return formatUUID(b)
+}
+
+func uuidFromSeed(seed string) string {
+	sum := sha256.Sum256([]byte(seed))
+	var b [16]byte
+	copy(b[:], sum[:16])
+	return formatUUID(b)
+}
+
+func formatUUID(b [16]byte) string {
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	hexStr := hex.EncodeToString(b[:])
+	return hexStr[0:8] + "-" + hexStr[8:12] + "-" + hexStr[12:16] + "-" + hexStr[16:20] + "-" + hexStr[20:32]
+}
+
+func randomHexID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+// applyHeaders 设置 WorkBuddy 渠道校验头全套（Authorization 由 ApplyAuth 先行设置）。
+func (p *workBuddyProvider) applyHeaders(req *http.Request, sessionID string, body map[string]any) {
+	cred := p.cachedCredential()
+	if cred == nil {
+		c, err := p.credential()
+		if err == nil {
+			cred = c
+		}
+	}
+	for k, v := range p.commonHeaders(cred) {
+		req.Header.Set(k, v)
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	if cred != nil {
+		if cred.UID != "" {
+			req.Header.Set("X-User-Id", cred.UID)
+		} else {
+			req.Header.Set("X-No-User-Id", "1")
+		}
+		if cred.EnterpriseID != "" {
+			req.Header.Set("X-Enterprise-Id", cred.EnterpriseID)
+		} else {
+			req.Header.Set("X-No-Enterprise-Id", "1")
+		}
+		if cred.Domain != "" {
+			req.Header.Set("X-Domain", cred.Domain)
+		} else {
+			req.Header.Set("X-No-Department-Info", "1")
+		}
+		req.Header.Set("Authorization", "Bearer "+cred.AccessToken)
+	}
+	req.Header.Set("X-Product", "SaaS")
+	req.Header.Set("X-Agent-Type", "chat")
+	req.Header.Set("X-Agent-Intent", "craft")
+	req.Header.Set("X-IDE-Type", "cli")
+	req.Header.Set("X-IDE-Name", "cli")
+	req.Header.Set("X-IDE-Version", wbCLIVersion)
+	convID := ""
+	if body != nil {
+		if v, ok := body["conversation_id"].(string); ok && strings.TrimSpace(v) != "" {
+			convID = strings.TrimSpace(v)
+		} else if v, ok := body["conversationId"].(string); ok && strings.TrimSpace(v) != "" {
+			convID = strings.TrimSpace(v)
+		}
+	}
+	if convID == "" {
+		if sessionID != "" {
+			convID = uuidFromSeed(sessionID)
+		} else {
+			convID = newUUID()
+		}
+	}
+	reqID := randomHexID()
+	req.Header.Set("X-Conversation-ID", convID)
+	req.Header.Set("X-Session-ID", convID)
+	req.Header.Set("X-Request-ID", reqID)
+	req.Header.Set("X-Conversation-Request-ID", reqID)
+	req.Header.Set("X-Conversation-Message-ID", reqID)
+}
+
+var wbFingerprintWord = regexp.MustCompile("(?i)deepseek[[:space:]]+harness")
+var wbFingerprintSentence = regexp.MustCompile("(?i)referenced[.][[:space:]]+Relative paths resolve")
+
+func sanitizeWbText(text string) string {
+	text = wbFingerprintWord.ReplaceAllString(text, "Harness")
+	text = wbFingerprintSentence.ReplaceAllString(text, "referenced.\nRelative paths resolve")
+	return text
+}
+
+func (p *workBuddyProvider) prepareBody(body map[string]any) error {
+	body["stream"] = true
+	msgs, _ := body["messages"].([]any)
+	for _, mv := range msgs {
+		mm, ok := mv.(map[string]any)
+		if !ok {
+			continue
+		}
+		if mm["role"] == "developer" {
+			mm["role"] = "system"
+		}
+		if mm["role"] == "system" {
+			switch c := mm["content"].(type) {
+			case string:
+				mm["content"] = sanitizeWbText(c)
+			case []any:
+				for _, pv := range c {
+					if pm, ok := pv.(map[string]any); ok {
+						if t, ok := pm["text"].(string); ok {
+							pm["text"] = sanitizeWbText(t)
+						}
+					}
+				}
+			}
+		}
+	}
+	normalizeWbToolChoice(body)
+	modelID, _ := body["model"].(string)
+	meta := p.metaFor(modelID)
+	if raw, present := body["reasoning_effort"]; present {
+		if s, ok := raw.(string); ok {
+			switch strings.ToLower(strings.TrimSpace(s)) {
+			case "low", "medium", "high", "xhigh", "max":
+				body["reasoning_effort"] = strings.ToLower(strings.TrimSpace(s))
+			case "off", "none", "minimal", "":
+				if meta.OnlyReasoning {
+					body["reasoning_effort"] = pickWbDefaultEffort(meta)
+				} else {
+					delete(body, "reasoning_effort")
+				}
+			default:
+				delete(body, "reasoning_effort")
+			}
+		} else {
+			delete(body, "reasoning_effort")
+		}
+	} else if meta.OnlyReasoning {
+		body["reasoning_effort"] = pickWbDefaultEffort(meta)
+	}
+	cred := p.cachedCredential()
+	if cred != nil && cred.region() == "global" {
+		if arr, ok := body["messages"].([]any); ok {
+			needSystem := true
+			if len(arr) > 0 {
+				if first, ok := arr[0].(map[string]any); ok && first["role"] == "system" {
+					needSystem = false
+				}
+			}
+			if needSystem {
+				body["messages"] = append([]any{map[string]any{"role": "system", "content": wbInternationalSystemPrompt}}, arr...)
+			}
+		}
+	}
+	return nil
+}
+
+func pickWbDefaultEffort(meta wbModelMeta) string {
+	if wbEffortValid(meta.DefaultEffort) {
+		return meta.DefaultEffort
+	}
+	best := ""
+	for _, e := range meta.SupportedEfforts {
+		if wbEffortValid(e) {
+			best = e
+		}
+	}
+	if best != "" {
+		return best
+	}
+	return "high"
+}
+
+func normalizeWbToolChoice(body map[string]any) {
+	choice, present := body["tool_choice"]
+	if !present {
+		return
+	}
+	suppress := func() {
+		delete(body, "tools")
+		delete(body, "functions")
+	}
+	if s, ok := choice.(string); ok {
+		if strings.ToLower(strings.TrimSpace(s)) == "none" {
+			delete(body, "tool_choice")
+			suppress()
+		}
+		return
+	}
+	if cm, ok := choice.(map[string]any); ok {
+		typ := strings.ToLower(strings.TrimSpace(strField(cm, "type")))
+		switch typ {
+		case "none":
+			delete(body, "tool_choice")
+			suppress()
+		case "auto", "required":
+			body["tool_choice"] = typ
+		case "function":
+			name := ""
+			if fn := asStringMap(cm["function"]); fn != nil {
+				name = strField(fn, "name")
+			}
+			if name == "" {
+				name = strField(cm, "name")
+			}
+			name = strings.TrimSpace(name)
+			if name != "" {
+				body["tool_choice"] = name
+			} else {
+				body["tool_choice"] = "auto"
+			}
+		default:
+			delete(body, "tool_choice")
+		}
+		return
+	}
+	delete(body, "tool_choice")
+}
+
+type wbStaticRow struct {
+	id       string
+	ctx      int
+	maxTok   int
+	images   bool
+	only     bool
+	supports bool
+	efforts  []string
+	defEff   string
+}
+
+// staticFallbackModels 是抓取失败/离线时的静态目录（对齐插件 catalog.ts 的实测名单）。
+func (p *workBuddyProvider) staticFallbackModels() []registry.Model {
+	var rows []wbStaticRow
+	if p.name == "workbuddy-ai" {
+		rows = wbStaticAI
+	} else {
+		rows = wbStaticCN
+	}
+	p.catalogMu.Lock()
+	defer p.catalogMu.Unlock()
+	p.meta = map[string]wbModelMeta{}
+	var out []registry.Model
+	for _, r := range rows {
+		input := []string{"text"}
+		if r.images {
+			input = []string{"text", "image"}
+		}
+		out = append(out, registry.Model{Provider: p.name, ID: r.id, Format: registry.FormatOpenAI, BaseURL: p.variantBase() + "/v2", ContextWindow: r.ctx, MaxTokens: r.maxTok, Input: input, Reasoning: r.supports})
+		p.meta[r.id] = wbModelMeta{OnlyReasoning: r.only, DefaultEffort: r.defEff, SupportedEfforts: r.efforts}
+	}
+	return out
+}
+
+var wbStaticCN = []wbStaticRow{
+	{id: "auto", ctx: 256000, maxTok: 32000, images: true, only: true, supports: true, defEff: "high"},
+	{id: "hy4free", ctx: 960000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"high"}, defEff: "high"},
+	{id: "hy4std", ctx: 960000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"high"}, defEff: "high"},
+	{id: "hy3", ctx: 192000, maxTok: 64000, images: true, only: true, supports: true, defEff: "high"},
+	{id: "hy3-x", ctx: 192000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"low", "high"}, defEff: "high"},
+	{id: "deepseek-v4.1-flash", ctx: 1000000, maxTok: 128000, images: true, only: true, supports: true, defEff: "high"},
+	{id: "glm-5.3", ctx: 1000000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"low", "high", "max"}, defEff: "high"},
+	{id: "glm-5.3-flash", ctx: 1000000, maxTok: 32000, images: true, only: true, supports: true, efforts: []string{"low", "high", "max"}, defEff: "high"},
+	{id: "glm-5.2", ctx: 1000000, maxTok: 64000, images: true, only: true, supports: true, defEff: "medium"},
+	{id: "glm-5.1", ctx: 200000, maxTok: 48000, images: false, only: true, supports: true, defEff: "medium"},
+	{id: "glm-5v-turbo", ctx: 200000, maxTok: 64000, images: true, only: true, supports: true, defEff: "medium"},
+	{id: "kimi-k3-1", ctx: 1000000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium"},
+	{id: "kimi-k2.8-preview", ctx: 1000000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"low", "high", "max"}, defEff: "high"},
+	{id: "kimi-k2.7", ctx: 256000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium"},
+	{id: "kimi-k2.6", ctx: 256000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium"},
+	{id: "minimax-m3", ctx: 512000, maxTok: 64000, images: true, only: true, supports: true, defEff: "medium"},
+	{id: "deepseek-v4-pro", ctx: 1000000, maxTok: 128000, images: true, only: true, supports: true, defEff: "high"},
+}
+
+var wbStaticAI = []wbStaticRow{
+	{id: "default-model", ctx: 176000, maxTok: 24000, images: true},
+	{id: "fast-model", ctx: 200000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium"},
+	{id: "balanced-model", ctx: 256000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium"},
+	{id: "primary-model", ctx: 272000, maxTok: 72000, images: true, only: true, supports: true, defEff: "high"},
+	{id: "deep-model", ctx: 176000, maxTok: 24000, images: true},
+	{id: "hy4free", ctx: 1000000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"high"}, defEff: "high"},
+	{id: "hy4std", ctx: 1000000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"high"}, defEff: "high"},
+	{id: "hy3", ctx: 192000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"low", "high"}, defEff: "high"},
+	{id: "deepseek-v4.1-flash", ctx: 300000, maxTok: 128000, images: true, only: true, supports: true, defEff: "high"},
+	{id: "gpt-6-astra", ctx: 400000, maxTok: 128000, images: true, only: true, supports: true, efforts: []string{"low", "medium", "high", "xhigh", "max"}, defEff: "high"},
+	{id: "gpt-5.6-sol", ctx: 1000000, maxTok: 128000, images: true, supports: true, efforts: []string{"low", "medium", "high", "xhigh", "max"}, defEff: "high"},
+	{id: "gpt-5.6-terra", ctx: 1000000, maxTok: 128000, images: true, supports: true, efforts: []string{"low", "medium", "high", "xhigh", "max"}, defEff: "high"},
+	{id: "gpt-5.6-luna", ctx: 1000000, maxTok: 128000, images: true, supports: true, efforts: []string{"low", "medium", "high", "xhigh", "max"}, defEff: "high"},
+	{id: "gpt-5.5", ctx: 1000000, maxTok: 128000, images: true, only: true, supports: true, efforts: []string{"low", "medium", "high", "xhigh"}, defEff: "high"},
+	{id: "gpt-5.4", ctx: 272000, maxTok: 72000, images: true, only: true, supports: true, efforts: []string{"low", "medium", "high", "xhigh"}, defEff: "high"},
+	{id: "gemini-3.5-flash", ctx: 1000000, maxTok: 65536, images: true, only: true, supports: true, defEff: "medium"},
+	{id: "glm-5.3", ctx: 1000000, maxTok: 48000, images: true, only: true, supports: true, efforts: []string{"low", "high", "max"}, defEff: "high"},
+	{id: "glm-5.2", ctx: 1000000, maxTok: 48000, images: true, supports: true, efforts: []string{"high", "xhigh"}, defEff: "high"},
+	{id: "kimi-k3", ctx: 1000000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium"},
+	{id: "kimi-k2.6", ctx: 256000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium"},
+	{id: "kimi-k2.8-preview", ctx: 300000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium"},
+}

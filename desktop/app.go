@@ -1,0 +1,55 @@
+package main
+
+import (
+	"context"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"providergateway/internal/desktopapp"
+)
+
+// App 是 Wails 绑定层：把 desktopapp 的方法暴露给前端，并补上剪贴板能力。
+type App struct {
+	ctx  context.Context
+	core *desktopapp.App
+}
+
+func (a *App) startup(ctx context.Context) { a.ctx = ctx }
+
+func (a *App) shutdown(ctx context.Context) { _ = a.core.StopGateway() }
+
+func (a *App) GetState() desktopapp.State { return a.core.GetState() }
+
+func (a *App) SetListen(addr string) error { return a.core.SetListen(addr) }
+
+func (a *App) SetGatewayAPIKey(key string) error { return a.core.SetGatewayAPIKey(key) }
+
+func (a *App) SetProviderEnabled(name string, enabled bool) error {
+	return a.core.SetProviderEnabled(name, enabled)
+}
+
+func (a *App) SetModelEnabled(provider, modelID string, enabled bool) error {
+	return a.core.SetModelEnabled(provider, modelID, enabled)
+}
+
+func (a *App) SetAllModelsEnabled(provider string, enabled bool) error {
+	return a.core.SetAllModelsEnabled(provider, enabled)
+}
+
+func (a *App) StartGateway() error { return a.core.StartGateway() }
+
+func (a *App) StopGateway() error { return a.core.StopGateway() }
+
+func (a *App) IsRunning() bool { return a.core.IsRunning() }
+
+func (a *App) RefreshCatalog(provider string) (int, error) {
+	return a.core.RefreshCatalog(provider)
+}
+
+func (a *App) CheckCredential(provider string) (string, error) {
+	return a.core.CheckCredential(provider)
+}
+
+func (a *App) CopyText(s string) error {
+	return runtime.ClipboardSetText(a.ctx, s)
+}

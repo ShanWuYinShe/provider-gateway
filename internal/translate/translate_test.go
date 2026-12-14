@@ -1,0 +1,471 @@
+package translate
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"providergateway/internal/registry"
+)
+
+func mustMap(t *testing.T, s string) map[string]any {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.UseNumber()
+	var m map[string]any
+	if err := dec.Decode(&m); err != nil {
+		t.Fatalf("decode fixture: %v", err)
+	}
+	return m
+}
+
+func testModel() *registry.Model {
+	return &registry.Model{Provider: "deepseek", ID: "deepseek-flash", Format: registry.FormatOpenAI, BaseURL: "https://api.deepseek.com", ContextWindow: 1000000, MaxTokens: 384000}
+}
+
+func TestChatToAnthropicBasic(t *testing.T) {
+	req := mustMap(t, `{"model": "deepseek/deepseek-flash", "max_tokens": 100000, "reasoning_effort": "high", "tools": [{"type": "function", "function": {"name": "get_weather", "description": "weather", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}}}}], "messages": [{"role": "system", "content": "Be helpful."}, {"role": "user", "content": "hi"}, {"role": "assistant", "content": "", "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\": \"SF\"}"}}]}, {"role": "tool", "tool_call_id": "call_1", "content": "sunny"}]}`)
+	out, err := chatToAnthropic(req, testModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out["system"] != "Be helpful." {
+		t.Fatalf("system = %v", out["system"])
+	}
+	msgs, _ := out["messages"].([]any)
+	if len(msgs) != 3 {
+		t.Fatalf("messages len = %d: %v", len(msgs), out["messages"])
+	}
+	first := msgs[0].(map[string]any)
+	if first["role"] != "user" {
+		t.Fatalf("first role = %v", first["role"])
+	}
+	second := msgs[1].(map[string]any)
+	blocks, _ := second["content"].([]any)
+	if len(blocks) != 1 {
+		t.Fatalf("second blocks = %v", blocks)
+	}
+	toolUse := blocks[0].(map[string]any)
+	if toolUse["type"] != "tool_use" || toolUse["name"] != "get_weather" {
+		t.Fatalf("tool_use = %v", toolUse)
+	}
+	if th, ok := out["thinking"].(map[string]any); !ok || th["type"] != "enabled" {
+		t.Fatalf("thinking = %v", out["thinking"])
+	}
+	if out["max_tokens"] == nil {
+		t.Fatal("max_tokens missing")
+	}
+}
+
+func TestAnthropicToChatBasic(t *testing.T) {
+	req := mustMap(t, `{"model":"x","system":"Be helpful.","max_tokens":500,"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]},{"role":"assistant","content":[{"type":"thinking","thinking":"ponder","signature":"sig"},{"type":"text","text":"hello"}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"result!"}]}]}`)
+	out, err := anthropicToChat(req, testModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs, _ := out["messages"].([]any)
+	if len(msgs) != 4 {
+		t.Fatalf("messages len = %d: %v", len(msgs), out["messages"])
+	}
+	if msgs[0].(map[string]any)["role"] != "system" {
+		t.Fatalf("first = %v", msgs[0])
+	}
+	assistant := msgs[2].(map[string]any)
+	if assistant["reasoning_content"] != "ponder" {
+		t.Fatalf("reasoning = %v", assistant["reasoning_content"])
+	}
+	tool := msgs[3].(map[string]any)
+	if tool["role"] != "tool" || tool["content"] != "result!" {
+		t.Fatalf("tool msg = %v", tool)
+	}
+}
+
+func TestResponsesToChatAndBack(t *testing.T) {
+	req := mustMap(t, `{"model":"x","instructions":"sys","reasoning":{"effort":"low"},"max_output_tokens":200,"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]},{"type":"function_call","call_id":"c1","name":"f","arguments":"{}"},{"type":"function_call_output","call_id":"c1","output":"done"}]}`)
+	out, err := responsesToChat(req, testModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs, _ := out["messages"].([]any)
+	if len(msgs) != 4 {
+		t.Fatalf("messages len = %d: %v", len(msgs), out["messages"])
+	}
+	if out["reasoning_effort"] != "low" {
+		t.Fatalf("reasoning_effort = %v", out["reasoning_effort"])
+	}
+	back, err := chatToResponses(out, testModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, _ := back["input"].([]any)
+	foundCall, foundOut := false, false
+	for _, iv := range input {
+		im, _ := iv.(map[string]any)
+		if im["type"] == "function_call" {
+			foundCall = true
+		}
+		if im["type"] == "function_call_output" {
+			foundOut = true
+		}
+	}
+	if !foundCall || !foundOut {
+		t.Fatalf("round trip lost calls: %v", input)
+	}
+	if back["instructions"] != "sys" {
+		t.Fatalf("instructions = %v", back["instructions"])
+	}
+}
+
+func TestStreamAnthropicToChat(t *testing.T) {
+	conv := newAnthropicToChatStream(testModel(), "deepseek/deepseek-flash")
+	evts := []struct {
+		name string
+		data string
+	}{
+		{"message_start", `{"type":"message_start","message":{"id":"msg_1","usage":{"input_tokens":10,"output_tokens":0}}}`},
+		{"content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`},
+		{"content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hmm"}}`},
+		{"content_block_stop", `{"type":"content_block_stop","index":0}`},
+		{"content_block_start", `{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"get_weather","input":{}}}`},
+		{"content_block_delta", `{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"city\":\"SF\"}"}}`},
+		{"content_block_stop", `{"type":"content_block_stop","index":1}`},
+		{"message_delta", `{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":7}}`},
+		{"message_stop", `{"type":"message_stop"}`},
+	}
+	var content, reasoning, argText strings.Builder
+	finish := ""
+	done := false
+	for _, e := range evts {
+		outs, err := conv.Push(e.name, mustMap(t, e.data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range outs {
+			if o.Raw == "[DONE]" {
+				done = true
+				continue
+			}
+			for _, cv := range sgetArr(o.Data, "choices") {
+				ch := smap(cv)
+				delta := sgetMap(ch, "delta")
+				content.WriteString(sgetStr(delta, "content"))
+				reasoning.WriteString(sgetStr(delta, "reasoning_content"))
+				for _, tv := range sgetArr(delta, "tool_calls") {
+					if fn := sgetMap(smap(tv), "function"); fn != nil {
+						argText.WriteString(sgetStr(fn, "arguments"))
+					}
+				}
+				if fr := sgetStr(ch, "finish_reason"); fr != "" {
+					finish = fr
+				}
+			}
+		}
+	}
+	if reasoning.String() != "hmm" {
+		t.Fatalf("reasoning = %q", reasoning.String())
+	}
+	if argText.String() != `{"city":"SF"}` {
+		t.Fatalf("args = %q", argText.String())
+	}
+	if finish != "tool_calls" || !done {
+		t.Fatalf("finish=%q done=%v", finish, done)
+	}
+}
+
+func TestStreamChatToAnthropicAndResponses(t *testing.T) {
+	chunks := []string{
+		`{"id":"x","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"think"}}]}`,
+		`{"id":"x","choices":[{"index":0,"delta":{"reasoning_content":"ing"}}]}`,
+		`{"id":"x","choices":[{"index":0,"delta":{"content":"Hel"}}]}`,
+		`{"id":"x","choices":[{"index":0,"delta":{"content":"lo"}}]}`,
+		`{"id":"x","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+		`{"id":"x","choices":[],"usage":{"prompt_tokens":3,"completion_tokens":4,"total_tokens":7}}`,
+	}
+	convA := newChatToAnthropicStream(testModel(), "public/model")
+	var names []string
+	var text, think strings.Builder
+	for _, c := range chunks {
+		outs, err := convA.Push("", mustMap(t, c))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range outs {
+			names = append(names, o.Name)
+			if d := sgetMap(o.Data, "delta"); d != nil {
+				text.WriteString(sgetStr(d, "text"))
+				think.WriteString(sgetStr(d, "thinking"))
+			}
+		}
+	}
+	fin, _ := convA.Finish()
+	for _, o := range fin {
+		names = append(names, o.Name)
+	}
+	joined := strings.Join(names, ",")
+	if !strings.Contains(joined, "message_start") || !strings.Contains(joined, "message_delta") || !strings.Contains(joined, "message_stop") {
+		t.Fatalf("anthropic events = %s", joined)
+	}
+	if text.String() != "Hello" || think.String() != "thinking" {
+		t.Fatalf("text=%q think=%q", text.String(), think.String())
+	}
+	convR := newChatToResponsesStream(testModel(), "public/model")
+	var rtext strings.Builder
+	completed := false
+	for _, c := range chunks {
+		outs, err := convR.Push("", mustMap(t, c))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range outs {
+			if o.Name == "response.output_text.delta" {
+				rtext.WriteString(sgetStr(o.Data, "delta"))
+			}
+		}
+	}
+	finR, _ := convR.Finish()
+	for _, o := range finR {
+		if o.Name == "response.completed" {
+			completed = true
+		}
+	}
+	if rtext.String() != "Hello" || !completed {
+		t.Fatalf("responses text=%q completed=%v", rtext.String(), completed)
+	}
+}
+
+func TestCollectorAggregates(t *testing.T) {
+	c := NewChatCollector()
+	c.Push(mustMap(t, `{"id":"chatcmpl-1","choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}`))
+	c.Push(mustMap(t, `{"id":"chatcmpl-1","choices":[{"index":0,"delta":{"content":"Hel"}}]}`))
+	c.Push(mustMap(t, `{"id":"chatcmpl-1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_9","type":"function","function":{"name":"f","arguments":"{\"a\":"}}]}}]}`))
+	c.Push(mustMap(t, `{"id":"chatcmpl-1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"1}"}}]},"finish_reason":"tool_calls"}]}`))
+	res := c.Result("public/model")
+	choice := smap(sgetArr(res, "choices")[0])
+	msg := sgetMap(choice, "message")
+	if msg["content"] != "Hel" {
+		t.Fatalf("content = %v", msg["content"])
+	}
+	tcs := sgetArr(msg, "tool_calls")
+	if len(tcs) != 1 {
+		t.Fatalf("tool_calls = %v", tcs)
+	}
+	fn := sgetMap(smap(tcs[0]), "function")
+	if sgetStr(fn, "arguments") != `{"a":1}` {
+		t.Fatalf("args = %v", fn["arguments"])
+	}
+}
+
+func TestResponseConversions(t *testing.T) {
+	anth := mustMap(t, `{"id":"msg_1","type":"message","role":"assistant","model":"x","content":[{"type":"thinking","thinking":"why","signature":"s"},{"type":"text","text":"answer"},{"type":"tool_use","id":"t1","name":"f","input":{"a":1}}],"stop_reason":"tool_use","usage":{"input_tokens":5,"output_tokens":6}}`)
+	chatResp, err := anthropicRespToChat(anth, testModel(), "public/model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	choice := smap(sgetArr(chatResp, "choices")[0])
+	if sgetStr(choice, "finish_reason") != "tool_calls" {
+		t.Fatalf("finish = %v", choice["finish_reason"])
+	}
+	msg := sgetMap(choice, "message")
+	if msg["content"] != "answer" || msg["reasoning_content"] != "why" {
+		t.Fatalf("message = %v", msg)
+	}
+	back, err := chatRespToAnthropic(chatResp, testModel(), "public/model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back["stop_reason"] != "tool_use" {
+		t.Fatalf("stop_reason = %v", back["stop_reason"])
+	}
+	respResp, err := chatRespToResponses(chatResp, testModel(), "public/model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := sgetArr(respResp, "output")
+	kinds := ""
+	for _, iv := range output {
+		kinds += sgetStr(smap(iv), "type") + ","
+	}
+	if kinds != "reasoning,message,function_call," {
+		t.Fatalf("output kinds = %s (%v)", kinds, output)
+	}
+	chat2, err := responsesRespToChat(respResp, testModel(), "public/model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	choice2 := smap(sgetArr(chat2, "choices")[0])
+	if sgetStr(choice2, "finish_reason") != "tool_calls" {
+		t.Fatalf("roundtrip finish = %v", choice2["finish_reason"])
+	}
+}
+
+func TestConvertResponseDirections(t *testing.T) {
+	m := testModel()
+	anthResp := mustMap(t, `{"id":"msg_1","type":"message","content":[{"type":"text","text":"answer"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":2}}`)
+	chatResp := mustMap(t, `{"id":"chatcmpl-1","object":"chat.completion","choices":[{"message":{"role":"assistant","content":"answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":2}}`)
+	respResp := mustMap(t, `{"id":"resp_1","object":"response","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"answer"}]}],"usage":{"input_tokens":1,"output_tokens":2}}`)
+	cases := []struct {
+		inbound, upstream registry.Format
+		resp              map[string]any
+		wantObject        string
+		wantType          string
+	}{
+		{registry.FormatOpenAI, registry.FormatAnthropic, anthResp, "chat.completion", ""},
+		{registry.FormatAnthropic, registry.FormatOpenAI, chatResp, "", "message"},
+		{registry.FormatResponses, registry.FormatOpenAI, chatResp, "response", ""},
+		{registry.FormatOpenAI, registry.FormatResponses, respResp, "chat.completion", ""},
+		{registry.FormatAnthropic, registry.FormatResponses, respResp, "", "message"},
+		{registry.FormatResponses, registry.FormatAnthropic, anthResp, "response", ""},
+	}
+	for _, c := range cases {
+		out, err := ConvertResponse(c.inbound, c.upstream, c.resp, m, "public/model")
+		if err != nil {
+			t.Fatalf("%s<-%s: %v", c.inbound, c.upstream, err)
+		}
+		if c.wantObject != "" && out["object"] != c.wantObject {
+			t.Fatalf("%s<-%s object=%v want %s", c.inbound, c.upstream, out["object"], c.wantObject)
+		}
+		if c.wantType != "" && out["type"] != c.wantType {
+			t.Fatalf("%s<-%s type=%v want %s", c.inbound, c.upstream, out["type"], c.wantType)
+		}
+	}
+}
+
+func TestStreamChainDirections(t *testing.T) {
+	m := testModel()
+	conv, err := NewStreamConverter(registry.FormatAnthropic, registry.FormatResponses, m, "public/model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	evts := []struct{ name, data string }{
+		{"response.created", `{"type":"response.created","response":{"id":"resp_1"}}`},
+		{"response.output_text.delta", `{"type":"response.output_text.delta","delta":"answer"}`},
+		{"response.completed", `{"type":"response.completed","response":{"id":"resp_1","usage":{"input_tokens":1,"output_tokens":2}}}`},
+	}
+	var names []string
+	var textOut strings.Builder
+	for _, e := range evts {
+		outs, err := conv.Push(e.name, mustMap(t, e.data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range outs {
+			names = append(names, o.Name)
+			if d := sgetMap(o.Data, "delta"); d != nil {
+				textOut.WriteString(sgetStr(d, "text"))
+			}
+		}
+	}
+	fin, _ := conv.Finish()
+	for _, o := range fin {
+		names = append(names, o.Name)
+	}
+	joined := strings.Join(names, ",")
+	if !strings.Contains(joined, "message_start") || !strings.Contains(joined, "message_stop") {
+		t.Fatalf("chain events = %s", joined)
+	}
+	if textOut.String() != "answer" {
+		t.Fatalf("chain text = %q", textOut.String())
+	}
+	conv2, err := NewStreamConverter(registry.FormatResponses, registry.FormatAnthropic, m, "public/model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	evts2 := []struct{ name, data string }{
+		{"message_start", `{"type":"message_start","message":{"id":"msg_1","usage":{"input_tokens":1,"output_tokens":0}}}`},
+		{"content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`},
+		{"content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"answer"}}`},
+		{"content_block_stop", `{"type":"content_block_stop","index":0}`},
+		{"message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}`},
+		{"message_stop", `{"type":"message_stop"}`},
+	}
+	completed := false
+	for _, e := range evts2 {
+		outs, err := conv2.Push(e.name, mustMap(t, e.data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range outs {
+			if o.Name == "response.completed" {
+				completed = true
+			}
+		}
+	}
+	fin2, _ := conv2.Finish()
+	for _, o := range fin2 {
+		if o.Name == "response.completed" {
+			completed = true
+		}
+	}
+	if !completed {
+		t.Fatal("chain2 missing response.completed")
+	}
+}
+
+func TestResponseFormatConversions(t *testing.T) {
+	schema := `{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false}`
+	// Responses text.format(json_schema) -> Chat response_format
+	req := mustMap(t, `{"model":"x","input":"hi","text":{"format":{"type":"json_schema","name":"weather","schema":`+schema+`,"strict":true}}}`)
+	out, err := responsesToChat(req, testModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rf, ok := out["response_format"].(map[string]any)
+	if !ok || rf["type"] != "json_schema" {
+		t.Fatalf("response_format = %v", out["response_format"])
+	}
+	js, _ := rf["json_schema"].(map[string]any)
+	if js["name"] != "weather" || js["schema"] == nil || js["strict"] != true {
+		t.Fatalf("json_schema = %v", js)
+	}
+	// Chat response_format -> Responses text.format（往返保住 name/schema/strict）
+	back, err := chatToResponses(out, testModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	textMap, _ := back["text"].(map[string]any)
+	format, _ := textMap["format"].(map[string]any)
+	if format["type"] != "json_schema" || format["name"] != "weather" || format["schema"] == nil || format["strict"] != true {
+		t.Fatalf("responses text.format = %v", back["text"])
+	}
+	// json_object 双向
+	req = mustMap(t, `{"model":"x","input":"hi","text":{"format":{"type":"json_object"}}}`)
+	out, _ = responsesToChat(req, testModel())
+	if rf, _ := out["response_format"].(map[string]any); rf["type"] != "json_object" {
+		t.Fatalf("json_object to chat = %v", out["response_format"])
+	}
+	req = mustMap(t, `{"model":"x","messages":[{"role":"user","content":"hi"}],"response_format":{"type":"json_object"}}`)
+	back, _ = chatToResponses(req, testModel())
+	if format, _ := back["text"].(map[string]any)["format"].(map[string]any); format["type"] != "json_object" {
+		t.Fatalf("json_object to responses = %v", back["text"])
+	}
+	// 普通 text 格式不产生 response_format
+	req = mustMap(t, `{"model":"x","input":"hi","text":{"format":{"type":"text"}}}`)
+	out, _ = responsesToChat(req, testModel())
+	if _, exists := out["response_format"]; exists {
+		t.Fatalf("text format must not produce response_format: %v", out["response_format"])
+	}
+	// Anthropic output_config.format -> Chat response_format -> Anthropic output_config
+	req = mustMap(t, `{"model":"x","max_tokens":100,"messages":[{"role":"user","content":"hi"}],"output_config":{"format":{"type":"json_schema","schema":`+schema+`}}}`)
+	out, err = anthropicToChat(req, testModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rf, _ := out["response_format"].(map[string]any); rf["type"] != "json_schema" {
+		t.Fatalf("anthropic output_config to chat = %v", out["response_format"])
+	}
+	backAnthropic, err := chatToAnthropic(out, testModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	oc, _ := backAnthropic["output_config"].(map[string]any)
+	format2, _ := oc["format"].(map[string]any)
+	if format2["type"] != "json_schema" || format2["schema"] == nil {
+		t.Fatalf("chat to anthropic output_config = %v", backAnthropic["output_config"])
+	}
+	// Chat json_object 转 Anthropic 无等价写法：不产生 output_config
+	req = mustMap(t, `{"model":"x","messages":[{"role":"user","content":"hi"}],"response_format":{"type":"json_object"}}`)
+	backAnthropic, _ = chatToAnthropic(req, testModel())
+	if _, exists := backAnthropic["output_config"]; exists {
+		t.Fatalf("json_object must not produce output_config: %v", backAnthropic["output_config"])
+	}
+}
