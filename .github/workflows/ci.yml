@@ -1,8 +1,11 @@
 name: CI
 
-on:
+"on":
   push:
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   core:
@@ -13,7 +16,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache: true
       - name: go vet
         run: go vet ./...
       - name: go test
@@ -32,8 +34,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: desktop/go.mod
-          cache: true
-          cache-dependency-path: desktop/go.sum
       - name: go vet
         run: go vet ./...
       - name: go test
