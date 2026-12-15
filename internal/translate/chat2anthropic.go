@@ -310,7 +310,8 @@ func chatRespToAnthropic(resp map[string]any, m *registry.Model, clientModel str
 		rc = sgetStr(message, "reasoning")
 	}
 	if rc != "" {
-		blocks = append(blocks, map[string]any{"type": "thinking", "thinking": rc, "signature": ""})
+		// 上游 Chat 没有签名时省略 signature 键，不输出空字符串签名（历史消息带签名时在上方分支保留）。
+		blocks = append(blocks, map[string]any{"type": "thinking", "thinking": rc})
 	}
 	if t := textOfContent(message["content"]); t != "" {
 		blocks = append(blocks, map[string]any{"type": "text", "text": t})
