@@ -460,3 +460,153 @@ func TestDirectForwardWhenUpstreamSupportsInbound(t *testing.T) {
 	}
 	fake.mu.Unlock()
 }
+
+func TestPassthroughModelNameRewritten(t *testing.T) {
+	gw, _ := setupServer(t, "", nil)
+	code, body := doPost(t, gw.URL+"/v1/chat/completions", `{"model":"deepseek/deepseek-flash","messages":[{"role":"user","content":"hi"}]}`, nil)
+	if code != 200 || !strings.Contains(body, `"model":"deepseek/deepseek-flash"`) || strings.Contains(body, `"model":"deepseek-flash"`) {
+		t.Fatalf("non-stream passthrough model rewrite failed code=%d body=%s", code, body)
+	}
+	code, body = doPost(t, gw.URL+"/v1/chat/completions", `{"model":"deepseek/deepseek-flash","messages":[{"role":"user","content":"hi"}],"stream":true}`, nil)
+	if code != 200 || !strings.Contains(body, `"model":"deepseek/deepseek-flash"`) || !strings.Contains(body, "[DONE]") {
+		t.Fatalf("stream passthrough model rewrite failed code=%d body=%s", code, body)
+	}
+}
+
+// fenceUpstream 按 Chat 协议返回围栏包裹的 JSON（流式分片切分围栏），模拟不严格遵守 response_format 的上游。
+type fenceUpstream struct {
+	mu       sync.Mutex
+	lastBody map[string]any
+}
+
+func (f *fenceUpstream) handler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var m map[string]any
+		_ = json.Unmarshal(body, &m)
+		f.mu.Lock()
+		f.lastBody = m
+		f.mu.Unlock()
+		stream, _ := m["stream"].(bool)
+		if stream {
+			w.Header().Set("Content-Type", "text/event-stream")
+			for _, c := range []string{"``", "`json\n{\"reply\":", "\"ok\"}\n```"} {
+				chunk, _ := json.Marshal(map[string]any{"id": "chatcmpl-f", "object": "chat.completion.chunk", "model": "o-model", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "content": c}}}})
+				sse(w, "", string(chunk))
+			}
+			sse(w, "", `{"id":"chatcmpl-f","object":"chat.completion.chunk","model":"o-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`)
+			sse(w, "", "[DONE]")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, "{\"id\":\"chatcmpl-f\",\"object\":\"chat.completion\",\"model\":\"o-model\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"```json\\n{\\\"reply\\\":\\\"ok\\\"}\\n```\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":2,\"total_tokens\":7}}")
+	}
+}
+
+func setupFenceServer(t *testing.T) (*httptest.Server, *fenceUpstream) {
+	t.Helper()
+	fake := &fenceUpstream{}
+	up := httptest.NewServer(fake.handler())
+	t.Cleanup(up.Close)
+	reg := registry.New(nil)
+	reg.Add(registry.Model{Provider: "acme", ID: "o-model", Format: registry.FormatOpenAI, BaseURL: up.URL, ContextWindow: 200000, MaxTokens: 32000, Input: []string{"text"}})
+	rt := &providers.Runtime{Name: "acme", Type: "acme", Cfg: config.ProviderConfig{APIKey: "k"}}
+	cfg := &config.Config{Listen: "127.0.0.1:0", Providers: map[string]config.ProviderConfig{"acme": {Type: "acme", APIKey: "k"}}}
+	gw := httptest.NewServer(New(cfg, reg, map[string]*providers.Runtime{"acme": rt}).Handler())
+	t.Cleanup(gw.Close)
+	return gw, fake
+}
+
+func TestStructuredFenceStrippedViaConversion(t *testing.T) {
+	gw, fake := setupFenceServer(t)
+	schema := `"text":{"format":{"type":"json_schema","name":"reply_obj","strict":true,"schema":{"type":"object","properties":{"reply":{"type":"string"}},"required":["reply"],"additionalProperties":false}}}`
+	// 非流式：Responses 入站 -> Chat 上游，上游返回围栏 JSON，转换后应去围栏。
+	code, body := doPost(t, gw.URL+"/v1/responses", `{"model":"acme/o-model","input":"hi","max_output_tokens":100,`+schema+`}`, nil)
+	if code != 200 {
+		t.Fatalf("structured non-stream code=%d body=%s", code, body)
+	}
+	var resp map[string]any
+	if err := json.Unmarshal([]byte(body), &resp); err != nil {
+		t.Fatal(err)
+	}
+	output, _ := resp["output"].([]any)
+	if len(output) == 0 {
+		t.Fatalf("no output: %s", body)
+	}
+	content, _ := output[0].(map[string]any)["content"].([]any)
+	if len(content) == 0 {
+		t.Fatalf("no content: %s", body)
+	}
+	if txt := content[0].(map[string]any)["text"]; txt != `{"reply":"ok"}` {
+		t.Fatalf("stripped text = %q, want bare JSON", txt)
+	}
+	fake.mu.Lock()
+	rf, _ := fake.lastBody["response_format"].(map[string]any)
+	fake.mu.Unlock()
+	if rf == nil || rf["type"] != "json_schema" {
+		t.Fatalf("upstream did not receive response_format: %v", fake.lastBody)
+	}
+	// 流式：分片围栏应在转换后的 output_text 增量中被去掉。
+	code, body = doPost(t, gw.URL+"/v1/responses", `{"model":"acme/o-model","input":"hi","stream":true,"max_output_tokens":100,`+schema+`}`, nil)
+	if code != 200 || strings.Contains(body, "```") {
+		t.Fatalf("structured stream fence not stripped code=%d body=%s", code, body)
+	}
+	var joined strings.Builder
+	for _, line := range strings.Split(body, "\n") {
+		if !strings.HasPrefix(line, "data: ") || strings.Contains(line, "[DONE]") {
+			continue
+		}
+		var ev map[string]any
+		if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &ev) == nil {
+			if d, ok := ev["delta"].(string); ok && ev["type"] == "response.output_text.delta" {
+				joined.WriteString(d)
+			}
+		}
+	}
+	if joined.String() != `{"reply":"ok"}` {
+		t.Fatalf("stream joined text = %q", joined.String())
+	}
+}
+
+func TestUpstreamErrorShapeNormalized(t *testing.T) {
+	// WorkBuddy 风格嵌套错误形。
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(402)
+		io.WriteString(w, `{"error":{"data":{"code":14018,"msg":"Credits exhausted."}}}`)
+	}))
+	defer up.Close()
+	reg := registry.New(nil)
+	reg.Add(registry.Model{Provider: "acme", ID: "o-model", Format: registry.FormatOpenAI, BaseURL: up.URL})
+	rt := &providers.Runtime{Name: "acme", Type: "acme", Cfg: config.ProviderConfig{APIKey: "k"}}
+	cfg := &config.Config{Listen: "127.0.0.1:0", Providers: map[string]config.ProviderConfig{"acme": {Type: "acme", APIKey: "k"}}}
+	gw := httptest.NewServer(New(cfg, reg, map[string]*providers.Runtime{"acme": rt}).Handler())
+	defer gw.Close()
+	code, body := doPost(t, gw.URL+"/v1/chat/completions", `{"model":"acme/o-model","messages":[{"role":"user","content":"hi"}]}`, nil)
+	if code != 402 || !strings.Contains(body, "Credits exhausted") || !strings.Contains(body, `"code":"14018"`) || !strings.Contains(body, `"type":"upstream_error"`) {
+		t.Fatalf("normalized openai error failed code=%d body=%s", code, body)
+	}
+	code, body = doPost(t, gw.URL+"/v1/messages", `{"model":"acme/o-model","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`, nil)
+	if code != 402 || !strings.Contains(body, `"type":"error"`) || !strings.Contains(body, "Credits exhausted") {
+		t.Fatalf("normalized anthropic error failed code=%d body=%s", code, body)
+	}
+}
+
+func TestUpstreamStandardErrorPassthrough(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(400)
+		io.WriteString(w, `{"error":{"message":"bad input","type":"invalid_request_error","code":"bad_1"},"request_id":"r1"}`)
+	}))
+	defer up.Close()
+	reg := registry.New(nil)
+	reg.Add(registry.Model{Provider: "acme", ID: "o-model", Format: registry.FormatOpenAI, BaseURL: up.URL})
+	rt := &providers.Runtime{Name: "acme", Type: "acme", Cfg: config.ProviderConfig{APIKey: "k"}}
+	cfg := &config.Config{Listen: "127.0.0.1:0", Providers: map[string]config.ProviderConfig{"acme": {Type: "acme", APIKey: "k"}}}
+	gw := httptest.NewServer(New(cfg, reg, map[string]*providers.Runtime{"acme": rt}).Handler())
+	defer gw.Close()
+	code, body := doPost(t, gw.URL+"/v1/chat/completions", `{"model":"acme/o-model","messages":[{"role":"user","content":"hi"}]}`, nil)
+	if code != 400 || !strings.Contains(body, `"request_id":"r1"`) {
+		t.Fatalf("standard error must passthrough verbatim code=%d body=%s", code, body)
+	}
+}

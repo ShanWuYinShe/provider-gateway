@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+
+	"providergateway/internal/registry"
 )
 
 func smap(v any) map[string]any {
@@ -320,4 +322,98 @@ func chatResponseFormatToAnthropic(req map[string]any) (map[string]any, bool) {
 		return nil, false
 	}
 	return map[string]any{"format": map[string]any{"type": "json_schema", "schema": schema}}, true
+}
+
+// stripJSONFenceText 去掉文本首尾的 markdown 代码围栏：部分上游不严格遵守
+// response_format，会把 JSON 包在 ```json ... ``` 里。无围栏时原样返回。
+func stripJSONFenceText(s string) string {
+	t := strings.TrimSpace(s)
+	if !strings.HasPrefix(t, "```") {
+		return s
+	}
+	rest := t[3:]
+	if i := strings.IndexByte(rest, '\n'); i >= 0 {
+		if isFenceLangTag(strings.TrimSpace(rest[:i])) {
+			rest = rest[i+1:]
+		}
+	} else {
+		j := 0
+		for j < len(rest) && isFenceLangByte(rest[j]) {
+			j++
+		}
+		if j > 0 && j < len(rest) {
+			rest = rest[j:]
+		}
+	}
+	rest = strings.TrimSpace(rest)
+	if idx := strings.LastIndex(rest, "\n```"); idx >= 0 {
+		rest = rest[:idx]
+	} else if strings.HasSuffix(rest, "```") {
+		rest = rest[:len(rest)-3]
+	}
+	return strings.TrimSpace(rest)
+}
+
+func isFenceLangTag(s string) bool {
+	if len(s) > 20 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if !isFenceLangByte(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isFenceLangByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '+'
+}
+
+// StripResponseFences 对已转换的非流式响应就地去掉正文文本的代码围栏（按入站格式定位文本字段）。
+func StripResponseFences(resp map[string]any, format registry.Format) {
+	if resp == nil {
+		return
+	}
+	switch format {
+	case registry.FormatAnthropic:
+		for _, bv := range sgetArr(resp, "content") {
+			bm := smap(bv)
+			if bm != nil && sgetStr(bm, "type") == "text" {
+				if txt, ok := bm["text"].(string); ok {
+					bm["text"] = stripJSONFenceText(txt)
+				}
+			}
+		}
+	case registry.FormatResponses:
+		for _, ov := range sgetArr(resp, "output") {
+			om := smap(ov)
+			if om == nil {
+				continue
+			}
+			for _, cv := range sgetArr(om, "content") {
+				cm := smap(cv)
+				if cm != nil && sgetStr(cm, "type") == "output_text" {
+					if txt, ok := cm["text"].(string); ok {
+						cm["text"] = stripJSONFenceText(txt)
+					}
+				}
+			}
+		}
+	default: // OpenAI Chat
+		for _, cv := range sgetArr(resp, "choices") {
+			cm := smap(cv)
+			if cm == nil {
+				continue
+			}
+			if msg := sgetMap(cm, "message"); msg != nil {
+				if txt, ok := msg["content"].(string); ok {
+					msg["content"] = stripJSONFenceText(txt)
+				}
+			}
+			if txt, ok := cm["text"].(string); ok {
+				cm["text"] = stripJSONFenceText(txt)
+			}
+		}
+	}
 }

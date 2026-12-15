@@ -231,34 +231,77 @@ func (s *Server) handleCompletion(inbound registry.Format) http.HandlerFunc {
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-			if sameFormat {
-				if ct := resp.Header.Get("Content-Type"); ct != "" {
-					w.Header().Set("Content-Type", ct)
-				}
-				w.WriteHeader(resp.StatusCode)
-				_, _ = w.Write(data)
-				return
-			}
-			writeError(w, inbound, resp.StatusCode, extractErrMessage(data), "upstream_error")
+			writeUpstreamError(w, inbound, resp.StatusCode, resp.Header.Get("Content-Type"), data)
 			return
 		}
+		structured := wantsStructuredJSON(upBody, upstreamFormat)
 		if collectMode {
-			s.writeCollected(w, resp, inbound, upstreamFormat, m, modelName)
+			s.writeCollected(w, resp, inbound, upstreamFormat, m, modelName, structured)
 			return
 		}
 		if sameFormat {
-			s.pipePassthrough(w, resp, stream)
+			s.pipePassthrough(w, resp, stream, modelName)
 			return
 		}
 		if stream {
-			s.pipeConverted(w, resp, inbound, upstreamFormat, m, modelName)
+			s.pipeConverted(w, resp, inbound, upstreamFormat, m, modelName, structured)
 		} else {
-			s.writeConverted(w, resp, inbound, upstreamFormat, m, modelName)
+			s.writeConverted(w, resp, inbound, upstreamFormat, m, modelName, structured)
 		}
 	}
 }
 
-func (s *Server) pipePassthrough(w http.ResponseWriter, resp *http.Response, stream bool) {
+// wantsStructuredJSON 判断已翻译的上游请求体是否要求结构化 JSON 输出。
+func wantsStructuredJSON(upBody map[string]any, upstreamFormat registry.Format) bool {
+	shapeOf := func(m map[string]any) string {
+		if m == nil {
+			return ""
+		}
+		if s, ok := m["type"].(string); ok {
+			return s
+		}
+		return ""
+	}
+	asMap := func(v any) map[string]any {
+		if m, ok := v.(map[string]any); ok {
+			return m
+		}
+		return nil
+	}
+	switch upstreamFormat {
+	case registry.FormatAnthropic:
+		oc := asMap(upBody["output_config"])
+		t := shapeOf(asMap(oc["format"]))
+		return t == "json_schema" || t == "json_object"
+	case registry.FormatResponses:
+		textObj := asMap(upBody["text"])
+		t := shapeOf(asMap(textObj["format"]))
+		return t == "json_schema" || t == "json_object"
+	default:
+		t := shapeOf(asMap(upBody["response_format"]))
+		return t == "json_schema" || t == "json_object"
+	}
+}
+
+// rewriteModelFields 把直通响应里的模型名回填为客户端请求的全名（顶层 model 与 Responses 的 response.model）。
+func rewriteModelFields(m map[string]any, clientModel string) {
+	if m == nil || clientModel == "" {
+		return
+	}
+	if _, ok := m["model"].(string); ok {
+		m["model"] = clientModel
+	} else if obj, _ := m["object"].(string); obj == "chat.completion" || obj == "chat.completion.chunk" {
+		// 部分上游的 Chat 分块不带 model 字段，补齐为客户端请求名。
+		m["model"] = clientModel
+	}
+	if respObj, ok := m["response"].(map[string]any); ok {
+		if _, ok := respObj["model"].(string); ok {
+			respObj["model"] = clientModel
+		}
+	}
+}
+
+func (s *Server) pipePassthrough(w http.ResponseWriter, resp *http.Response, stream bool, clientModel string) {
 	ct := resp.Header.Get("Content-Type")
 	if ct == "" {
 		if stream {
@@ -270,12 +313,44 @@ func (s *Server) pipePassthrough(w http.ResponseWriter, resp *http.Response, str
 	w.Header().Set("Content-Type", ct)
 	w.WriteHeader(200)
 	if stream {
-		if f, ok := w.(http.Flusher); ok {
-			_, _ = io.CopyBuffer(flushWriter{w: w, f: f}, resp.Body, make([]byte, 8192))
+		flusher, _ := w.(http.Flusher)
+		// 流式直通逐事件回填模型全名（解析失败的事件原样输出原始 data）。
+		_ = readSSE(resp.Body, func(name string, data map[string]any, raw string) error {
+			if raw == "[DONE]" {
+				_, _ = io.WriteString(w, "data: [DONE]\n\n")
+			} else if data != nil {
+				rewriteModelFields(data, clientModel)
+				if name != "" {
+					_, _ = fmt.Fprintf(w, "event: %s\n", name)
+				}
+				b, _ := json.Marshal(data)
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+			} else if raw != "" {
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+			return nil
+		})
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		return
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var obj map[string]any
+	if err := dec.Decode(&obj); err == nil && obj != nil {
+		rewriteModelFields(obj, clientModel)
+		b, err := json.Marshal(obj)
+		if err == nil {
+			_, _ = w.Write(b)
 			return
 		}
 	}
-	_, _ = io.Copy(w, resp.Body)
+	_, _ = w.Write(data)
 }
 
 type flushWriter struct {
@@ -289,7 +364,7 @@ func (fw flushWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (s *Server) writeConverted(w http.ResponseWriter, resp *http.Response, inbound, upstreamFormat registry.Format, m *registry.Model, clientModel string) {
+func (s *Server) writeConverted(w http.ResponseWriter, resp *http.Response, inbound, upstreamFormat registry.Format, m *registry.Model, clientModel string, structured bool) {
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
 		writeError(w, inbound, 502, "read upstream: "+err.Error(), "upstream_error")
@@ -307,11 +382,14 @@ func (s *Server) writeConverted(w http.ResponseWriter, resp *http.Response, inbo
 		writeError(w, inbound, 502, "convert response: "+err.Error(), "upstream_error")
 		return
 	}
+	if structured {
+		translate.StripResponseFences(out, inbound)
+	}
 	writeJSON(w, 200, out)
 }
 
 // writeCollected 处理强制流式上游在客户端要非流式时的聚合：收 SSE chunks，拼成完整响应后按入站格式返回。
-func (s *Server) writeCollected(w http.ResponseWriter, resp *http.Response, inbound, upstreamFormat registry.Format, m *registry.Model, clientModel string) {
+func (s *Server) writeCollected(w http.ResponseWriter, resp *http.Response, inbound, upstreamFormat registry.Format, m *registry.Model, clientModel string, structured bool) {
 	collector := translate.NewChatCollector()
 	err := readSSE(resp.Body, func(name string, data map[string]any, raw string) error {
 		if raw == "[DONE]" || data == nil {
@@ -326,6 +404,9 @@ func (s *Server) writeCollected(w http.ResponseWriter, resp *http.Response, inbo
 	}
 	chatResp := collector.Result(clientModel)
 	if inbound == registry.FormatOpenAI {
+		if structured {
+			translate.StripResponseFences(chatResp, inbound)
+		}
 		writeJSON(w, 200, chatResp)
 		return
 	}
@@ -334,14 +415,20 @@ func (s *Server) writeCollected(w http.ResponseWriter, resp *http.Response, inbo
 		writeError(w, inbound, 502, "convert response: "+err.Error(), "upstream_error")
 		return
 	}
+	if structured {
+		translate.StripResponseFences(out, inbound)
+	}
 	writeJSON(w, 200, out)
 }
 
-func (s *Server) pipeConverted(w http.ResponseWriter, resp *http.Response, inbound, upstreamFormat registry.Format, m *registry.Model, clientModel string) {
+func (s *Server) pipeConverted(w http.ResponseWriter, resp *http.Response, inbound, upstreamFormat registry.Format, m *registry.Model, clientModel string, structured bool) {
 	conv, err := translate.NewStreamConverter(inbound, upstreamFormat, m, clientModel)
 	if err != nil {
 		writeError(w, inbound, 500, err.Error(), "server_error")
 		return
+	}
+	if structured {
+		conv = translate.WrapFenceStrip(conv, inbound)
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -467,6 +554,85 @@ func extractErrMessage(data []byte) string {
 		s = "upstream error"
 	}
 	return s
+}
+
+// writeUpstreamError 输出上游非 200 响应：已是入站格式标准错误形的原样透传，
+// 其余形状（如 WorkBuddy 的 error.data.{code,msg}）归一化为入站格式的标准错误。
+func writeUpstreamError(w http.ResponseWriter, inbound registry.Format, status int, upstreamCT string, data []byte) {
+	errMap := func(v any) map[string]any {
+		if m, ok := v.(map[string]any); ok {
+			return m
+		}
+		return nil
+	}
+	strOf := func(m map[string]any, key string) string {
+		if m == nil {
+			return ""
+		}
+		if s, ok := m[key].(string); ok {
+			return s
+		}
+		return ""
+	}
+	var root map[string]any
+	if json.Unmarshal(data, &root) == nil && root != nil {
+		errObj := errMap(root["error"])
+		msg := strOf(errObj, "message")
+		standard := false
+		if inbound == registry.FormatAnthropic {
+			standard = strOf(root, "type") == "error" && msg != ""
+		} else {
+			standard = msg != "" && errMap(errObj["data"]) == nil
+		}
+		if standard {
+			ct := upstreamCT
+			if ct == "" {
+				ct = "application/json"
+			}
+			w.Header().Set("Content-Type", ct)
+			w.WriteHeader(status)
+			_, _ = w.Write(data)
+			return
+		}
+		// 非标准形状：依次尝试 error.data.msg、error.msg、顶层 msg/message。
+		codeStr := ""
+		if nested := errMap(errObj["data"]); nested != nil {
+			if msg == "" {
+				msg = strOf(nested, "msg")
+			}
+			switch c := nested["code"].(type) {
+			case string:
+				codeStr = c
+			case json.Number:
+				codeStr = c.String()
+			case float64:
+				codeStr = fmt.Sprintf("%v", c)
+			}
+		}
+		if msg == "" {
+			msg = strOf(errObj, "msg")
+		}
+		if msg == "" {
+			msg = strOf(root, "msg")
+		}
+		if msg == "" {
+			msg = strOf(root, "message")
+		}
+		if msg == "" {
+			msg = extractErrMessage(data)
+		}
+		if inbound == registry.FormatAnthropic {
+			writeJSON(w, status, map[string]any{"type": "error", "error": map[string]any{"type": "upstream_error", "message": msg}})
+			return
+		}
+		code := codeStr
+		if code == "" {
+			code = "upstream_error"
+		}
+		writeJSON(w, status, map[string]any{"error": map[string]any{"message": msg, "type": "upstream_error", "code": code}})
+		return
+	}
+	writeError(w, inbound, status, extractErrMessage(data), "upstream_error")
 }
 
 // deriveSessionID 尽量从入站请求中提取会话标识（供 OpenCode Go 的 x-opencode-session），

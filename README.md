@@ -40,7 +40,7 @@
 
 - `deepseek/deepseek-flash`
 - `opencode-go/deepseek-v4.1-flash`、`opencode-go/claude-haiku-5-5`、`opencode-go/gpt-5.6-luna`
-- `workbuddy/hy3-x`、`workbuddy-ai/gpt-5.6-luna`
+- `workbuddy/glm-5.3-flash`、`workbuddy-ai/gpt-5.6-luna`
 
 裸模型名（如 `deepseek-flash`）在无歧义时也能解析；歧义时报错并列出候选全名。配置里的 `aliases` 可加自定义别名。
 
@@ -92,7 +92,7 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 ```bash
 export ANTHROPIC_BASE_URL=http://127.0.0.1:11435
 export ANTHROPIC_API_KEY=<网关key，没有就随便填一个非空值>
-export ANTHROPIC_MODEL=workbuddy/hy3-x
+export ANTHROPIC_MODEL=workbuddy/glm-5.3-flash
 ```
 
 ### Codex（Responses 入口）
@@ -128,6 +128,7 @@ env_key = "PROVIDER_GATEWAY_API_KEY"
 
 - 跨格式翻译覆盖：消息（文本/图片/工具调用与结果）、工具定义与 `tool_choice`、推理档位（`reasoning_effort` ↔ Anthropic `thinking` 预算 ↔ Responses `reasoning.effort`）、`max_tokens` / `stop`、三方流式事件互转、usage 汇总。
 - 结构化输出跨格式有翻译：Responses `text.format` ↔ Chat `response_format` ↔ Anthropic `output_config.format`；Chat 的 `json_object` 转 Anthropic 无等价写法，会被丢弃。
+- 请求结构化输出（`json_schema`/`json_object`）且走翻译路径时，网关会去掉模型正文首尾的 markdown 代码围栏（部分上游不严格遵守 `response_format`、以围栏包裹 JSON）；同格式透传不做此处理。
 - 翻译路径下历史消息里的思考文本在【转入 Anthropic】时会丢弃未签名思考块（Anthropic 对签名有校验），文本与工具调用不受影响；同格式透传不受此限制。
 - Responses 入站为无状态翻译：`previous_response_id` 不会带回服务端历史（客户端每轮发送完整 `input` 即可正常工作）。原生 Responses 模型同格式透传时不受影响。
 - OpenCode Go 的决策（system-one）与 embedding 模型不在聊天目录内，未收录。

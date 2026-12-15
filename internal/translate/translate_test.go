@@ -469,3 +469,135 @@ func TestResponseFormatConversions(t *testing.T) {
 		t.Fatalf("json_object must not produce output_config: %v", backAnthropic["output_config"])
 	}
 }
+
+func TestStripResponseFencesShapes(t *testing.T) {
+	fence := "```json\n{\"a\":1}\n```"
+	openaiResp := map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": fence}}}}
+	StripResponseFences(openaiResp, registry.FormatOpenAI)
+	gotOpenAI := openaiResp["choices"].([]any)[0].(map[string]any)["message"].(map[string]any)["content"]
+	if gotOpenAI != `{"a":1}` {
+		t.Fatalf("openai strip = %q", gotOpenAI)
+	}
+	anthResp := map[string]any{"content": []any{map[string]any{"type": "text", "text": "```\n{\"b\":2}\n```"}}}
+	StripResponseFences(anthResp, registry.FormatAnthropic)
+	if got := anthResp["content"].([]any)[0].(map[string]any)["text"]; got != `{"b":2}` {
+		t.Fatalf("anthropic strip = %q", got)
+	}
+	respResp := map[string]any{"output": []any{map[string]any{"type": "message", "content": []any{map[string]any{"type": "output_text", "text": fence + "\n some trailing note"}}}}}
+	StripResponseFences(respResp, registry.FormatResponses)
+	gotResp := respResp["output"].([]any)[0].(map[string]any)["content"].([]any)[0].(map[string]any)["text"]
+	if gotResp != `{"a":1}` {
+		t.Fatalf("responses strip = %q", gotResp)
+	}
+	plain := map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": "  hello  "}}}}
+	StripResponseFences(plain, registry.FormatOpenAI)
+	if got := plain["choices"].([]any)[0].(map[string]any)["message"].(map[string]any)["content"]; got != "  hello  " {
+		t.Fatalf("non-fence text must be untouched, got %q", got)
+	}
+}
+
+type seqConverter struct {
+	pushEvents   []OutEvent
+	finishEvents []OutEvent
+	pushed       bool
+}
+
+func (s *seqConverter) Push(name string, data map[string]any) ([]OutEvent, error) {
+	if s.pushed {
+		return nil, nil
+	}
+	s.pushed = true
+	return s.pushEvents, nil
+}
+
+func (s *seqConverter) Finish() ([]OutEvent, error) { return s.finishEvents, nil }
+
+func TestFenceStripStreamWrapperResponses(t *testing.T) {
+	inner := &seqConverter{pushEvents: []OutEvent{
+		{Name: "response.reasoning_summary_text.delta", Data: map[string]any{"type": "response.reasoning_summary_text.delta", "delta": "think"}},
+		{Name: "response.output_text.delta", Data: map[string]any{"type": "response.output_text.delta", "delta": "``"}},
+		{Name: "response.output_text.delta", Data: map[string]any{"type": "response.output_text.delta", "delta": "`json\n{\"a\":"}},
+		{Name: "response.output_text.delta", Data: map[string]any{"type": "response.output_text.delta", "delta": "1}\n```"}},
+	}, finishEvents: []OutEvent{{Name: "response.completed", Data: map[string]any{"type": "response.completed"}}}}
+	wrapped := WrapFenceStrip(inner, registry.FormatResponses)
+	outs, err := wrapped.Push("", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var joined string
+	for _, o := range outs {
+		if o.Name == "response.output_text.delta" {
+			joined += o.Data["delta"].(string)
+		}
+	}
+	fin, err := wrapped.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range fin {
+		if o.Name == "response.output_text.delta" {
+			joined += o.Data["delta"].(string)
+		}
+	}
+	if joined != `{"a":1}` {
+		t.Fatalf("joined stripped text = %q", joined)
+	}
+	inner2 := &seqConverter{pushEvents: []OutEvent{
+		{Name: "response.output_text.delta", Data: map[string]any{"type": "response.output_text.delta", "delta": "hel"}},
+		{Name: "response.output_text.delta", Data: map[string]any{"type": "response.output_text.delta", "delta": "lo"}},
+	}}
+	wrapped2 := WrapFenceStrip(inner2, registry.FormatResponses)
+	outs2, _ := wrapped2.Push("", map[string]any{})
+	if len(outs2) != 2 {
+		t.Fatalf("non-fence events must pass through untouched, got %d events", len(outs2))
+	}
+	inner3 := &seqConverter{pushEvents: []OutEvent{
+		{Name: "content_block_start", Data: map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "text", "text": ""}}},
+		{Name: "content_block_delta", Data: map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "text_delta", "text": "```json\n{\"x\":2}\n```"}}},
+		{Name: "content_block_stop", Data: map[string]any{"type": "content_block_stop", "index": 0}},
+	}}
+	wrapped3 := WrapFenceStrip(inner3, registry.FormatAnthropic)
+	outs3, _ := wrapped3.Push("", map[string]any{})
+	var joined3 string
+	for _, o := range outs3 {
+		if o.Name == "content_block_delta" {
+			joined3 += o.Data["delta"].(map[string]any)["text"].(string)
+		}
+	}
+	if joined3 != `{"x":2}` {
+		t.Fatalf("anthropic stripped text = %q (events=%v)", joined3, outs3)
+	}
+}
+
+func TestChatThinkingOmitsEmptySignature(t *testing.T) {
+	resp := mustMap(t, `{"id":"x","choices":[{"message":{"content":"hi","reasoning_content":"ponder"}}],"usage":{"prompt_tokens":1,"completion_tokens":2}}`)
+	out, err := chatRespToAnthropic(resp, testModel(), "deepseek/deepseek-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks, _ := out["content"].([]any)
+	for _, bv := range blocks {
+		bm, _ := bv.(map[string]any)
+		if bm["type"] == "thinking" {
+			if _, has := bm["signature"]; has {
+				t.Fatalf("empty signature must be omitted, block=%v", bm)
+			}
+		}
+	}
+	conv := newChatToAnthropicStream(testModel(), "deepseek/deepseek-flash")
+	chunk := mustMap(t, `{"choices":[{"delta":{"reasoning_content":"ponder"}}]}`)
+	outs, err := conv.Push("", chunk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range outs {
+		if o.Name == "content_block_start" {
+			block := o.Data["content_block"].(map[string]any)
+			if block["type"] == "thinking" {
+				if _, has := block["signature"]; has {
+					t.Fatalf("stream thinking block must omit empty signature: %v", block)
+				}
+			}
+		}
+	}
+}

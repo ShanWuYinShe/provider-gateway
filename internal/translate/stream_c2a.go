@@ -92,7 +92,7 @@ func (s *chatToAnthropicStream) Push(eventName string, data map[string]any) ([]O
 	}
 	if reasoning != "" {
 		if s.openKind != "thinking" {
-			out = append(out, s.openBlock("thinking", map[string]any{"type": "thinking", "thinking": "", "signature": ""})...)
+			out = append(out, s.openBlock("thinking", map[string]any{"type": "thinking", "thinking": ""})...)
 		}
 		out = append(out, s.deltaEvent(map[string]any{"type": "thinking_delta", "thinking": reasoning}))
 	}
