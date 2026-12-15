@@ -31,6 +31,7 @@
 | DeepSeek 官方 | OpenAI Chat、Anthropic、Responses（三端点齐全；Responses 为官方面向 Codex 新增） | 三种入站均可直转 |
 | OpenCode Go | OpenAI Chat、Anthropic、Responses（三协议网关，控制台自带转换） | 三种入站均可直转 |
 | WorkBuddy 国内/国际 | 仅 OpenAI Chat 形（`/v2/chat/completions`，强制流式） | Anthropic / Responses 入站 → 网关翻译并聚合流式。国内版网关另有 `/v1/messages`、`/responses` 路由注册痕迹，但 2026-12-14 带真实凭据与渠道头实测仍返回 500，不可用于个人账号模型，故不计入支持集 |
+| 通用 OpenAI 兼容（如 OpenRouter） | OpenAI Chat（`{baseUrl}/chat/completions`；静态条目可另行声明原生协议） | Anthropic / Responses 入站 → 网关翻译 |
 
 桌面版里每个模型行会以「直通: OpenAI·Anthropic…」徽标标出它的支持协议集。
 
@@ -75,15 +76,30 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 | --- | --- |
 | `listen` | 监听地址，默认 `127.0.0.1:11435`（也可用 `-listen` 或 `GATEWAY_LISTEN`） |
 | `apiKey` | 网关自身密钥，空=不校验（也可用 `GATEWAY_API_KEY`） |
-| `providers.<name>.type` | `deepseek` / `opencode-go` / `workbuddy` |
+| `providers.<name>.type` | `deepseek` / `opencode-go` / `workbuddy` / `openai-compatible` |
 | `providers.<name>.apiKeyEnv` | 上游密钥的环境变量名（`apiKey` 字段可直接填值或 `${ENV}` 展开） |
 | `providers.<name>.enabled` | 是否启用该渠道（不启用则其模型不可见、也不会去读凭据） |
 | `providers.<name>.models` | 仅激活列表内的模型 id（裸 id）；缺省/`null`=全部激活，`[]`=全部停用。桌面版里逐个勾选即写这个字段 |
+| `providers.<name>.catalog` | 仅 `openai-compatible`：静态模型目录条目（`id` 必填，`format`/`baseUrl`/`contextWindow`/`maxTokens`/`input`/`reasoning` 可选，缺省为 OpenAI 格式、渠道基址、纯文本）。条目元数据优先于自动发现；渠道基址非空时启动自动拉 `{baseUrl}/models` 补齐发现目录，之后每 30 分钟刷新，失败保留现有目录。桌面版对该类渠道显示「刷新目录」按钮 |
 | `providers.workbuddy*.authFile` | 显式指定 WorkBuddy 桌面凭据文件（默认自动探测 `~/Library/Application Support/CodeBuddyExtension/Data/Public/auth/` 下对应文件；环境变量 `WORKBUDDY_AUTH_FILE` / `WORKBUDDY_AI_AUTH_FILE` 亦可） |
 | `providers.workbuddy*.electronBin` | Electron 解密助手路径（默认自动定位桌面 App；环境变量 `WORKBUDDY_ELECTRON_BIN` / `WORKBUDDY_AI_ELECTRON_BIN` 亦可） |
 | `aliases` | 模型别名映射 |
 
 网关会在 `~/.provider-gateway/`（可用 `PROVIDER_GATEWAY_HOME` 改）维护 WorkBuddy 的刷新后凭据副本（0600）与模型目录缓存；桌面端凭据文件只读、永不写回。
+
+通用 OpenAI 兼容渠道示例（以 OpenRouter 为例，`config.example.json` 里默认停用，填好密钥并启用即可）：
+
+```json
+"openrouter": {
+  "type": "openai-compatible",
+  "apiKeyEnv": "OPENROUTER_API_KEY",
+  "baseUrl": "https://openrouter.ai/api/v1",
+  "enabled": true,
+  "catalog": [{ "id": "meta/muse-ember-1.1:free" }]
+}
+```
+
+桌面版每个渠道卡片上有「保存密钥」输入（写入配置中该渠道的 `apiKey`，0600 落盘、不回显），从访达启动桌面版时无需依赖终端环境变量即可用 DeepSeek/OpenCode 等渠道的密钥。
 
 ## 接入各 harness
 

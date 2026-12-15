@@ -21,6 +21,15 @@
     "workbuddy-ai": {
       "type": "workbuddy",
       "enabled": true
+    },
+    "openrouter": {
+      "type": "openai-compatible",
+      "apiKeyEnv": "OPENROUTER_API_KEY",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "enabled": false,
+      "catalog": [
+        { "id": "meta/muse-ember-1.1:free" }
+      ]
     }
   },
   "aliases": {

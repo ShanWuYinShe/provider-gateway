@@ -248,3 +248,39 @@ func TestSetListenRebindsWhileRunning(t *testing.T) {
 		t.Fatalf("persisted listen = %q, want %q", loaded.Listen, newAddr)
 	}
 }
+
+func TestSetProviderAPIKeyPersists(t *testing.T) {
+	app, cfgPath := setupApp(t)
+	if err := app.SetProviderAPIKey("deepseek", "sk-test-123"); err != nil {
+		t.Fatal(err)
+	}
+	if got := app.runtimes["deepseek"].APIKeyValue(); got != "sk-test-123" {
+		t.Fatalf("runtime key not updated, got %q", got)
+	}
+	loaded, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Providers["deepseek"].APIKey != "sk-test-123" {
+		t.Fatalf("persisted provider key = %q", loaded.Providers["deepseek"].APIKey)
+	}
+	// 状态视图绝不回显上游密钥。
+	st := app.GetState()
+	for _, p := range st.Providers {
+		for _, m := range p.Models {
+			if m.PublicID == "sk-test-123" || m.ID == "sk-test-123" {
+				t.Fatal("provider key leaked into state view")
+			}
+		}
+	}
+	if err := app.SetProviderAPIKey("nope", "x"); err == nil {
+		t.Fatal("unknown provider must error")
+	}
+	if err := app.SetProviderAPIKey("deepseek", ""); err != nil {
+		t.Fatal(err)
+	}
+	loaded, _ = config.Load(cfgPath)
+	if loaded.Providers["deepseek"].APIKey != "" {
+		t.Fatalf("cleared key must persist empty, got %q", loaded.Providers["deepseek"].APIKey)
+	}
+}

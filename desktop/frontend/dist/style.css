@@ -38,6 +38,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 -app
 input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
 .err-line { padding: 8px 14px; color: var(--danger); font-size: 12px; border-bottom: 1px solid var(--border); word-break: break-all; }
 .cred-line { padding: 8px 14px; color: var(--accent-2); font-size: 12px; border-bottom: 1px solid var(--border); word-break: break-all; }
+.key-row { display: flex; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.key-row input { flex: 1; background: var(--panel-2); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 6px 9px; font-size: 13px; outline: none; }
+.key-row input:focus { border-color: var(--accent); }
 .model-list { display: flex; flex-direction: column; }
 .model-row { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; padding: 8px 14px; border-bottom: 1px solid rgba(44,51,69,.55); }
 .model-row:last-child { border-bottom: none; }

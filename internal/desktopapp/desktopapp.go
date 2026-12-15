@@ -241,6 +241,24 @@ func (a *App) SetGatewayAPIKey(key string) error {
 	return a.saveLocked()
 }
 
+// SetProviderAPIKey 保存某渠道的上游 API 密钥到配置（明文落盘 0600；留空=清除）。
+// 密钥不经 GetState 回显，前端只显示已配置的环境变量名。
+func (a *App) SetProviderAPIKey(name string, key string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	pc, ok := a.cfg.Providers[name]
+	if !ok {
+		return fmt.Errorf("unknown provider %q", name)
+	}
+	pc.APIKey = strings.TrimSpace(key)
+	a.cfg.Providers[name] = pc
+	if err := a.saveLocked(); err != nil {
+		return err
+	}
+	a.syncProviderLocked(name)
+	return nil
+}
+
 func (a *App) SetProviderEnabled(name string, enabled bool) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
