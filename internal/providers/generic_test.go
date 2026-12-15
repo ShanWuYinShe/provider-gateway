@@ -1,0 +1,135 @@
+package providers
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"providergateway/internal/config"
+	"providergateway/internal/registry"
+)
+
+func discoveryServer(t *testing.T, status int) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models" {
+			t.Errorf("discovery path = %s", r.URL.Path)
+		}
+		if status != http.StatusOK {
+			w.WriteHeader(status)
+			io.WriteString(w, `{"error":"boom"}`)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"data":[
+			{"id":"test/static","context_length":555,"architecture":{"modality":"text->text"}},
+			{"id":"test/new-one","context_length":2000,"architecture":{"modality":"text+image->text","input_modalities":["text","image"]},"supported_parameters":["reasoning","tools"],"top_provider":{"context_length":2000,"max_completion_tokens":777}},
+			{"id":"","context_length":10}
+		]}`)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func waitForModel(t *testing.T, reg *registry.Registry, publicID string) *registry.Model {
+	t.Helper()
+	for i := 0; i < 50; i++ {
+		if m, err := reg.Resolve(publicID); err == nil {
+			return m
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("model %s never appeared in registry", publicID)
+	return nil
+}
+
+func TestGenericStaticCatalogAndDiscovery(t *testing.T) {
+	up := discoveryServer(t, http.StatusOK)
+	cfg := &config.Config{
+		Listen: "127.0.0.1:0",
+		Providers: map[string]config.ProviderConfig{
+			"genx": {
+				Type:    "openai-compatible",
+				BaseURL: up.URL,
+				APIKey:  "test-key",
+				Catalog: []config.ModelCatalogEntry{
+					{ID: "test/static", Format: "anthropic", ContextWindow: 999, MaxTokens: 111, Input: []string{"text", "image"}, Reasoning: true},
+				},
+			},
+		},
+	}
+	reg, runtimes, err := Build(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := runtimes["genx"]
+	// 静态条目立即可见且元数据不被发现结果覆盖。
+	m := waitForModel(t, reg, "genx/test/static")
+	if m.Format != registry.FormatAnthropic || m.ContextWindow != 999 || m.MaxTokens != 111 || !m.Reasoning {
+		t.Fatalf("static entry overwritten by discovery: %+v", m)
+	}
+	// 发现的新模型_defaults 合理。
+	nm := waitForModel(t, reg, "genx/test/new-one")
+	if nm.Format != registry.FormatOpenAI || nm.BaseURL != up.URL || nm.ContextWindow != 2000 || nm.MaxTokens != 777 {
+		t.Fatalf("discovered model wrong: %+v", nm)
+	}
+	if len(nm.Input) != 2 || nm.Input[1] != "image" || !nm.Reasoning {
+		t.Fatalf("discovered modalities/reasoning wrong: %+v", nm)
+	}
+	if _, ok := nm.BaseFor(registry.FormatAnthropic); ok {
+		t.Fatal("generic discovered model must only support openai native")
+	}
+	// 激活过滤只影响 LiveModels，不影响 AllModels（桌面端需要全量可勾选）。
+	pc := cfg.Providers["genx"]
+	pc.Models = []string{"test/static"}
+	cfg.Providers["genx"] = pc
+	if got := rt.LiveModels(); len(got) != 1 || got[0].ID != "test/static" {
+		t.Fatalf("LiveModels filter = %v", got)
+	}
+	if got := rt.AllModels(); len(got) < 2 {
+		t.Fatalf("AllModels must include discovered models, got %d", len(got))
+	}
+}
+
+func TestGenericDiscoveryFailureKeepsStatic(t *testing.T) {
+	up := discoveryServer(t, http.StatusInternalServerError)
+	cfg := &config.Config{
+		Listen: "127.0.0.1:0",
+		Providers: map[string]config.ProviderConfig{
+			"genx": {
+				Type:    "openai-compatible",
+				BaseURL: up.URL,
+				APIKey:  "test-key",
+				Catalog: []config.ModelCatalogEntry{{ID: "test/static", ContextWindow: 999}},
+			},
+		},
+	}
+	_, runtimes, err := Build(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := runtimes["genx"]
+	if _, err := rt.RefreshCatalog(); err == nil {
+		t.Fatal("failed discovery must return error")
+	}
+	if got := rt.AllModels(); len(got) != 1 || got[0].ID != "test/static" || got[0].ContextWindow != 999 {
+		t.Fatalf("static catalog must survive discovery failure: %+v", got)
+	}
+}
+
+func TestGenericEntryDefaults(t *testing.T) {
+	m := genericEntryModel("genx", "https://example.com/v1/", config.ModelCatalogEntry{ID: "a/b"})
+	if m.Format != registry.FormatOpenAI || m.BaseURL != "https://example.com/v1" || len(m.Input) != 1 || m.Input[0] != "text" {
+		t.Fatalf("defaults wrong: %+v", m)
+	}
+	m2 := genericEntryModel("genx", "https://example.com/v1", config.ModelCatalogEntry{ID: "c", Format: "responses", BaseURL: "https://other.example.com/v2/"})
+	if m2.Format != registry.FormatResponses || m2.BaseURL != "https://other.example.com/v2" {
+		t.Fatalf("explicit entry wrong: %+v", m2)
+	}
+	if !strings.HasSuffix(strings.TrimRight(m2.BaseURL, "/"), "/v2") {
+		t.Fatalf("base trim wrong: %q", m2.BaseURL)
+	}
+}

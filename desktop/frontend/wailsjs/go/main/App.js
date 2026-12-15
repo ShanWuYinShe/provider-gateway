@@ -38,6 +38,10 @@ export function SetModelEnabled(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetModelEnabled'](arg1, arg2, arg3);
 }
 
+export function SetProviderAPIKey(arg1, arg2) {
+  return window['go']['main']['App']['SetProviderAPIKey'](arg1, arg2);
+}
+
 export function SetProviderEnabled(arg1, arg2) {
   return window['go']['main']['App']['SetProviderEnabled'](arg1, arg2);
 }

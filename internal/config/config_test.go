@@ -108,3 +108,36 @@ func TestLoadRejectsInvalidListenAndBaseURL(t *testing.T) {
 		t.Fatal("non-http baseUrl must be rejected")
 	}
 }
+
+func TestLoadGenericProviderCatalog(t *testing.T) {
+	clearGatewayEnv(t)
+	path := writeConfig(t, `{"providers": {"openrouter": {"type": "openai-compatible", "apiKeyEnv": "OPENROUTER_API_KEY", "baseUrl": "https://openrouter.ai/api/v1", "enabled": false, "catalog": [{"id": "meta/muse-ember-1.1:free"}, {"id": "x/y", "format": "responses", "baseUrl": "https://example.com/v1", "contextWindow": 1000}]}}}`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc := cfg.Providers["openrouter"]
+	if pc.Type != "openai-compatible" || len(pc.Catalog) != 2 || pc.Catalog[1].Format != "responses" || pc.Catalog[1].ContextWindow != 1000 {
+		t.Fatalf("generic catalog not loaded: %+v", pc)
+	}
+	if pc.Models != nil {
+		t.Fatalf("generic models filter must stay nil (all enabled), got %#v", pc.Models)
+	}
+}
+
+func TestLoadGenericProviderValidation(t *testing.T) {
+	clearGatewayEnv(t)
+	cases := map[string]string{
+		"no base and no catalog":     `{"providers": {"g": {"type": "openai-compatible"}}}`,
+		"catalog entry without base": `{"providers": {"g": {"type": "openai-compatible", "catalog": [{"id": "m"}]}}}`,
+		"duplicate catalog id":       `{"providers": {"g": {"type": "openai-compatible", "baseUrl": "https://example.com/v1", "catalog": [{"id": "m"}, {"id": "m"}]}}}`,
+		"unknown catalog format":     `{"providers": {"g": {"type": "openai-compatible", "baseUrl": "https://example.com/v1", "catalog": [{"id": "m", "format": "bogus"}]}}}`,
+		"empty catalog id":           `{"providers": {"g": {"type": "openai-compatible", "baseUrl": "https://example.com/v1", "catalog": [{"id": ""}]}}}`,
+	}
+	for name, doc := range cases {
+		path := writeConfig(t, doc)
+		if _, err := Load(path); err == nil {
+			t.Fatalf("%s: must be rejected", name)
+		}
+	}
+}

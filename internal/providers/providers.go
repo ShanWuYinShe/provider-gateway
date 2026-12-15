@@ -19,6 +19,7 @@ type Runtime struct {
 	Cfg     config.ProviderConfig
 	KeyEnvs []string
 	wb      *workBuddyProvider // type=workbuddy 时非空
+	gen     *genericProvider   // type=openai-compatible 时非空
 	// enabledFn/enabledModelsFn 读取实时配置（GUI 运行时改开关时与注册表同步）。
 	enabledFn       func() bool
 	enabledModelsFn func() []string
@@ -47,11 +48,16 @@ func (rt *Runtime) AllModels() []registry.Model {
 	if rt.wb != nil {
 		return rt.wb.models()
 	}
+	if rt.gen != nil {
+		return rt.gen.models()
+	}
 	switch rt.Type {
 	case "deepseek":
 		return deepseekModels(rt)
 	case "opencode-go":
 		return withGatewayFormats(opencodeGoModels(rt.Name, rt))
+	case "openai-compatible":
+		return nil // 实际目录由 gen 持有，这里仅作兜底
 	default:
 		return extraModels(rt.Name, rt, rt.Cfg)
 	}
@@ -72,6 +78,12 @@ func (rt *Runtime) LiveModels() []registry.Model {
 // CheckCredential 返回 workbuddy 桌面登录态摘要（只读本地凭据，不打印 token）。
 func (rt *Runtime) CheckCredential() (string, error) {
 	if rt.wb == nil {
+		if rt.gen != nil {
+			if rt.APIKeyValue() == "" {
+				return "", fmt.Errorf("provider %s: api key not configured (env %v)", rt.Name, rt.KeyEnvs)
+			}
+			return "api key configured", nil
+		}
 		return "", nil
 	}
 	cred, err := rt.wb.credential()
@@ -88,6 +100,9 @@ func (rt *Runtime) CheckCredential() (string, error) {
 // RefreshCatalog 同步刷新 workbuddy 目录并更新注册表，返回模型总数。非 workbuddy 渠道直接返回当前数。
 func (rt *Runtime) RefreshCatalog() (int, error) {
 	if rt.wb == nil {
+		if rt.gen != nil {
+			return rt.gen.refreshOnce()
+		}
 		return len(rt.AllModels()), nil
 	}
 	return rt.wb.refreshCatalogOnce()
@@ -209,7 +224,7 @@ func Build(cfg *config.Config) (*registry.Registry, map[string]*Runtime, error) 
 			rt.Type = name
 		}
 		if !config.KnownProviderTypes[rt.Type] {
-			return nil, nil, fmt.Errorf("provider %q: unknown type %q (known types: deepseek, opencode-go, workbuddy)", name, rt.Type)
+			return nil, nil, fmt.Errorf("provider %q: unknown type %q (known types: deepseek, opencode-go, workbuddy, openai-compatible)", name, rt.Type)
 		}
 		providerName := name
 		rt.enabledFn = func() bool { return cfg.Providers[providerName].IsEnabled() }
@@ -224,6 +239,14 @@ func Build(cfg *config.Config) (*registry.Registry, map[string]*Runtime, error) 
 			wb.modelsFn = rt.enabledModelsFn
 			rt.wb = wb
 			wb.startCatalogRefresh(reg)
+		}
+		if rt.Type == "openai-compatible" {
+			gen := newGenericProvider(name, pc)
+			gen.enabledFn = rt.enabledFn
+			gen.modelsFn = rt.enabledModelsFn
+			gen.keyFn = rt.APIKeyValue
+			rt.gen = gen
+			gen.startRefresh(reg)
 		}
 		if !pc.IsEnabled() {
 			continue

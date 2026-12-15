@@ -45,9 +45,12 @@ function modelRow(p, m) {
 function providerCard(p) {
   const visible = (p.models || []).filter((m) => !searchText || m.id.toLowerCase().includes(searchText) || p.name.toLowerCase().includes(searchText));
   const keyEnvs = (p.keyEnvs && p.keyEnvs.length) ? '<span class="chip">' + esc(p.keyEnvs.join(" / ")) + '</span>' : "";
-  const wbButtons = p.isWorkBuddy ?
+  const wbButtons = (p.isWorkBuddy || p.type === "openai-compatible") ?
     '<button class="btn btn-small" data-action="refresh-catalog" data-provider="' + esc(p.name) + '">刷新目录</button>' +
-    '<button class="btn btn-small" data-action="check-cred" data-provider="' + esc(p.name) + '">检查登录态</button>' : "";
+    (p.isWorkBuddy ? '<button class="btn btn-small" data-action="check-cred" data-provider="' + esc(p.name) + '">检查登录态</button>' : "") : "";
+  const keyRow = (p.keyEnvs && p.keyEnvs.length) ?
+    '<div class="key-row"><input type="password" data-provider-key placeholder="上游 API Key（保存到配置文件，留空保存=清除）" autocomplete="off">' +
+    '<button class="btn btn-small" data-action="set-provider-key" data-provider="' + esc(p.name) + '">保存密钥</button></div>' : "";
   return '<section class="card">' +
     '<div class="card-head">' +
     '<span class="p-name">' + esc(p.name) + '</span>' +
@@ -58,6 +61,7 @@ function providerCard(p) {
     '<button class="btn btn-small" data-action="none" data-provider="' + esc(p.name) + '">全部停用</button>' +
     '<label class="switch"><input type="checkbox" data-action="provider-enabled" data-provider="' + esc(p.name) + '" ' + (p.enabled ? "checked" : "") + ' /> 渠道启用</label>' +
     '</div></div>' +
+    keyRow +
     (p.catalogErr ? '<div class="err-line">目录错误: ' + esc(p.catalogErr) + '</div>' : "") +
     (credText[p.name] ? '<div class="cred-line">' + esc(credText[p.name]) + '</div>' : "") +
     '<div class="model-list">' + (visible.length ? visible.map((m) => modelRow(p, m)).join("") : '<div class="empty">没有匹配的模型（搜索条件或目录为空）</div>') + '</div>' +
@@ -116,6 +120,11 @@ function bindEvents() {
       try { credText[provider] = await api().CheckCredential(provider); }
       catch (e) { credText[provider] = "登录态异常: " + e; }
       render(stateCache);
+    } else if (action === "set-provider-key") {
+      const input = el.closest("section") ? el.closest("section").querySelector("input[data-provider-key]") : null;
+      try { await api().SetProviderAPIKey(provider, input ? input.value : ""); credText[provider] = "上游密钥已保存"; if (input) input.value = ""; }
+      catch (e) { credText[provider] = "保存密钥失败: " + e; }
+      await refresh();
     }
   });
   document.getElementById("btnToggleGateway").addEventListener("click", () => {

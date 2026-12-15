@@ -13,14 +13,27 @@ import (
 // ProviderConfig 是一个上游渠道的配置。
 // APIKeyEnv 指向环境变量名（优先）；APIKey 支持 ${ENV} 形式展开，留空则从环境变量取。
 type ProviderConfig struct {
-	Type        string   `json:"type,omitempty"`
-	APIKeyEnv   string   `json:"apiKeyEnv,omitempty"`
-	APIKey      string   `json:"apiKey,omitempty"`
-	BaseURL     string   `json:"baseUrl,omitempty"`
-	Enabled     *bool    `json:"enabled,omitempty"`
-	AuthFile    string   `json:"authFile,omitempty"`    // workbuddy: 显式指定桌面凭据文件
-	ElectronBin string   `json:"electronBin,omitempty"` // workbuddy: Electron 解密助手路径
-	Models      []string `json:"models"`                // 不加 omitempty：空列表须落盘表示「全部不激活」，null 表示全部激活      // 非空=仅激活列表内的模型 id（裸 id）；空=全部激活
+	Type        string              `json:"type,omitempty"`
+	APIKeyEnv   string              `json:"apiKeyEnv,omitempty"`
+	APIKey      string              `json:"apiKey,omitempty"`
+	BaseURL     string              `json:"baseUrl,omitempty"`
+	Enabled     *bool               `json:"enabled,omitempty"`
+	AuthFile    string              `json:"authFile,omitempty"`    // workbuddy: 显式指定桌面凭据文件
+	ElectronBin string              `json:"electronBin,omitempty"` // workbuddy: Electron 解密助手路径
+	Models      []string            `json:"models"`                // 不加 omitempty：空列表须落盘表示「全部不激活」，null 表示全部激活      // 非空=仅激活列表内的模型 id（裸 id）；空=全部激活
+	Catalog     []ModelCatalogEntry `json:"catalog,omitempty"`     // openai-compatible: 静态模型目录（条目元数据优先于自动发现结果）
+}
+
+// ModelCatalogEntry 是通用 OpenAI 兼容渠道的静态目录条目，空字段取默认值：
+// Format 缺省 openai，BaseURL 缺省渠道基址，Input 缺省 ["text"]。
+type ModelCatalogEntry struct {
+	ID            string   `json:"id"`
+	Format        string   `json:"format,omitempty"` // openai / anthropic / responses
+	BaseURL       string   `json:"baseUrl,omitempty"`
+	ContextWindow int      `json:"contextWindow,omitempty"`
+	MaxTokens     int      `json:"maxTokens,omitempty"`
+	Input         []string `json:"input,omitempty"`
+	Reasoning     bool     `json:"reasoning,omitempty"`
 }
 
 func (p ProviderConfig) IsEnabled() bool { return p.Enabled == nil || *p.Enabled }
@@ -36,9 +49,10 @@ func boolp(b bool) *bool { return &b }
 
 // KnownProviderTypes 是受支持的渠道类型（type 字段值）。
 var KnownProviderTypes = map[string]bool{
-	"deepseek":    true,
-	"opencode-go": true,
-	"workbuddy":   true,
+	"deepseek":          true,
+	"opencode-go":       true,
+	"workbuddy":         true,
+	"openai-compatible": true,
 }
 
 // Validate 校验合并后的完整配置：监听地址、渠道类型、上游基址与别名。
@@ -64,12 +78,44 @@ func (c *Config) Validate() error {
 			effectiveType = name
 		}
 		if !KnownProviderTypes[effectiveType] {
-			return fmt.Errorf("provider %q: unknown type %q (known types: deepseek, opencode-go, workbuddy)", name, effectiveType)
+			return fmt.Errorf("provider %q: unknown type %q (known types: deepseek, opencode-go, workbuddy, openai-compatible)", name, effectiveType)
 		}
 		if pc.BaseURL != "" {
 			u, err := url.Parse(pc.BaseURL)
 			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 				return fmt.Errorf("provider %q: invalid baseUrl %q", name, pc.BaseURL)
+			}
+		}
+		seenCatalog := map[string]bool{}
+		for _, e := range pc.Catalog {
+			if e.ID == "" {
+				return fmt.Errorf("provider %q: catalog entry id is empty", name)
+			}
+			if seenCatalog[e.ID] {
+				return fmt.Errorf("provider %q: duplicate catalog id %q", name, e.ID)
+			}
+			seenCatalog[e.ID] = true
+			switch e.Format {
+			case "", "openai", "anthropic", "responses":
+			default:
+				return fmt.Errorf("provider %q: catalog %q unknown format %q", name, e.ID, e.Format)
+			}
+			if e.BaseURL != "" {
+				u, err := url.Parse(e.BaseURL)
+				if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+					return fmt.Errorf("provider %q: catalog %q invalid baseUrl %q", name, e.ID, e.BaseURL)
+				}
+			}
+		}
+		if effectiveType == "openai-compatible" && pc.BaseURL == "" {
+			// 无渠道基址时，每条目录条目必须自带 BaseURL（且自动发现不可用）。
+			if len(pc.Catalog) == 0 {
+				return fmt.Errorf("provider %q: baseUrl is required for openai-compatible provider", name)
+			}
+			for _, e := range pc.Catalog {
+				if e.BaseURL == "" {
+					return fmt.Errorf("provider %q: catalog %q baseUrl is empty and provider baseUrl is not set", name, e.ID)
+				}
 			}
 		}
 	}
@@ -141,6 +187,9 @@ func Load(path string) (*Config, error) {
 				}
 				if pc.Models != nil {
 					merged.Models = pc.Models
+				}
+				if pc.Catalog != nil {
+					merged.Catalog = pc.Catalog
 				}
 				cfg.Providers[name] = merged
 			}
