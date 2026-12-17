@@ -2,6 +2,7 @@
 const api = () => window.go.main.App;
 let stateCache = null;
 let searchText = "";
+const providerSearchText = {};
 const credText = {};
 let modelLimit = 60;
 const MODEL_PAGE = 60;
@@ -17,10 +18,12 @@ function fmtCtx(n) {
   return "" + n;
 }
 function providerVisibleModels(p) {
-  const q = searchText;
-  return (p.models || []).filter((m) =>
-    !q || (m.publicId || "").toLowerCase().includes(q) || (m.id || "").toLowerCase().includes(q) || p.name.toLowerCase().includes(q)
-  );
+  const q = providerSearchText[p.name] || "";
+  return (p.models || []).filter((m) => {
+    if (!q) return true;
+    const hay = (p.name + " " + (m.publicId || "") + " " + (m.id || "")).toLowerCase();
+    return q.split(/\s+/).every((part) => hay.includes(part));
+  });
 }
 async function waitBinding() {
   for (let i = 0; i < 100; i++) {
@@ -53,6 +56,7 @@ function modelRow(p, m) {
     '</div></div>';
 }
 function providerCard(p) {
+  const query = providerSearchText[p.name] || "";
   const all = p.models || [];
   const visible = providerVisibleModels(p);
   const shown = visible.slice(0, modelLimit);
@@ -72,15 +76,21 @@ function providerCard(p) {
   const keyRow = (p.keyEnvs && p.keyEnvs.length) ?
     '<div class="key-row"><input type="password" data-provider-key placeholder="上游 API Key（保存到配置文件，留空保存=清除）" autocomplete="off">' +
     '<button class="btn btn-small" data-action="set-provider-key" data-provider="' + esc(p.name) + '" aria-label="保存 ' + esc(p.name) + ' 的上游 API 密钥">保存密钥</button></div>' : "";
-  const listMeta = (searchText || remaining > 0)
+  const filterActions = query && visible.length
+    ? '<span class="filter-actions">' +
+      '<button class="btn btn-small" data-action="enable-filtered" data-provider="' + esc(p.name) + '" aria-label="启用 ' + esc(p.name) + ' 的 ' + visible.length + ' 个筛选结果" title="只新增启用当前筛选结果，不影响其它已启用模型"' + (visible.every((m) => m.enabled) ? " disabled" : "") + '>启用筛选结果</button>' +
+      '<button class="btn btn-small" data-action="only-filtered" data-provider="' + esc(p.name) + '" aria-label="只启用 ' + esc(p.name) + ' 的 ' + visible.length + ' 个筛选结果，停用该渠道其它模型" title="停用该渠道其它模型，只保留当前筛选结果"' + (visible.every((m) => m.enabled) && enabledCount === visible.length ? " disabled" : "") + '>只启用筛选结果</button>' +
+      '</span>'
+    : "";
+  const listMeta = (query || remaining > 0)
     ? '<div class="list-meta" aria-live="polite">' +
-      (searchText ? '<span>搜索 “' + esc(searchText) + '” 匹配 ' + visible.length + ' 个</span>' : '') +
-      (remaining > 0 ? '<span>已显示 ' + shown.length + ' / ' + visible.length + ' 个</span>' : '') +
+      '<span>' + (query ? '搜索 “' + esc(query) + '” 匹配 ' + visible.length + ' 个' : '') + (query && remaining > 0 ? ' · ' : '') + (remaining > 0 ? '已显示 ' + shown.length + ' / ' + visible.length + ' 个' : '') + '</span>' +
+      filterActions +
       '</div>'
     : "";
   const listHtml = shown.length
     ? shown.map((m) => modelRow(p, m)).join("")
-    : '<div class="empty">' + (searchText ? '没有匹配的模型<br><button class="btn btn-small" data-action="clear-search">清除搜索</button>' : '该渠道暂无模型') + '</div>';
+    : '<div class="empty">' + (query ? '没有匹配的模型<br><button class="btn btn-small" data-action="clear-search">清除搜索</button>' : '该渠道暂无模型') + '</div>';
   const moreBtn = remaining > 0 ? '<div class="load-more"><button class="btn" data-action="show-more">显示更多（还有 ' + remaining + ' 个）</button></div>' : "";
   return '<section class="card">' +
     '<div class="card-head">' +
@@ -103,10 +113,11 @@ function providerCard(p) {
 }
 function providerTab(p, index) {
   const all = p.models || [];
+  const query = providerSearchText[p.name] || "";
   const match = providerVisibleModels(p).length;
-  const count = searchText ? match + '/' + all.length : String(all.length);
+  const count = query ? match + '/' + all.length : String(all.length);
   const selected = p.name === activeProvider;
-  const label = p.name + "，" + (p.enabled ? "已启用" : "已停用") + "，" + all.length + " 个模型" + (searchText ? "，搜索匹配 " + match + " 个" : "");
+  const label = p.name + "，" + (p.enabled ? "已启用" : "已停用") + "，" + all.length + " 个模型" + (query ? "，搜索匹配 " + match + " 个" : "");
   return '<button type="button" role="tab" id="provider-tab-' + index + '" class="provider-tab' + (selected ? ' is-active' : '') + (p.enabled ? '' : ' is-off') + '" aria-selected="' + (selected ? 'true' : 'false') + '" aria-controls="providerPanel" tabindex="' + (selected ? '0' : '-1') + '" data-action="select-provider" data-provider="' + esc(p.name) + '" aria-label="' + esc(label) + '" title="' + esc(label) + '">' +
     '<span class="tab-name">' + esc(p.name) + '</span>' +
     '<span class="tab-count">' + count + '</span>' +
@@ -117,6 +128,9 @@ function selectProvider(name) {
   const st = stateCache;
   if (!st || !(st.providers || []).some((p) => p.name === name)) return;
   activeProvider = name;
+  searchText = providerSearchText[name] || "";
+  const searchInput = document.getElementById("searchInput");
+  if (searchInput) searchInput.value = searchText;
   modelLimit = MODEL_PAGE;
   try { localStorage.setItem("providerGateway.activeProvider", name); } catch (e) {}
   render(st);
@@ -124,6 +138,14 @@ function selectProvider(name) {
   if (panel) panel.scrollTop = 0;
   const tab = document.querySelector('#providerTabs [aria-selected="true"]');
   if (tab) tab.focus({ preventScroll: true });
+}
+function clearProviderSearch() {
+  searchText = "";
+  if (activeProvider) providerSearchText[activeProvider] = "";
+  modelLimit = MODEL_PAGE;
+  const input = document.getElementById("searchInput");
+  if (input) input.value = "";
+  render(stateCache);
 }
 function render(st) {
   if (!st) return;
@@ -144,11 +166,21 @@ function render(st) {
   const errEl = document.getElementById("serveErr");
   if (st.serveErr) { errEl.textContent = "网关错误: " + st.serveErr; errEl.classList.remove("hidden"); }
   else errEl.classList.add("hidden");
-  document.getElementById("configPathText").textContent = "配置文件: " + st.configPath;
+  let footerText = "配置文件: " + st.configPath;
+  if (st.codexCatalogCount > 0) footerText += " · Codex 模型列表: " + st.codexCatalogCount + " 个（自动同步）";
+  if (st.codexCatalogErr) footerText += " · Codex 模型列表同步失败: " + st.codexCatalogErr;
+  document.getElementById("configPathText").textContent = footerText;
   let activeIndex = providers.findIndex((p) => p.name === activeProvider);
   if (activeIndex < 0) {
     activeIndex = providers.length ? 0 : -1;
     activeProvider = activeIndex >= 0 ? providers[activeIndex].name : "";
+  }
+  searchText = providerSearchText[activeProvider] || "";
+  const searchInput = document.getElementById("searchInput");
+  if (searchInput) {
+    if (document.activeElement !== searchInput) searchInput.value = searchText;
+    searchInput.placeholder = activeProvider ? "搜索 " + activeProvider + " 的模型名…" : "搜索模型名";
+    searchInput.setAttribute("aria-label", activeProvider ? "搜索 " + activeProvider + " 的模型" : "搜索模型");
   }
   document.getElementById("providerTabs").innerHTML = providers.map(providerTab).join("");
   const panel = document.getElementById("providerPanel");
@@ -183,7 +215,32 @@ function bindEvents() {
     const provider = el.getAttribute("data-provider");
     if (action === "select-provider") { selectProvider(provider); return; }
     if (action === "show-more") { modelLimit += MODEL_PAGE; render(stateCache); return; }
-    if (action === "clear-search") { document.getElementById("searchInput").value = ""; searchText = ""; modelLimit = MODEL_PAGE; render(stateCache); return; }
+    if (action === "clear-search") { clearProviderSearch(); return; }
+    if (action === "enable-filtered" || action === "only-filtered") {
+      const st = stateCache;
+      const p = st && (st.providers || []).find((x) => x.name === provider);
+      if (!p) return;
+      const all = p.models || [];
+      const visible = providerVisibleModels(p);
+      if (!visible.length) return;
+      const visibleIds = new Set(visible.map((m) => m.id));
+      let ids;
+      if (action === "only-filtered") {
+        const otherCount = all.length - visible.length;
+        if (otherCount > 0 && !window.confirm("将在 " + p.name + " 中只启用当前筛选的 " + visible.length + " 个模型，并停用其余 " + otherCount + " 个模型。继续？")) return;
+        ids = visible.map((m) => m.id);
+      } else {
+        ids = all.filter((m) => m.enabled || visibleIds.has(m.id)).map((m) => m.id);
+      }
+      try {
+        await api().SetEnabledModels(provider, ids);
+        credText[provider] = action === "only-filtered" ? "已只启用 " + visible.length + " 个筛选结果" : "已启用 " + visible.length + " 个筛选结果";
+      } catch (e) {
+        credText[provider] = "启用失败: " + e;
+      }
+      await refresh();
+      return;
+    }
     if (action === "copy") copyText(el.getAttribute("data-url"), el);
     else if (action === "copy-model") copyText(el.getAttribute("data-model"), el);
     else if (action === "all") call(() => api().SetAllModelsEnabled(provider, true));
@@ -236,15 +293,13 @@ function bindEvents() {
   const searchInput = document.getElementById("searchInput");
   searchInput.addEventListener("input", (ev) => {
     searchText = ev.target.value.trim().toLowerCase();
+    if (activeProvider) providerSearchText[activeProvider] = searchText;
     modelLimit = MODEL_PAGE;
     render(stateCache);
   });
   searchInput.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && searchText) {
-      ev.target.value = "";
-      searchText = "";
-      modelLimit = MODEL_PAGE;
-      render(stateCache);
+      clearProviderSearch();
     }
   });
 }

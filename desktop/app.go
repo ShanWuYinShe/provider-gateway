@@ -40,6 +40,10 @@ func (a *App) SetAllModelsEnabled(provider string, enabled bool) error {
 	return a.core.SetAllModelsEnabled(provider, enabled)
 }
 
+func (a *App) SetEnabledModels(provider string, ids []string) error {
+	return a.core.SetEnabledModels(provider, ids)
+}
+
 func (a *App) StartGateway() error { return a.core.StartGateway() }
 
 func (a *App) StopGateway() error { return a.core.StopGateway() }

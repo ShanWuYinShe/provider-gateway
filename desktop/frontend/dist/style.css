@@ -67,6 +67,7 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent);
 .empty { padding: 28px; text-align: center; color: var(--muted); }
 .empty .btn { margin-top: 10px; }
 .list-meta { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; padding: 7px 14px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+.filter-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .load-more { padding: 12px 14px; border-top: 1px solid var(--border); text-align: center; }
 .provider-tab:focus-visible, .btn:focus-visible, input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
 .field input:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 1px; }

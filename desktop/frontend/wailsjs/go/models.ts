@@ -78,6 +78,8 @@ export namespace desktopapp {
 	    configPath: string;
 	    enabledCount: number;
 	    totalCount: number;
+	    codexCatalogCount: number;
+	    codexCatalogErr?: string;
 	    providers: ProviderView[];
 	
 	    static createFrom(source: any = {}) {
@@ -95,6 +97,8 @@ export namespace desktopapp {
 	        this.configPath = source["configPath"];
 	        this.enabledCount = source["enabledCount"];
 	        this.totalCount = source["totalCount"];
+	        this.codexCatalogCount = source["codexCatalogCount"];
+	        this.codexCatalogErr = source["codexCatalogErr"];
 	        this.providers = this.convertValues(source["providers"], ProviderView);
 	    }
 	

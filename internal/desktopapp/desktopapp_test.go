@@ -16,6 +16,7 @@ func setupApp(t *testing.T) (*App, string) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("PROVIDER_GATEWAY_HOME", filepath.Join(dir, "state"))
+	t.Setenv("CODEX_HOME", t.TempDir())
 	cfgPath := filepath.Join(dir, "config.json")
 	doc := map[string]any{
 		"listen": "127.0.0.1:11437",
