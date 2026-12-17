@@ -45,11 +45,11 @@ function modelRow(p, m) {
   const direct = (m.formats || []).map((f) => formatLabels[f] || f);
   if (direct.length) badges.push('<span class="chip">直通: ' + esc(direct.join("·")) + '</span>');
   return '<div class="model-row' + (m.enabled ? "" : " disabled") + '">' +
-    '<input type="checkbox" data-action="model-enabled" data-provider="' + esc(p.name) + '" data-model="' + esc(m.id) + '" ' + (m.enabled ? "checked" : "") + ' />' +
+    '<input type="checkbox" data-action="model-enabled" data-provider="' + esc(p.name) + '" data-model="' + esc(m.id) + '" aria-label="启用模型 ' + esc(m.publicId) + '" ' + (m.enabled ? "checked" : "") + ' />' +
     '<div><div class="m-id">' + esc(m.publicId) + '</div>' +
     '<div class="m-meta"><span>上下文 ' + esc(fmtCtx(m.contextWindow)) + '</span><span>最大输出 ' + esc(fmtCtx(m.maxTokens)) + '</span>' + badges.join("") + '</div></div>' +
     '<div class="m-actions">' +
-    '<button class="btn btn-small" data-action="copy-model" data-model="' + esc(m.publicId) + '">复制模型名</button>' +
+    '<button class="btn btn-small btn-ghost" data-action="copy-model" data-model="' + esc(m.publicId) + '" aria-label="复制模型名 ' + esc(m.publicId) + '" title="复制模型名">复制</button>' +
     '</div></div>';
 }
 function providerCard(p) {
@@ -58,13 +58,20 @@ function providerCard(p) {
   const shown = visible.slice(0, modelLimit);
   const remaining = visible.length - shown.length;
   const enabledCount = all.filter((m) => m.enabled).length;
+  const noModels = all.length === 0;
+  const allDisabled = noModels || enabledCount === all.length;
+  const noneDisabled = noModels || enabledCount === 0;
+  const typeLabels = { "openai-compatible": "OpenAI 兼容" };
+  const typeLabel = typeLabels[p.type] || p.type;
+  const typeChip = (p.type && typeLabel.toLowerCase() !== p.name.toLowerCase())
+    ? '<span class="chip">' + esc(typeLabel) + '</span>' : "";
   const keyEnvs = (p.keyEnvs && p.keyEnvs.length) ? '<span class="chip">' + esc(p.keyEnvs.join(" / ")) + '</span>' : "";
   const wbButtons = (p.isWorkBuddy || p.type === "openai-compatible") ?
-    '<button class="btn btn-small" data-action="refresh-catalog" data-provider="' + esc(p.name) + '">刷新目录</button>' +
-    (p.isWorkBuddy ? '<button class="btn btn-small" data-action="check-cred" data-provider="' + esc(p.name) + '">检查登录态</button>' : "") : "";
+    '<button class="btn btn-small" data-action="refresh-catalog" data-provider="' + esc(p.name) + '" aria-label="刷新 ' + esc(p.name) + ' 的模型目录">刷新目录</button>' +
+    (p.isWorkBuddy ? '<button class="btn btn-small" data-action="check-cred" data-provider="' + esc(p.name) + '" aria-label="检查 ' + esc(p.name) + ' 的登录状态">检查登录状态</button>' : "") : "";
   const keyRow = (p.keyEnvs && p.keyEnvs.length) ?
     '<div class="key-row"><input type="password" data-provider-key placeholder="上游 API Key（保存到配置文件，留空保存=清除）" autocomplete="off">' +
-    '<button class="btn btn-small" data-action="set-provider-key" data-provider="' + esc(p.name) + '">保存密钥</button></div>' : "";
+    '<button class="btn btn-small" data-action="set-provider-key" data-provider="' + esc(p.name) + '" aria-label="保存 ' + esc(p.name) + ' 的上游 API 密钥">保存密钥</button></div>' : "";
   const listMeta = (searchText || remaining > 0)
     ? '<div class="list-meta" aria-live="polite">' +
       (searchText ? '<span>搜索 “' + esc(searchText) + '” 匹配 ' + visible.length + ' 个</span>' : '') +
@@ -78,13 +85,13 @@ function providerCard(p) {
   return '<section class="card">' +
     '<div class="card-head">' +
     '<span class="p-name">' + esc(p.name) + '</span>' +
-    '<span class="chip">' + esc(p.type) + '</span>' + keyEnvs +
+    typeChip + keyEnvs +
     '<span class="chip">已启用 ' + enabledCount + ' / ' + all.length + '</span>' +
     '<span class="spacer"></span>' +
     '<div class="head-actions">' + wbButtons +
-    '<button class="btn btn-small" data-action="all" data-provider="' + esc(p.name) + '">全部激活</button>' +
-    '<button class="btn btn-small" data-action="none" data-provider="' + esc(p.name) + '">全部停用</button>' +
-    '<label class="switch"><input type="checkbox" data-action="provider-enabled" data-provider="' + esc(p.name) + '" ' + (p.enabled ? "checked" : "") + ' /> 渠道启用</label>' +
+    '<button class="btn btn-small" data-action="all" data-provider="' + esc(p.name) + '" aria-label="全部启用 ' + esc(p.name) + ' 的模型"' + (allDisabled ? " disabled" : "") + '>全部启用</button>' +
+    '<button class="btn btn-small" data-action="none" data-provider="' + esc(p.name) + '" aria-label="全部停用 ' + esc(p.name) + ' 的模型"' + (noneDisabled ? " disabled" : "") + '>全部停用</button>' +
+    '<label class="switch"><input type="checkbox" data-action="provider-enabled" data-provider="' + esc(p.name) + '" aria-label="启用渠道 ' + esc(p.name) + '" ' + (p.enabled ? "checked" : "") + ' /> 渠道启用</label>' +
     '</div></div>' +
     keyRow +
     (p.catalogErr ? '<div class="err-line">目录错误: ' + esc(p.catalogErr) + '</div>' : "") +
@@ -121,12 +128,15 @@ function selectProvider(name) {
 function render(st) {
   if (!st) return;
   const providers = st.providers || [];
-  document.getElementById("statsText").textContent = providers.length + " 个渠道 · 已激活 " + st.enabledCount + " / 全部 " + st.totalCount + " 个模型 · 统一 API: " + st.apiBase + " · 入站支持 Chat / Anthropic / Responses 三协议";
-  const pill = document.getElementById("runPill");
-  pill.textContent = st.running ? "网关运行中" : "未启动";
-  pill.className = "pill " + (st.running ? "pill-on" : "pill-off");
+  document.getElementById("statsText").textContent = providers.length + " 个渠道 · 已启用 " + st.enabledCount + " / " + st.totalCount + " 个模型 · 统一 API: " + st.apiBase + " · 入站支持 Chat / Anthropic / Responses 三协议";
+  const gatewayStatus = document.getElementById("gatewayStatus");
+  const gatewayStatusText = st.running ? "网关运行中" : "网关未启动";
+  if (gatewayStatus.textContent !== gatewayStatusText) gatewayStatus.textContent = gatewayStatusText;
   const btn = document.getElementById("btnToggleGateway");
   btn.textContent = st.running ? "停止网关" : "启动网关";
+  btn.className = "btn " + (st.running ? "btn-danger" : "btn-primary");
+  btn.setAttribute("aria-label", st.running ? "停止网关（网关运行中）" : "启动网关（网关未启动）");
+  btn.title = st.running ? "网关运行中，点击停止" : "网关未启动，点击启动";
   const listenInput = document.getElementById("listenInput");
   if (document.activeElement !== listenInput) listenInput.value = st.listen;
   const keyInput = document.getElementById("keyInput");
