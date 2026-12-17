@@ -150,7 +150,7 @@ function bindEvents() {
   await refresh();
   setInterval(() => {
     const tag = document.activeElement && document.activeElement.tagName;
-    if (tag === "INPUT" && document.activeElement.type === "text") return;
+    if (tag === "INPUT" && (document.activeElement.type === "text" || document.activeElement.type === "password")) return;
     refresh();
   }, 4000);
 })();
