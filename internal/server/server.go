@@ -37,6 +37,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /", s.handleRoot)
 	mux.HandleFunc("GET /v1/models", s.handleModels)
 	mux.HandleFunc("GET /v1/models/{id...}", s.handleModel)
+	mux.HandleFunc("GET /v1/quota", s.handleQuota)
+	mux.HandleFunc("GET /quota", s.handleQuota)
 	mux.HandleFunc("POST /v1/chat/completions", s.handleCompletion(registry.FormatOpenAI))
 	mux.HandleFunc("POST /chat/completions", s.handleCompletion(registry.FormatOpenAI))
 	mux.HandleFunc("POST /v1/messages", s.handleCompletion(registry.FormatAnthropic))
@@ -88,7 +90,7 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{
 		"service":   "provider-gateway",
-		"endpoints": []string{"GET /v1/models", "POST /v1/chat/completions", "POST /v1/messages", "POST /v1/responses", "GET /healthz"},
+		"endpoints": []string{"GET /v1/models", "GET /v1/quota", "POST /v1/chat/completions", "POST /v1/messages", "POST /v1/responses", "GET /healthz"},
 	})
 }
 
