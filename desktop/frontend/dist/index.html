@@ -17,12 +17,12 @@
   </div>
   <div class="toolbar-controls">
     <label class="field"><span>监听地址</span><input id="listenInput" type="text" spellcheck="false" /></label>
-    <button id="btnListen" class="btn">保存</button>
+    <button id="btnListen" class="btn" aria-label="保存监听地址">保存地址</button>
     <label class="field"><span>网关密钥</span><input id="keyInput" type="password" autocomplete="off" /></label>
-    <button id="btnKey" class="btn">保存</button>
-    <label class="field grow"><span>搜索模型</span><input id="searchInput" type="text" placeholder="搜索模型（各 Tab 显示匹配数）" spellcheck="false" /></label>
-    <span id="runPill" class="pill pill-off">未启动</span>
-    <button id="btnToggleGateway" class="btn btn-primary">启动网关</button>
+    <button id="btnKey" class="btn" aria-label="保存网关密钥">保存密钥</button>
+    <label class="field grow"><span>搜索模型</span><input id="searchInput" type="text" placeholder="搜索模型名" spellcheck="false" /></label>
+    <span id="gatewayStatus" class="sr-only" role="status">网关未启动</span>
+    <button id="btnToggleGateway" class="btn btn-primary" aria-label="启动网关（网关未启动）" title="网关未启动，点击启动">启动网关</button>
   </div>
 </header>
 <div id="serveErr" class="banner hidden"></div>
