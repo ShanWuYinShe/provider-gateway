@@ -63,6 +63,9 @@ type workBuddyProvider struct {
 	reg         *registry.Registry
 	enabledFn   func() bool
 	modelsFn    func() []string
+
+	// quotaBaseOverride 仅测试用：替换 billingBase，生产为空。
+	quotaBaseOverride string
 }
 
 func (p *workBuddyProvider) liveEnabled() bool {

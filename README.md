@@ -14,6 +14,7 @@
 | --- | --- |
 | `GET /v1/models` | 模型列表（`provider/model` 全名）。带 `anthropic-version` 头时返回 Anthropic 目录形 |
 | `GET /v1/models/{provider}/{model}` | 单个模型 |
+| `GET /v1/quota` | 各 provider 剩余额度（可 `?provider=` 只查一个；不传=全部），走网关鉴权 |
 | `POST /v1/chat/completions` | OpenAI Chat Completions（流式/非流式） |
 | `POST /v1/messages` | Anthropic Messages（流式/非流式），Claude Code 的 `ANTHROPIC_BASE_URL` 指到网关根即可 |
 | `POST /v1/messages/count_tokens` | Anthropic 计数端点（本地估算，Claude Code 等客户端的上下文预算兜底） |
@@ -34,6 +35,61 @@
 | 通用 OpenAI 兼容（如 OpenRouter） | OpenAI Chat（`{baseUrl}/chat/completions`；静态条目可另行声明原生协议） | Anthropic / Responses 入站 → 网关翻译 |
 
 桌面版里每个模型行会以「直通: OpenAI·Anthropic…」徽标标出它的支持协议集。
+
+
+### 查询 provider 额度
+
+`GET /v1/quota`（别名 `/quota`）实时查询各渠道的账户额度；请求与其它 `/v1/*` 走同一网关鉴权。`?provider=deepseek` 只查一个，不传返回全部；未知 provider 返回 404，不存在的 provider 不会进入结果。
+
+```bash
+curl -H 'Authorization: Bearer <网关key>' http://127.0.0.1:11435/v1/quota
+curl -H 'Authorization: Bearer <网关key>' 'http://127.0.0.1:11435/v1/quota?provider=opencode-go'
+```
+
+响应是 `provider_quota.list`：顶层有 `generatedAt`、`count` 与 `providers`。每个 provider 条目有 `provider`、`type`、`enabled`、`status`（`ok` / `error` / `unsupported`）、`checkedAt`、`summary`（给人看的摘要）、可选 `error` 和 `details`。单个 provider 查询失败时 HTTP 仍为 200，只把该条标为 `error`，不会拖垮其它渠道；未知 provider 才是 404。每次 GET 都实时打上游，不缓存。
+
+```json
+{
+  "object": "provider_quota.list",
+  "generatedAt": "2026-12-18T02:00:00Z",
+  "count": 2,
+  "providers": [
+    {
+      "provider": "deepseek", "type": "deepseek", "enabled": true,
+      "status": "ok", "kind": "balance", "checkedAt": "2026-12-18T02:00:00Z",
+      "summary": "余额 CNY 110.00（可用）",
+      "details": {
+        "available": true,
+        "balances": [{"currency": "CNY", "total": "110.00", "granted": "10.00", "toppedUp": "100.00"}]
+      }
+    },
+    {
+      "provider": "opencode-go", "type": "opencode-go", "enabled": true,
+      "status": "ok", "kind": "usage", "checkedAt": "2026-12-18T02:00:00Z",
+      "summary": "已用 5 小时 30% · 每周 50% · 每月 50%",
+      "details": {
+        "meters": [
+          {"id": "rolling", "label": "5 小时", "status": "ok", "percent": 30, "resetsAt": "2026-12-18T07:00:00Z"},
+          {"id": "weekly", "label": "每周", "status": "ok", "percent": 50, "resetsAt": "2026-12-21T00:00:00Z"},
+          {"id": "monthly", "label": "每月", "status": "ok", "percent": 50, "resetsAt": "2027-01-01T00:00:00Z"}
+        ]
+      }
+    }
+  ]
+}
+```
+
+`details` 按渠道类型：
+
+| provider / type | kind | details 字段与来源 |
+| --- | --- | --- |
+| `deepseek` | `balance` | `available`、`balances[{currency,total,granted,toppedUp}]`；来自 `{baseUrl}/user/balance` |
+| `opencode-go` | `usage` | `meters[{id,label,status,percent,resetsAt}]`；`rolling`=5 小时、`weekly`=每周、`monthly`=每月；`percent` 是**已用**比例 0–100，`rate-limited` 表示已用尽；来自 `{baseUrl}/v1/usage` |
+| `openrouter`（`openai-compatible`，名字为 `openrouter` 或 baseUrl 为 openrouter.ai） | `credits` | `isFreeTier`、`limit`、`limitRemaining`、`limitReset`、`usage`、`usageDaily`、`usageWeekly`、`usageMonthly`、`expiresAt`、`freeModelDailyRequests`、`credits{totalCredits,totalUsage,remaining}`；`/key` 成功而 `/credits` 失败时仍 `ok` 并带 `creditsError` |
+| `workbuddy` / `workbuddy-ai` | `credits` | `total`、`accounts[{packageName,remain,size}]`（按当前登录态聚合积分包）；来自 billing `get-user-resource` |
+| 其它 `openai-compatible` | — | `status: unsupported`，不伪造数据 |
+
+`workbuddy` 的积分计算沿用 WorkBuddy 额度包规则：可用量 = 当前周期剩余 + 未开始周期整包；`size` 包含未开始的周期。额度查询只读，不消耗推理额度。
 
 ## 模型命名与路由
 
