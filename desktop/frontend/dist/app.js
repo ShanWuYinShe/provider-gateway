@@ -3,6 +3,10 @@ const api = () => window.go.main.App;
 let stateCache = null;
 let searchText = "";
 const credText = {};
+let modelLimit = 60;
+const MODEL_PAGE = 60;
+let activeProvider = "";
+try { activeProvider = localStorage.getItem("providerGateway.activeProvider") || ""; } catch (e) {}
 
 function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -11,6 +15,12 @@ function fmtCtx(n) {
   if (n >= 1000000) return (n / 1000000).toFixed(n % 1000000 ? 1 : 0) + "M";
   if (n >= 1000) return Math.round(n / 1000) + "k";
   return "" + n;
+}
+function providerVisibleModels(p) {
+  const q = searchText;
+  return (p.models || []).filter((m) =>
+    !q || (m.publicId || "").toLowerCase().includes(q) || (m.id || "").toLowerCase().includes(q) || p.name.toLowerCase().includes(q)
+  );
 }
 async function waitBinding() {
   for (let i = 0; i < 100; i++) {
@@ -43,7 +53,11 @@ function modelRow(p, m) {
     '</div></div>';
 }
 function providerCard(p) {
-  const visible = (p.models || []).filter((m) => !searchText || m.id.toLowerCase().includes(searchText) || p.name.toLowerCase().includes(searchText));
+  const all = p.models || [];
+  const visible = providerVisibleModels(p);
+  const shown = visible.slice(0, modelLimit);
+  const remaining = visible.length - shown.length;
+  const enabledCount = all.filter((m) => m.enabled).length;
   const keyEnvs = (p.keyEnvs && p.keyEnvs.length) ? '<span class="chip">' + esc(p.keyEnvs.join(" / ")) + '</span>' : "";
   const wbButtons = (p.isWorkBuddy || p.type === "openai-compatible") ?
     '<button class="btn btn-small" data-action="refresh-catalog" data-provider="' + esc(p.name) + '">刷新目录</button>' +
@@ -51,10 +65,21 @@ function providerCard(p) {
   const keyRow = (p.keyEnvs && p.keyEnvs.length) ?
     '<div class="key-row"><input type="password" data-provider-key placeholder="上游 API Key（保存到配置文件，留空保存=清除）" autocomplete="off">' +
     '<button class="btn btn-small" data-action="set-provider-key" data-provider="' + esc(p.name) + '">保存密钥</button></div>' : "";
+  const listMeta = (searchText || remaining > 0)
+    ? '<div class="list-meta" aria-live="polite">' +
+      (searchText ? '<span>搜索 “' + esc(searchText) + '” 匹配 ' + visible.length + ' 个</span>' : '') +
+      (remaining > 0 ? '<span>已显示 ' + shown.length + ' / ' + visible.length + ' 个</span>' : '') +
+      '</div>'
+    : "";
+  const listHtml = shown.length
+    ? shown.map((m) => modelRow(p, m)).join("")
+    : '<div class="empty">' + (searchText ? '没有匹配的模型<br><button class="btn btn-small" data-action="clear-search">清除搜索</button>' : '该渠道暂无模型') + '</div>';
+  const moreBtn = remaining > 0 ? '<div class="load-more"><button class="btn" data-action="show-more">显示更多（还有 ' + remaining + ' 个）</button></div>' : "";
   return '<section class="card">' +
     '<div class="card-head">' +
     '<span class="p-name">' + esc(p.name) + '</span>' +
     '<span class="chip">' + esc(p.type) + '</span>' + keyEnvs +
+    '<span class="chip">已启用 ' + enabledCount + ' / ' + all.length + '</span>' +
     '<span class="spacer"></span>' +
     '<div class="head-actions">' + wbButtons +
     '<button class="btn btn-small" data-action="all" data-provider="' + esc(p.name) + '">全部激活</button>' +
@@ -64,12 +89,39 @@ function providerCard(p) {
     keyRow +
     (p.catalogErr ? '<div class="err-line">目录错误: ' + esc(p.catalogErr) + '</div>' : "") +
     (credText[p.name] ? '<div class="cred-line">' + esc(credText[p.name]) + '</div>' : "") +
-    '<div class="model-list">' + (visible.length ? visible.map((m) => modelRow(p, m)).join("") : '<div class="empty">没有匹配的模型（搜索条件或目录为空）</div>') + '</div>' +
+    listMeta +
+    '<div class="model-list">' + listHtml + '</div>' +
+    moreBtn +
     '</section>';
+}
+function providerTab(p, index) {
+  const all = p.models || [];
+  const match = providerVisibleModels(p).length;
+  const count = searchText ? match + '/' + all.length : String(all.length);
+  const selected = p.name === activeProvider;
+  const label = p.name + "，" + (p.enabled ? "已启用" : "已停用") + "，" + all.length + " 个模型" + (searchText ? "，搜索匹配 " + match + " 个" : "");
+  return '<button type="button" role="tab" id="provider-tab-' + index + '" class="provider-tab' + (selected ? ' is-active' : '') + (p.enabled ? '' : ' is-off') + '" aria-selected="' + (selected ? 'true' : 'false') + '" aria-controls="providerPanel" tabindex="' + (selected ? '0' : '-1') + '" data-action="select-provider" data-provider="' + esc(p.name) + '" aria-label="' + esc(label) + '" title="' + esc(label) + '">' +
+    '<span class="tab-name">' + esc(p.name) + '</span>' +
+    '<span class="tab-count">' + count + '</span>' +
+    (p.enabled ? '' : '<span class="tab-off">停用</span>') +
+    '</button>';
+}
+function selectProvider(name) {
+  const st = stateCache;
+  if (!st || !(st.providers || []).some((p) => p.name === name)) return;
+  activeProvider = name;
+  modelLimit = MODEL_PAGE;
+  try { localStorage.setItem("providerGateway.activeProvider", name); } catch (e) {}
+  render(st);
+  const panel = document.getElementById("providerPanel");
+  if (panel) panel.scrollTop = 0;
+  const tab = document.querySelector('#providerTabs [aria-selected="true"]');
+  if (tab) tab.focus({ preventScroll: true });
 }
 function render(st) {
   if (!st) return;
-  document.getElementById("statsText").textContent = "已激活 " + st.enabledCount + " / 全部 " + st.totalCount + " 个模型 · 统一 API: " + st.apiBase + " · 入站支持 Chat / Anthropic / Responses 三协议";
+  const providers = st.providers || [];
+  document.getElementById("statsText").textContent = providers.length + " 个渠道 · 已激活 " + st.enabledCount + " / 全部 " + st.totalCount + " 个模型 · 统一 API: " + st.apiBase + " · 入站支持 Chat / Anthropic / Responses 三协议";
   const pill = document.getElementById("runPill");
   pill.textContent = st.running ? "网关运行中" : "未启动";
   pill.className = "pill " + (st.running ? "pill-on" : "pill-off");
@@ -83,7 +135,20 @@ function render(st) {
   if (st.serveErr) { errEl.textContent = "网关错误: " + st.serveErr; errEl.classList.remove("hidden"); }
   else errEl.classList.add("hidden");
   document.getElementById("configPathText").textContent = "配置文件: " + st.configPath;
-  document.getElementById("providersEl").innerHTML = (st.providers || []).map(providerCard).join("");
+  let activeIndex = providers.findIndex((p) => p.name === activeProvider);
+  if (activeIndex < 0) {
+    activeIndex = providers.length ? 0 : -1;
+    activeProvider = activeIndex >= 0 ? providers[activeIndex].name : "";
+  }
+  document.getElementById("providerTabs").innerHTML = providers.map(providerTab).join("");
+  const panel = document.getElementById("providerPanel");
+  if (activeIndex >= 0) {
+    panel.innerHTML = providerCard(providers[activeIndex]);
+    panel.setAttribute("aria-labelledby", "provider-tab-" + activeIndex);
+  } else {
+    panel.innerHTML = '<div class="empty">没有可用的渠道</div>';
+    panel.removeAttribute("aria-labelledby");
+  }
 }
 async function copyText(text, btn) {
   try { await api().CopyText(text); }
@@ -106,6 +171,9 @@ function bindEvents() {
     if (!el) return;
     const action = el.getAttribute("data-action");
     const provider = el.getAttribute("data-provider");
+    if (action === "select-provider") { selectProvider(provider); return; }
+    if (action === "show-more") { modelLimit += MODEL_PAGE; render(stateCache); return; }
+    if (action === "clear-search") { document.getElementById("searchInput").value = ""; searchText = ""; modelLimit = MODEL_PAGE; render(stateCache); return; }
     if (action === "copy") copyText(el.getAttribute("data-url"), el);
     else if (action === "copy-model") copyText(el.getAttribute("data-model"), el);
     else if (action === "all") call(() => api().SetAllModelsEnabled(provider, true));
@@ -127,6 +195,22 @@ function bindEvents() {
       await refresh();
     }
   });
+  const tabsEl = document.getElementById("providerTabs");
+  tabsEl.addEventListener("keydown", (ev) => {
+    if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    const tabs = Array.from(tabsEl.querySelectorAll('[role="tab"]'));
+    const i = tabs.indexOf(document.activeElement);
+    if (i < 0) return;
+    let j = i;
+    if (ev.key === "ArrowRight" || ev.key === "ArrowDown") j = (i + 1) % tabs.length;
+    else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") j = (i - 1 + tabs.length) % tabs.length;
+    else if (ev.key === "Home") j = 0;
+    else if (ev.key === "End") j = tabs.length - 1;
+    else return;
+    ev.preventDefault();
+    const name = tabs[j].getAttribute("data-provider");
+    if (name) selectProvider(name);
+  });
   document.getElementById("btnToggleGateway").addEventListener("click", () => {
     if (stateCache && stateCache.running) call(() => api().StopGateway());
     else call(() => api().StartGateway());
@@ -139,9 +223,19 @@ function bindEvents() {
     const v = document.getElementById("keyInput").value;
     call(async () => { await api().SetGatewayAPIKey(v); document.getElementById("keyInput").value = ""; });
   });
-  document.getElementById("searchInput").addEventListener("input", (ev) => {
+  const searchInput = document.getElementById("searchInput");
+  searchInput.addEventListener("input", (ev) => {
     searchText = ev.target.value.trim().toLowerCase();
+    modelLimit = MODEL_PAGE;
     render(stateCache);
+  });
+  searchInput.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && searchText) {
+      ev.target.value = "";
+      searchText = "";
+      modelLimit = MODEL_PAGE;
+      render(stateCache);
+    }
   });
 }
 (async function init() {
@@ -149,8 +243,9 @@ function bindEvents() {
   bindEvents();
   await refresh();
   setInterval(() => {
-    const tag = document.activeElement && document.activeElement.tagName;
-    if (tag === "INPUT" && (document.activeElement.type === "text" || document.activeElement.type === "password")) return;
+    const active = document.activeElement;
+    if (active && active.tagName === "INPUT" && (active.type === "text" || active.type === "password")) return;
+    if (active && active.closest && active.closest("#providersEl")) return;
     refresh();
   }, 4000);
 })();

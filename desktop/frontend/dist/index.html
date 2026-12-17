@@ -20,13 +20,16 @@
     <button id="btnListen" class="btn">保存</button>
     <label class="field"><span>网关密钥</span><input id="keyInput" type="password" autocomplete="off" /></label>
     <button id="btnKey" class="btn">保存</button>
-    <label class="field grow"><span>搜索模型</span><input id="searchInput" type="text" placeholder="输入模型名过滤" spellcheck="false" /></label>
+    <label class="field grow"><span>搜索模型</span><input id="searchInput" type="text" placeholder="搜索模型（各 Tab 显示匹配数）" spellcheck="false" /></label>
     <span id="runPill" class="pill pill-off">未启动</span>
     <button id="btnToggleGateway" class="btn btn-primary">启动网关</button>
   </div>
 </header>
 <div id="serveErr" class="banner hidden"></div>
-<main id="providersEl" class="providers"></main>
+<main id="providersEl" class="providers">
+  <div id="providerTabs" class="provider-tabs" role="tablist" aria-label="Provider 渠道"></div>
+  <div id="providerPanel" class="provider-panel" role="tabpanel"></div>
+</main>
 <footer class="footer" id="configPathText"></footer>
 <script src="/app.js"></script>
 </body>
