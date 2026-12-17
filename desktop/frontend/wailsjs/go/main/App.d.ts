@@ -14,6 +14,8 @@ export function RefreshCatalog(arg1:string):Promise<number>;
 
 export function SetAllModelsEnabled(arg1:string,arg2:boolean):Promise<void>;
 
+export function SetEnabledModels(arg1:string,arg2:Array<string>):Promise<void>;
+
 export function SetGatewayAPIKey(arg1:string):Promise<void>;
 
 export function SetListen(arg1:string):Promise<void>;

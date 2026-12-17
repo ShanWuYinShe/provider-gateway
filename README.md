@@ -126,6 +126,14 @@ wire_api = "responses"
 env_key = "PROVIDER_GATEWAY_API_KEY"
 ```
 
+`env_key` 与下面的 `http_headers` 二选一即可。若网关设置了 `apiKey`，也可以不用环境变量，直接在 provider 配置里写：
+
+```toml
+http_headers = { Authorization = "Bearer <网关 key>" }
+```
+
+模型列表过长时，在桌面 App 的 Provider Tab 中搜索（空格分隔多个关键字），再点「启用筛选结果」或「只启用筛选结果」。模型启用状态变化后，桌面 App 会把 Codex 的静态模型目录（`~/.codex/gateway-model-catalog.json`，即 `$CODEX_HOME` 下同名文件）自动过滤为 gateway 当前启用的模型；同目录的 `gateway-model-catalog.full.json` 是全量模板，重新启用模型时从它恢复。该同步只在目录文件存在时进行。
+
 ### 其他 OpenAI 兼容客户端（Cline / Continue / Aider / SDK）
 
 - base URL：`http://127.0.0.1:11435/v1`
@@ -159,7 +167,7 @@ env_key = "PROVIDER_GATEWAY_API_KEY"
 
 ## 桌面版（Wails）
 
-`desktop/` 下是 Wails v2 桌面应用（与命令行版共用同一套核心：配置、注册表、三家适配、翻译与 HTTP 服务）。界面里可以按 provider 逐个勾选要激活的模型、整渠道启停、修改监听地址与网关密钥、启动/停止网关、刷新 WorkBuddy 目录并检查桌面登录态；每个模型行可一键复制模型名（填到 harness 的 model 配置即可，全部模型共用页眉显示的同一个 API URL）。所有改动自动写入配置文件（默认 `~/.provider-gateway/config.json`，与命令行版 `-config` 可指同一文件）。
+`desktop/` 下是 Wails v2 桌面应用（与命令行版共用同一套核心：配置、注册表、三家适配、翻译与 HTTP 服务）。每个 Provider Tab 有独立搜索框（空格分词 AND 匹配），可逐个勾选要启用的模型，也可对筛选结果「启用筛选结果」或「只启用筛选结果」；还支持整渠道启停、修改监听地址与网关密钥、启动/停止网关、刷新 WorkBuddy 目录并检查桌面登录态；每个模型行可一键复制模型名（填到 harness 的 model 配置即可，全部模型共用页眉显示的同一个 API URL）。所有改动自动写入配置文件（默认 `~/.provider-gateway/config.json`，与命令行版 `-config` 可指同一文件）。
 
 构建（前端为纯静态文件，无需 Node 构建步骤）：
 

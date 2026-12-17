@@ -21,15 +21,17 @@ import (
 
 // App 是桌面端的应用核心（与 Wails 框架解耦，便于测试）。
 type App struct {
-	mu          sync.Mutex
-	cfg         *config.Config
-	cfgPath     string
-	reg         *registry.Registry
-	runtimes    map[string]*providers.Runtime
-	httpServer  *http.Server
-	running     bool
-	serveErr    error
-	catalogErrs map[string]string
+	mu                sync.Mutex
+	cfg               *config.Config
+	cfgPath           string
+	reg               *registry.Registry
+	runtimes          map[string]*providers.Runtime
+	httpServer        *http.Server
+	running           bool
+	serveErr          error
+	catalogErrs       map[string]string
+	codexCatalogCount int
+	codexCatalogErr   string
 }
 
 func DefaultConfigPath() string {
@@ -55,7 +57,9 @@ func New(cfgPath string) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &App{cfg: cfg, cfgPath: cfgPath, reg: reg, runtimes: runtimes, catalogErrs: map[string]string{}}, nil
+	app := &App{cfg: cfg, cfgPath: cfgPath, reg: reg, runtimes: runtimes, catalogErrs: map[string]string{}}
+	app.syncCodexCatalogLocked()
+	return app, nil
 }
 
 type ModelView struct {
@@ -80,16 +84,18 @@ type ProviderView struct {
 }
 
 type State struct {
-	Listen        string         `json:"listen"`
-	DisplayBase   string         `json:"displayBase"`
-	ApiBase       string         `json:"apiBase"`
-	GatewayKeySet bool           `json:"gatewayKeySet"`
-	Running       bool           `json:"running"`
-	ServeErr      string         `json:"serveErr"`
-	ConfigPath    string         `json:"configPath"`
-	EnabledCount  int            `json:"enabledCount"`
-	TotalCount    int            `json:"totalCount"`
-	Providers     []ProviderView `json:"providers"`
+	Listen            string         `json:"listen"`
+	DisplayBase       string         `json:"displayBase"`
+	ApiBase           string         `json:"apiBase"`
+	GatewayKeySet     bool           `json:"gatewayKeySet"`
+	Running           bool           `json:"running"`
+	ServeErr          string         `json:"serveErr"`
+	ConfigPath        string         `json:"configPath"`
+	EnabledCount      int            `json:"enabledCount"`
+	TotalCount        int            `json:"totalCount"`
+	CodexCatalogCount int            `json:"codexCatalogCount"`
+	CodexCatalogErr   string         `json:"codexCatalogErr,omitempty"`
+	Providers         []ProviderView `json:"providers"`
 }
 
 func providerOrder(names []string) []string {
@@ -132,6 +138,7 @@ func (a *App) GetState() State {
 	st := State{
 		Listen: a.cfg.Listen, DisplayBase: base, ApiBase: base + "/v1", GatewayKeySet: a.cfg.APIKey != "",
 		Running: a.running, ConfigPath: a.cfgPath, EnabledCount: len(a.reg.Models()),
+		CodexCatalogCount: a.codexCatalogCount, CodexCatalogErr: a.codexCatalogErr,
 	}
 	if a.serveErr != nil {
 		st.ServeErr = a.serveErr.Error()
@@ -273,6 +280,7 @@ func (a *App) SetProviderEnabled(name string, enabled bool) error {
 		return err
 	}
 	a.syncProviderLocked(name)
+	a.syncCodexCatalogLocked()
 	return nil
 }
 
@@ -334,6 +342,7 @@ func (a *App) SetModelEnabled(provider, modelID string, enabled bool) error {
 		return err
 	}
 	a.syncProviderLocked(provider)
+	a.syncCodexCatalogLocked()
 	return nil
 }
 
@@ -354,6 +363,49 @@ func (a *App) SetAllModelsEnabled(provider string, enabled bool) error {
 		return err
 	}
 	a.syncProviderLocked(provider)
+	a.syncCodexCatalogLocked()
+	return nil
+}
+
+// SetEnabledModels replaces this provider's enabled-model whitelist in one shot.
+// Passing every model id canonicalizes back to the nil ("all") representation.
+func (a *App) SetEnabledModels(provider string, ids []string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	rt, ok := a.runtimes[provider]
+	if !ok {
+		return fmt.Errorf("unknown provider %q", provider)
+	}
+	all := rt.AllModels()
+	allowed := make(map[string]bool, len(all))
+	for _, m := range all {
+		allowed[m.ID] = true
+	}
+	want := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !allowed[id] {
+			return fmt.Errorf("unknown model %s/%s", provider, id)
+		}
+		want[id] = true
+	}
+	chosen := make([]string, 0, len(want))
+	for _, m := range all {
+		if want[m.ID] {
+			chosen = append(chosen, m.ID)
+		}
+	}
+	pc := a.cfg.Providers[provider]
+	if len(all) > 0 && len(chosen) == len(all) {
+		pc.Models = nil
+	} else {
+		pc.Models = chosen
+	}
+	a.cfg.Providers[provider] = pc
+	if err := a.saveLocked(); err != nil {
+		return err
+	}
+	a.syncProviderLocked(provider)
+	a.syncCodexCatalogLocked()
 	return nil
 }
 
