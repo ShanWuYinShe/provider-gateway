@@ -77,6 +77,18 @@ func (p *workBuddyProvider) desktopAuthCandidates() []string {
 	home, _ := os.UserHomeDir()
 	f := p.desktopFilename()
 	var out []string
+	// WorkBuddy 5.13.1+ 把数据目录从 CodeBuddyExtension 迁移到 ~/.workbuddy
+	//（国际版 ~/.workbuddy-ai），登录态写入 <dataDir>/auth/<desktopFilename>；
+	// 新版文件才是当前 token，旧路径可能残留已吊销的历史 token，优先读取新位置。
+	if home != "" {
+		dataDirs := []string{".workbuddy"}
+		if p.name == "workbuddy-ai" {
+			dataDirs = []string{".workbuddy-ai", ".workbuddy"}
+		}
+		for _, dir := range dataDirs {
+			out = append(out, filepath.Join(home, dir, "auth", f))
+		}
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		out = append(out, filepath.Join(home, "Library", "Application Support", "CodeBuddyExtension", "Data", "Public", "auth", f))
