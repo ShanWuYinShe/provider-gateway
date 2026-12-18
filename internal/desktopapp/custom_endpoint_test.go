@@ -1,0 +1,205 @@
+package desktopapp
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"providergateway/internal/config"
+)
+
+func customMockServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/models") {
+			io.WriteString(w, `{"data":[{"id":"m1","context_length":4096,"max_tokens":1024}]}`)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/quota") {
+			io.WriteString(w, `{"remaining":42}`)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(up.Close)
+	return up
+}
+
+func waitCustomModel(t *testing.T, app *App, provider, modelID string) ProviderView {
+	t.Helper()
+	for i := 0; i < 100; i++ {
+		st := app.GetState()
+		for _, p := range st.Providers {
+			if p.Name != provider {
+				continue
+			}
+			for _, m := range p.Models {
+				if m.ID == modelID {
+					return p
+				}
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("model %s/%s never appeared", provider, modelID)
+	return ProviderView{}
+}
+
+func hasFormat(formats []string, want string) bool {
+	for _, f := range formats {
+		if f == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestCustomEndpointCRUD(t *testing.T) {
+	app, cfgPath := setupApp(t)
+	up := customMockServer(t)
+	in := CustomEndpointInput{
+		APIKey: "sk-custom", BaseURL: up.URL + "/api/v1",
+		Protocols:    []string{"openai", "anthropic"},
+		ProtocolURLs: map[string]string{"anthropic": up.URL + "/anthropic"},
+		ModelsURL:    up.URL + "/custom/models", QuotaURL: up.URL + "/quota",
+	}
+	if err := app.AddCustomEndpoint("acme", in); err != nil {
+		t.Fatal(err)
+	}
+	pv := waitCustomModel(t, app, "acme", "m1")
+	if pv.Type != "custom" || pv.Endpoint == nil || pv.Endpoint.BaseURL != in.BaseURL || pv.Endpoint.ModelsURL != in.ModelsURL || !pv.Endpoint.APIKeySet {
+		t.Fatalf("custom provider view = %+v endpoint=%+v", pv, pv.Endpoint)
+	}
+	if strings.Join(pv.Endpoint.Protocols, ",") != "openai,anthropic" || pv.Endpoint.ProtocolURLs["anthropic"] != in.ProtocolURLs["anthropic"] {
+		t.Fatalf("endpoint protocols/urls = %+v", pv.Endpoint)
+	}
+	m := pv.Models[0]
+	if !hasFormat(m.Formats, "openai") || !hasFormat(m.Formats, "anthropic") || hasFormat(m.Formats, "responses") {
+		t.Fatalf("custom model formats = %v", m.Formats)
+	}
+	loaded, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc := loaded.Providers["acme"]
+	if pc.Type != "custom" || pc.APIKey != "sk-custom" || pc.ModelsURL != in.ModelsURL || loaded.Listen != "127.0.0.1:11437" {
+		t.Fatalf("persisted custom provider = %+v", pc)
+	}
+	if err := app.SetProviderAPIKey("acme", "sk-new"); err != nil {
+		t.Fatal(err)
+	}
+	// 编辑协议/URL 时保留密钥、enabled 状态和模型勾选。
+	if err := app.SetModelEnabled("acme", "m1", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.UpdateCustomEndpoint("acme", CustomEndpointInput{
+		BaseURL: up.URL + "/v2", Protocols: []string{"responses"}, ModelsURL: up.URL + "/v2/models",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pv = waitCustomModel(t, app, "acme", "m1")
+	if !hasFormat(pv.Models[0].Formats, "responses") || hasFormat(pv.Models[0].Formats, "openai") {
+		t.Fatalf("updated formats = %v", pv.Models[0].Formats)
+	}
+	if pv.Models[0].Enabled {
+		t.Fatal("model enabled state must be preserved across endpoint edit")
+	}
+	if !pv.Endpoint.APIKeySet || pv.Endpoint.BaseURL != up.URL+"/v2" || pv.Endpoint.QuotaURL != "" {
+		t.Fatalf("update lost endpoint/key: %+v", pv.Endpoint)
+	}
+	if got := app.runtimes["acme"].APIKeyValue(); got != "sk-new" {
+		t.Fatalf("api key after update = %q", got)
+	}
+	if err := app.DeleteCustomEndpoint("acme"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.Registry().Resolve("acme/m1"); err == nil {
+		t.Fatal("deleted custom endpoint still resolves")
+	}
+	loaded, _ = config.Load(cfgPath)
+	if _, ok := loaded.Providers["acme"]; ok {
+		t.Fatal("deleted custom endpoint still persisted")
+	}
+	if err := app.DeleteCustomEndpoint("deepseek"); err == nil {
+		t.Fatal("builtin provider must not be deletable")
+	}
+}
+
+func TestCustomEndpointValidation(t *testing.T) {
+	app, _ := setupApp(t)
+	up := customMockServer(t)
+	valid := CustomEndpointInput{BaseURL: up.URL, Protocols: []string{"openai"}}
+	for name, in := range map[string]CustomEndpointInput{
+		"missing protocols": {BaseURL: up.URL},
+		"missing base":      {Protocols: []string{"openai"}},
+		"bad url":           {BaseURL: "not a url", Protocols: []string{"openai"}},
+		"bad model url":     {BaseURL: up.URL, Protocols: []string{"openai"}, ModelsURL: "ftp://x/models"},
+	} {
+		if err := app.AddCustomEndpoint("x", in); err == nil {
+			t.Fatalf("%s: must reject", name)
+		}
+	}
+	for _, name := range []string{"", "Bad Name", "a/b", "-bad"} {
+		if err := app.AddCustomEndpoint(name, valid); err == nil {
+			t.Fatalf("invalid name %q accepted", name)
+		}
+	}
+	if err := app.AddCustomEndpoint("deepseek", valid); err == nil {
+		t.Fatal("existing provider name must be rejected")
+	}
+}
+
+func TestCustomEndpointCRUDRunningGateway(t *testing.T) {
+	app, _ := setupApp(t)
+	up := customMockServer(t)
+	if err := app.StartGateway(); err != nil {
+		t.Fatal(err)
+	}
+	defer app.StopGateway()
+	waitHealth(t, "127.0.0.1:11437")
+	in := CustomEndpointInput{BaseURL: up.URL + "/api/v1", Protocols: []string{"openai", "anthropic"}, ModelsURL: up.URL + "/api/v1/models"}
+	if err := app.AddCustomEndpoint("acme", in); err != nil {
+		t.Fatal(err)
+	}
+	if !app.IsRunning() {
+		t.Fatal("gateway stopped after add")
+	}
+	waitHealth(t, "127.0.0.1:11437")
+	waitCustomModel(t, app, "acme", "m1")
+	resp, err := http.Get("http://127.0.0.1:11437/v1/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(body), "acme/m1") {
+		t.Fatalf("running gateway missing new model: %s", body)
+	}
+	if err := app.UpdateCustomEndpoint("acme", CustomEndpointInput{BaseURL: up.URL + "/v2", Protocols: []string{"openai"}, ModelsURL: up.URL + "/v2/models"}); err != nil {
+		t.Fatal(err)
+	}
+	if !app.IsRunning() {
+		t.Fatal("gateway stopped after update")
+	}
+	waitHealth(t, "127.0.0.1:11437")
+	if err := app.DeleteCustomEndpoint("acme"); err != nil {
+		t.Fatal(err)
+	}
+	if !app.IsRunning() {
+		t.Fatal("gateway stopped after delete")
+	}
+	waitHealth(t, "127.0.0.1:11437")
+	resp, err = http.Get("http://127.0.0.1:11437/v1/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if strings.Contains(string(body), "acme/m1") {
+		t.Fatalf("deleted custom model still served: %s", body)
+	}
+
+}

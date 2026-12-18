@@ -141,3 +141,43 @@ func TestLoadGenericProviderValidation(t *testing.T) {
 		}
 	}
 }
+func TestLoadCustomEndpoint(t *testing.T) {
+	clearGatewayEnv(t)
+	path := writeConfig(t, `{"providers":{"moonshot":{"type":"custom","baseUrl":"https://api.example.com/v1","protocols":["openai","anthropic"],"protocolUrls":{"anthropic":"https://api.example.com/anthropic"},"modelsUrl":"https://api.example.com/v1/models","quotaUrl":"https://api.example.com/v1/quota","enabled":false,"apiKey":"sk-test"}}}`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc := cfg.Providers["moonshot"]
+	if pc.Type != "custom" || pc.BaseURL != "https://api.example.com/v1" || strings.Join(pc.Protocols, ",") != "openai,anthropic" {
+		t.Fatalf("custom fields not loaded: %+v", pc)
+	}
+	if pc.ProtocolURLs["anthropic"] != "https://api.example.com/anthropic" || pc.ModelsURL != "https://api.example.com/v1/models" || pc.QuotaURL != "https://api.example.com/v1/quota" {
+		t.Fatalf("custom urls not loaded: %+v", pc)
+	}
+	if pc.IsEnabled() {
+		t.Fatal("enabled=false must be preserved")
+	}
+}
+
+func TestLoadCustomProviderValidation(t *testing.T) {
+	clearGatewayEnv(t)
+	cases := map[string]string{
+		"missing base":                  `{"providers":{"g":{"type":"custom","protocols":["openai"]}}}`,
+		"missing protocols":             `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1"}}}`,
+		"unknown protocol":              `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1","protocols":["gemini"]}}}`,
+		"duplicate protocol":            `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1","protocols":["openai","openai"]}}}`,
+		"protocol url not in protocols": `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1","protocols":["openai"],"protocolUrls":{"anthropic":"https://example.com/anthropic"}}}}`,
+		"invalid protocol url":          `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1","protocols":["openai"],"protocolUrls":{"openai":"ftp://example.com/v1"}}}}`,
+		"invalid models url":            `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1","protocols":["openai"],"modelsUrl":"not a url"}}}`,
+		"invalid quota url":             `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1","protocols":["openai"],"quotaUrl":"/quota"}}}`,
+		"fields on non-custom":          `{"providers":{"g":{"type":"openai-compatible","baseUrl":"https://example.com/v1","protocols":["openai"]}}}`,
+		"fields on openai-compatible":   `{"providers":{"g":{"type":"openai-compatible","baseUrl":"https://example.com/v1","modelsUrl":"https://example.com/v1/models"}}}`,
+	}
+	for name, doc := range cases {
+		path := writeConfig(t, doc)
+		if _, err := Load(path); err == nil {
+			t.Fatalf("%s: must be rejected", name)
+		}
+	}
+}

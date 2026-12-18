@@ -71,3 +71,33 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent);
 .load-more { padding: 12px 14px; border-top: 1px solid var(--border); text-align: center; }
 .provider-tab:focus-visible, .btn:focus-visible, input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
 .field input:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 1px; }
+
+/* 自定义 API 端点 */
+.provider-tabbar { display: flex; align-items: flex-start; gap: 10px; padding-top: 14px; flex: 0 0 auto; flex-wrap: wrap; }
+.provider-tabbar .provider-tabs { flex: 1; min-width: 0; padding: 0; }
+.endpoint-line { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 7px 14px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 12px; word-break: break-all; }
+.endpoint-line b { color: var(--text); font-weight: 600; }
+.endpoint-line code { color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.endpoint-dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 0; border: 1px solid var(--border); border-radius: 16px; background: var(--panel); color: var(--text); box-shadow: 0 24px 80px rgba(0,0,0,.5); }
+.endpoint-dialog::backdrop { background: rgba(4,6,10,.65); }
+.endpoint-dialog form { padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+.dialog-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.dialog-head h2 { margin: 0; font-size: 17px; }
+.dialog-hint { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.form-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.form-field > span:first-child { color: var(--text); font-size: 12px; font-weight: 600; }
+.form-field input { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 6px 9px; font-size: 13px; outline: none; }
+.form-field input:focus { border-color: var(--accent); }
+.form-field input:disabled { opacity: .55; }
+.form-field small, .form-hint { color: var(--muted); font-size: 11px; line-height: 1.5; }
+.form-field code, .form-hint code, .dialog-hint code { color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.form-fieldset { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.form-fieldset legend { padding: 0 6px; color: var(--text); font-size: 12px; font-weight: 600; }
+.protocol-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.protocol-option { display: flex; align-items: flex-start; gap: 7px; border: 1px solid var(--border); border-radius: 9px; padding: 7px 9px; background: var(--panel-2); cursor: pointer; font-size: 12px; }
+.protocol-option input { margin-top: 3px; }
+.protocol-option small { display: block; color: var(--muted); font-size: 11px; }
+.form-error { padding: 8px 10px; border: 1px solid var(--danger); color: var(--danger); border-radius: 8px; background: rgba(248,113,113,.08); font-size: 12px; word-break: break-all; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+@media (max-width: 700px) { .form-grid { grid-template-columns: 1fr; } .protocol-options { grid-template-columns: 1fr; } }
