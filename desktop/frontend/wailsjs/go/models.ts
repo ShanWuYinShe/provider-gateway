@@ -1,5 +1,49 @@
 export namespace desktopapp {
-	
+
+	export class CustomEndpointInput {
+	    apiKey?: string;
+	    baseUrl: string;
+	    protocols: string[];
+	    protocolUrls?: Record<string, string>;
+	    modelsUrl?: string;
+	    quotaUrl?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new CustomEndpointInput(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.apiKey = source["apiKey"];
+	        this.baseUrl = source["baseUrl"];
+	        this.protocols = source["protocols"];
+	        this.protocolUrls = source["protocolUrls"];
+	        this.modelsUrl = source["modelsUrl"];
+	        this.quotaUrl = source["quotaUrl"];
+	    }
+	}
+	export class EndpointView {
+	    baseUrl: string;
+	    protocols: string[];
+	    protocolUrls?: Record<string, string>;
+	    modelsUrl?: string;
+	    quotaUrl?: string;
+	    apiKeySet: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new EndpointView(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.baseUrl = source["baseUrl"];
+	        this.protocols = source["protocols"];
+	        this.protocolUrls = source["protocolUrls"];
+	        this.modelsUrl = source["modelsUrl"];
+	        this.quotaUrl = source["quotaUrl"];
+	        this.apiKeySet = source["apiKeySet"];
+	    }
+	}
 	export class ModelView {
 	    id: string;
 	    publicId: string;
@@ -9,11 +53,11 @@ export namespace desktopapp {
 	    reasoning: boolean;
 	    enabled: boolean;
 	    formats: string[];
-	
+
 	    static createFrom(source: any = {}) {
 	        return new ModelView(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -34,11 +78,12 @@ export namespace desktopapp {
 	    isWorkBuddy: boolean;
 	    catalogErr: string;
 	    models: ModelView[];
-	
+	    endpoint?: EndpointView;
+
 	    static createFrom(source: any = {}) {
 	        return new ProviderView(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
@@ -48,8 +93,9 @@ export namespace desktopapp {
 	        this.isWorkBuddy = source["isWorkBuddy"];
 	        this.catalogErr = source["catalogErr"];
 	        this.models = this.convertValues(source["models"], ModelView);
+	        this.endpoint = this.convertValues(source["endpoint"], EndpointView);
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -81,11 +127,11 @@ export namespace desktopapp {
 	    codexCatalogCount: number;
 	    codexCatalogErr?: string;
 	    providers: ProviderView[];
-	
+
 	    static createFrom(source: any = {}) {
 	        return new State(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.listen = source["listen"];
@@ -101,7 +147,7 @@ export namespace desktopapp {
 	        this.codexCatalogErr = source["codexCatalogErr"];
 	        this.providers = this.convertValues(source["providers"], ProviderView);
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;

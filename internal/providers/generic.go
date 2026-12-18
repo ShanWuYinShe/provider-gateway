@@ -16,26 +16,82 @@ import (
 	"providergateway/internal/upstream"
 )
 
-// genericProvider 是通用 OpenAI 兼容渠道（如 OpenRouter）的运行时：
-// 静态目录条目优先，启动后自动拉取 {baseUrl}/models 发现更多模型（失败保留现有目录）。
+// genericProvider 是通用 OpenAI 兼容渠道（如 OpenRouter）与 type=custom 端点的运行时：
+// 静态目录条目优先，启动后自动拉取 modelsUrl（缺省 {baseUrl}/models）发现更多模型（失败保留现有目录）。
 type genericProvider struct {
-	name      string
-	cfg       config.ProviderConfig
-	baseURL   string
-	catalogMu sync.RWMutex
-	catalog   []registry.Model
-	reg       *registry.Registry
-	enabledFn func() bool
-	modelsFn  func() []string
-	keyFn     func() string
+	name         string
+	cfg          config.ProviderConfig
+	baseURL      string
+	providerType string
+	protocols    []registry.Format // type=custom 时：按 openai/anthropic/responses 顺序的受支持协议
+	catalogMu    sync.RWMutex
+	catalog      []registry.Model
+	reg          *registry.Registry
+	enabledFn    func() bool
+	modelsFn     func() []string
+	keyFn        func() string
+	stopCh       chan struct{}
+	applyMu      sync.Mutex
+	stopped      bool
 }
 
-func newGenericProvider(name string, pc config.ProviderConfig) *genericProvider {
-	p := &genericProvider{name: name, cfg: pc, baseURL: strings.TrimRight(pc.BaseURL, "/")}
+func newGenericProvider(name string, pc config.ProviderConfig, providerType string) *genericProvider {
+	p := &genericProvider{name: name, cfg: pc, baseURL: strings.TrimRight(pc.BaseURL, "/"), providerType: providerType}
+	if providerType == "custom" {
+		p.protocols = customProtocolFormats(pc.Protocols)
+	}
 	for _, e := range pc.Catalog {
-		p.catalog = append(p.catalog, genericEntryModel(name, p.baseURL, e))
+		p.catalog = append(p.catalog, p.catalogModel(e))
 	}
 	return p
+}
+
+func customProtocolFormats(names []string) []registry.Format {
+	set := map[registry.Format]bool{}
+	for _, n := range names {
+		set[registry.Format(n)] = true
+	}
+	var out []registry.Format
+	for _, f := range []registry.Format{registry.FormatOpenAI, registry.FormatAnthropic, registry.FormatResponses} {
+		if set[f] {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func (p *genericProvider) protocolBase(f registry.Format) string {
+	if raw := strings.TrimSpace(p.cfg.ProtocolURLs[string(f)]); raw != "" {
+		return strings.TrimRight(raw, "/")
+	}
+	return p.baseURL
+}
+
+// catalogModel 把静态目录条目转成模型。custom 的自定义协议集合优先于条目的
+// format/baseUrl 缺省值：所有模型都可声明 protocols 内的全部协议。
+func (p *genericProvider) catalogModel(e config.ModelCatalogEntry) registry.Model {
+	m := genericEntryModel(p.name, p.baseURL, e)
+	if p.providerType != "custom" || len(p.protocols) == 0 {
+		return m
+	}
+	primary := p.protocols[0]
+	if e.Format != "" {
+		primary = m.Format
+	}
+	m.Format = primary
+	if e.BaseURL != "" {
+		m.BaseURL = strings.TrimRight(e.BaseURL, "/")
+	} else {
+		m.BaseURL = p.protocolBase(primary)
+	}
+	alt := map[registry.Format]string{}
+	for _, f := range p.protocols {
+		if f != primary {
+			alt[f] = p.protocolBase(f)
+		}
+	}
+	m.AltBase = alt
+	return m
 }
 
 func genericEntryModel(providerName, providerBase string, e config.ModelCatalogEntry) registry.Model {
@@ -86,30 +142,63 @@ func (p *genericProvider) models() []registry.Model {
 	return append([]registry.Model(nil), p.catalog...)
 }
 
+func (p *genericProvider) discoveryURL() string {
+	if p.cfg.ModelsURL != "" {
+		return p.cfg.ModelsURL
+	}
+	if p.baseURL == "" {
+		return ""
+	}
+	return p.baseURL + "/models"
+}
+
 func (p *genericProvider) startRefresh(reg *registry.Registry) {
 	p.reg = reg
-	if p.baseURL == "" {
+	if p.discoveryURL() == "" {
 		return
 	}
+	p.stopCh = make(chan struct{})
 	go func() {
 		if _, err := p.refreshOnce(); err != nil {
 			log.Printf("generic %s: %v", p.name, err)
 		}
 		ticker := time.NewTicker(30 * time.Minute)
 		defer ticker.Stop()
-		for range ticker.C {
-			if _, err := p.refreshOnce(); err != nil {
-				log.Printf("generic %s: %v", p.name, err)
+		for {
+			select {
+			case <-ticker.C:
+				if _, err := p.refreshOnce(); err != nil {
+					log.Printf("generic %s: %v", p.name, err)
+				}
+			case <-p.stopCh:
+				return
 			}
 		}
 	}()
 }
 
+// stopRefresh 停止后台刷新，并等待正在进行的结果应用完成。
+// 旧 runtime 被编辑/删除后不能再回写共享 registry。
+func (p *genericProvider) stopRefresh() {
+	p.applyMu.Lock()
+	defer p.applyMu.Unlock()
+	if p.stopped {
+		return
+	}
+	p.stopped = true
+	if p.stopCh != nil {
+		close(p.stopCh)
+	}
+}
+
 func (p *genericProvider) refreshOnce() (int, error) {
-	if !p.liveEnabled() {
+	p.applyMu.Lock()
+	stopped := p.stopped
+	p.applyMu.Unlock()
+	if stopped || !p.liveEnabled() {
 		return 0, nil
 	}
-	if p.baseURL == "" {
+	if p.discoveryURL() == "" {
 		return len(p.models()), nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -117,6 +206,11 @@ func (p *genericProvider) refreshOnce() (int, error) {
 	discovered, err := p.fetchDiscovery(ctx)
 	if err != nil {
 		return 0, err
+	}
+	p.applyMu.Lock()
+	defer p.applyMu.Unlock()
+	if p.stopped {
+		return 0, nil
 	}
 	merged := p.models()
 	seen := map[string]bool{}
@@ -161,18 +255,38 @@ type discoveredModelsDoc struct {
 	} `json:"data"`
 }
 
+func (p *genericProvider) applyAuxAuth(req *http.Request) {
+	if p.keyFn == nil {
+		return
+	}
+	key := p.keyFn()
+	if key == "" {
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	if p.providerType != "custom" {
+		return
+	}
+	for _, f := range p.protocols {
+		if f == registry.FormatAnthropic {
+			req.Header.Set("x-api-key", key)
+			req.Header.Set("anthropic-version", "2023-06-01")
+			break
+		}
+	}
+}
+
 func (p *genericProvider) fetchDiscovery(ctx context.Context) ([]registry.Model, error) {
-	url := p.baseURL + "/models"
+	url := p.discoveryURL()
+	if url == "" {
+		return nil, fmt.Errorf("generic %s: models URL is empty", p.name)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
-	if p.keyFn != nil {
-		if key := p.keyFn(); key != "" {
-			req.Header.Set("Authorization", "Bearer "+key)
-		}
-	}
+	p.applyAuxAuth(req)
 	resp, err := upstream.Client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("generic %s: catalog discovery transport: %w", p.name, err)
@@ -230,7 +344,7 @@ func (p *genericProvider) fetchDiscovery(ctx context.Context) ([]registry.Model,
 				reasoning = true
 			}
 		}
-		out = append(out, registry.Model{
+		m := registry.Model{
 			Provider:      p.name,
 			ID:            d.ID,
 			Format:        registry.FormatOpenAI,
@@ -239,7 +353,17 @@ func (p *genericProvider) fetchDiscovery(ctx context.Context) ([]registry.Model,
 			MaxTokens:     maxTok,
 			Input:         input,
 			Reasoning:     reasoning,
-		})
+		}
+		if p.providerType == "custom" && len(p.protocols) > 0 {
+			m.Format = p.protocols[0]
+			m.BaseURL = p.protocolBase(m.Format)
+			alt := map[registry.Format]string{}
+			for _, f := range p.protocols[1:] {
+				alt[f] = p.protocolBase(f)
+			}
+			m.AltBase = alt
+		}
+		out = append(out, m)
 	}
 	return out, nil
 }

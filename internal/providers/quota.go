@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"providergateway/internal/registry"
 	"providergateway/internal/upstream"
 )
 
@@ -97,6 +98,14 @@ type WorkBuddyQuotaAccount struct {
 	Size        float64 `json:"size"`
 }
 
+// CustomQuotaDetails 是 type=custom + quotaUrl 的原始响应。
+// 自定义额度端点没有统一 schema，因此不伪造 summary 数值：调用方按需读取 body/raw。
+type CustomQuotaDetails struct {
+	HTTPStatus int    `json:"httpStatus"`
+	Body       any    `json:"body,omitempty"`
+	Raw        string `json:"raw,omitempty"`
+}
+
 func quotaResult(rt *Runtime) QuotaResult {
 	enabled := rt.Cfg.IsEnabled()
 	if rt.enabledFn != nil {
@@ -125,6 +134,14 @@ func quotaFailed(r QuotaResult, err error) QuotaResult {
 // as errors so GET /v1/quota can report every provider independently.
 func (rt *Runtime) QueryQuota(ctx context.Context) QuotaResult {
 	r := quotaResult(rt)
+	if rt.Type == "custom" {
+		if strings.TrimSpace(rt.Cfg.QuotaURL) == "" {
+			r.Status = QuotaStatusUnsupported
+			r.Error = "no quotaUrl configured for this custom provider"
+			return r
+		}
+		return rt.queryCustomQuota(ctx, r)
+	}
 	switch rt.Type {
 	case "deepseek":
 		return rt.queryDeepSeekQuota(ctx, r)
@@ -209,6 +226,56 @@ func quotaBodyMessage(raw []byte) string {
 
 func quotaNum(v float64) string {
 	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+// queryCustomQuota GET 用户配置的 quotaUrl。响应没有统一 schema：2xx 的
+// JSON 原文放 details.body（非 JSON 放 details.raw，最多 4KB），不推断余额数值。
+func (rt *Runtime) queryCustomQuota(ctx context.Context, r QuotaResult) QuotaResult {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSpace(rt.Cfg.QuotaURL), nil)
+	if err != nil {
+		return quotaFailed(r, fmt.Errorf("build quota request: %w", err))
+	}
+	req.Header.Set("Accept", "application/json")
+	if key := rt.APIKeyValue(); key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+		for _, f := range customProtocolFormats(rt.Cfg.Protocols) {
+			if f == registry.FormatAnthropic {
+				req.Header.Set("x-api-key", key)
+				req.Header.Set("anthropic-version", "2023-06-01")
+				break
+			}
+		}
+	}
+	resp, err := upstream.Client.Do(req)
+	if err != nil {
+		return quotaFailed(r, fmt.Errorf("quota request: %w", err))
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return quotaFailed(r, fmt.Errorf("read quota response: %w", err))
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return quotaFailed(r, fmt.Errorf("quota HTTP %d: %s", resp.StatusCode, quotaBodyMessage(raw)))
+	}
+	details := &CustomQuotaDetails{HTTPStatus: resp.StatusCode}
+	text := strings.TrimSpace(string(raw))
+	if text != "" {
+		var body any
+		if err := json.Unmarshal(raw, &body); err == nil {
+			details.Body = body
+		} else {
+			details.Raw = truncateStr(text, 4000)
+		}
+	}
+	r.Status = QuotaStatusOK
+	r.Kind = "custom"
+	r.Summary = fmt.Sprintf("自定义额度端点返回 HTTP %d（详见 details.body）", resp.StatusCode)
+	if details.Body == nil && details.Raw == "" {
+		r.Summary = fmt.Sprintf("自定义额度端点返回 HTTP %d（空响应）", resp.StatusCode)
+	}
+	r.Details = details
+	return r
 }
 
 func (rt *Runtime) queryDeepSeekQuota(ctx context.Context, r QuotaResult) QuotaResult {

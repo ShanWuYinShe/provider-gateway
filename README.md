@@ -1,10 +1,11 @@
 # provider-gateway
 
-把三家已有渠道统一成一个标准 API 服务，让任意 harness（Claude Code、Codex、Cline、Continue、Aider、OpenAI SDK 等）都能用，不再局限于 DSH：
+把内置三家渠道与自定义 API 端点统一成一个标准 API 服务，让任意 harness（Claude Code、Codex、Cline、Continue、Aider、OpenAI SDK 等）都能用，不再局限于 DSH：
 
 - **DeepSeek 官方 API**（`DEEPSEEK_API_KEY`）：`deepseek-flash`、`deepseek-v4-pro`，OpenAI 兼容端点直连。
 - **OpenCode Go**（`OPENCODE_GO_API_KEY`，回退 `OPENCODE_API_KEY`）：31 个文本模型，按各模型原生 wire（Anthropic / OpenAI Chat / OpenAI Responses）直连；`gemini-4-argon` 走网关 OpenAI 入口（官方文档说明网关自带协议转换）。
 - **WorkBuddy 国内版 / 国际版**（`workbuddy` / `workbuddy-ai`）：复用本机 WorkBuddy 桌面 App 的登录态，自动读取桌面凭据、解密 `$wbEncrypted` 信封、刷新 token、拉取模型目录，聊天走官方 OpenAI 形 `/v2/chat/completions` 并补齐渠道校验头。
+- **自定义 API 端点**（`custom`）：有公开 API 的其它 provider 可在桌面版用「＋ 添加自定义端点」接入；声明 OpenAI Chat / Anthropic Messages / OpenAI Responses 中支持的协议、各协议 base URL、模型列表 URL 与额度 URL。
 
 命令行核心纯 Go 标准库实现，零第三方依赖；桌面版（`desktop/`，独立 `go.mod`）额外依赖 Wails v2。
 
@@ -33,6 +34,7 @@
 | OpenCode Go | OpenAI Chat、Anthropic、Responses（三协议网关，控制台自带转换） | 三种入站均可直转 |
 | WorkBuddy 国内/国际 | 仅 OpenAI Chat 形（`/v2/chat/completions`，强制流式） | Anthropic / Responses 入站 → 网关翻译并聚合流式。国内版网关另有 `/v1/messages`、`/responses` 路由注册痕迹，但 2026-12-14 带真实凭据与渠道头实测仍返回 500，不可用于个人账号模型，故不计入支持集 |
 | 通用 OpenAI 兼容（如 OpenRouter） | OpenAI Chat（`{baseUrl}/chat/completions`；静态条目可另行声明原生协议） | Anthropic / Responses 入站 → 网关翻译 |
+| 自定义 API 端点（`custom`） | 由 `protocols` 声明，可任选 OpenAI Chat / Anthropic Messages / OpenAI Responses；每个模型继承该协议集 | 未声明的入站协议 → 网关翻译到固定顺序（OpenAI → Anthropic → Responses）中的首个声明协议 |
 
 桌面版里每个模型行会以「直通: OpenAI·Anthropic…」徽标标出它的支持协议集。
 
@@ -88,6 +90,7 @@ curl -H 'Authorization: Bearer <网关key>' 'http://127.0.0.1:11435/v1/quota?pro
 | `openrouter`（`openai-compatible`，名字为 `openrouter` 或 baseUrl 为 openrouter.ai） | `credits` | `isFreeTier`、`limit`、`limitRemaining`、`limitReset`、`usage`、`usageDaily`、`usageWeekly`、`usageMonthly`、`expiresAt`、`freeModelDailyRequests`、`credits{totalCredits,totalUsage,remaining}`；`/key` 成功而 `/credits` 失败时仍 `ok` 并带 `creditsError` |
 | `workbuddy` / `workbuddy-ai` | `credits` | `total`、`accounts[{packageName,remain,size}]`（按当前登录态聚合积分包）；来自 billing `get-user-resource` |
 | 其它 `openai-compatible` | — | `status: unsupported`，不伪造数据 |
+| `custom` 配了 `quotaUrl` | `custom` | `details: {httpStatus, body}`（2xx JSON 原文）或 `{httpStatus, raw}`（非 JSON 原文，截断到 4KB）；未配 `quotaUrl` 为 `unsupported`；不猜测响应字段 |
 
 `workbuddy` 的积分计算沿用 WorkBuddy 额度包规则：可用量 = 当前周期剩余 + 未开始周期整包；`size` 包含未开始的周期。额度查询只读，不消耗推理额度。
 
@@ -132,11 +135,15 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 | --- | --- |
 | `listen` | 监听地址，默认 `127.0.0.1:11435`（也可用 `-listen` 或 `GATEWAY_LISTEN`） |
 | `apiKey` | 网关自身密钥，空=不校验（也可用 `GATEWAY_API_KEY`） |
-| `providers.<name>.type` | `deepseek` / `opencode-go` / `workbuddy` / `openai-compatible` |
+| `providers.<name>.type` | `deepseek` / `opencode-go` / `workbuddy` / `openai-compatible` / `custom` |
 | `providers.<name>.apiKeyEnv` | 上游密钥的环境变量名（`apiKey` 字段可直接填值或 `${ENV}` 展开） |
 | `providers.<name>.enabled` | 是否启用该渠道（不启用则其模型不可见、也不会去读凭据） |
 | `providers.<name>.models` | 仅激活列表内的模型 id（裸 id）；缺省/`null`=全部激活，`[]`=全部停用。桌面版里逐个勾选即写这个字段 |
-| `providers.<name>.catalog` | 仅 `openai-compatible`：静态模型目录条目（`id` 必填，`format`/`baseUrl`/`contextWindow`/`maxTokens`/`input`/`reasoning` 可选，缺省为 OpenAI 格式、渠道基址、纯文本）。条目元数据优先于自动发现；渠道基址非空时启动自动拉 `{baseUrl}/models` 补齐发现目录，之后每 30 分钟刷新，失败保留现有目录。桌面版对该类渠道显示「刷新目录」按钮 |
+| `providers.<name>.catalog` | `openai-compatible` / `custom`：静态模型目录条目（`id` 必填，`format`/`baseUrl`/`contextWindow`/`maxTokens`/`input`/`reasoning` 可选，缺省为 OpenAI 格式、渠道基址、纯文本）。条目元数据优先于自动发现；`openai-compatible` 启动自动拉 `{baseUrl}/models` 补齐发现目录，之后每 30 分钟刷新，失败保留现有目录。桌面版对该类渠道显示「刷新目录」按钮 |
+| `providers.<name>.protocols` | 仅 `custom`：受支持协议，取值 `openai` / `anthropic` / `responses`（至少一个）；发现与静态目录的模型都继承该协议集。顺序无关，主协议固定按 OpenAI → Anthropic → Responses 优先 |
+| `providers.<name>.protocolUrls` | 仅 `custom`：按协议覆盖 base URL，例如 `{"anthropic":"https://api.example.com/anthropic"}`；未设的协议用 `baseUrl`。值是 base，不是完整端点（网关会拼固定路径） |
+| `providers.<name>.modelsUrl` | 仅 `custom`：模型列表 GET URL；缺省 `{baseUrl}/models`。响应解析 `{data:[{id,...}]}`（OpenAI / Anthropic 模型列表同形） |
+| `providers.<name>.quotaUrl` | 仅 `custom`：额度查询 GET URL；空 = `/v1/quota` 返回 `unsupported`。2xx JSON 原文放 `details.body`，非 JSON 原文放 `details.raw` |
 | `providers.workbuddy*.authFile` | 显式指定 WorkBuddy 桌面凭据文件（默认自动探测 `~/Library/Application Support/CodeBuddyExtension/Data/Public/auth/` 下对应文件；环境变量 `WORKBUDDY_AUTH_FILE` / `WORKBUDDY_AI_AUTH_FILE` 亦可） |
 | `providers.workbuddy*.electronBin` | Electron 解密助手路径（默认自动定位桌面 App；环境变量 `WORKBUDDY_ELECTRON_BIN` / `WORKBUDDY_AI_ELECTRON_BIN` 亦可） |
 | `aliases` | 模型别名映射 |
@@ -156,6 +163,30 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 ```
 
 桌面版每个渠道卡片上有「保存密钥」输入（写入配置中该渠道的 `apiKey`，0600 落盘、不回显），从访达启动桌面版时无需依赖终端环境变量即可用 DeepSeek/OpenCode 等渠道的密钥。
+
+### 自定义 API 端点（`type: custom`）
+
+桌面版渠道标签栏右侧的「＋ 添加自定义端点」即可添加（也可直接写配置）。支持从公开 API 接入其它 provider：
+
+```json
+"acme": {
+  "type": "custom",
+  "baseUrl": "https://api.example.com/v1",
+  "protocols": ["openai", "anthropic"],
+  "protocolUrls": { "anthropic": "https://api.example.com/anthropic" },
+  "modelsUrl": "https://api.example.com/v1/models",
+  "quotaUrl": "https://api.example.com/v1/quota",
+  "apiKeyEnv": "ACME_API_KEY",
+  "enabled": true
+}
+```
+
+- **协议**：只支持 `openai`（`POST {base}/chat/completions`）、`anthropic`（`POST {base}/v1/messages`）、`responses`（`POST {base}/responses`）三种上游格式。选择多个时每个模型都直通这些格式；客户端用未声明协议时，网关翻译到主协议（固定优先顺序 OpenAI → Anthropic → Responses 中第一个已选协议）。
+- **URL**：`baseUrl` 是统一 base（必填），`protocolUrls.<协议>` 可选按协议覆盖 base；网关在 base 后拼上面列出的协议路径，别填完整端点。模型列表默认 `{baseUrl}/models`，只有 `modelsUrl` 可换完整 GET URL（如不同路径/主机）；单次请求超时 30s，之后每 30 分钟刷新。
+- **模型发现**：`modelsUrl` 按 OpenAI / Anthropic 的同形 JSON `{data:[{id,...}]}` 解析，尊重 `context_length`/`context_window`/`max_tokens`/`supported_parameters` 等常见字段；也可在 `catalog` 里放静态条目兜底。
+- **额度**：`quotaUrl` 返回的 JSON 不做字段猜测，原文放 `GET /v1/quota` 的 `details.body`（非 JSON 回应放 `details.raw`）；`kind: custom`，HTTP 非 2xx 变成该 provider 的 `status:error`。
+- **认证**：`apiKey` / `apiKeyEnv` 同其它渠道；OpenAI/Responses 发 `Authorization: Bearer`，声明 Anthropic 时同时发 `x-api-key`、`anthropic-version: 2023-06-01`（与协议直通一致）。`custom` 可不填 API key（适合本地无鉴权端点）。
+- 添加后可在渠道卡片「编辑端点」修改 URL/协议（密钥、启用状态、模型勾选保留），或「删除」；页面顶部该渠道显示 Base URL、协议、模型 URL、额度 URL。
 
 ## 接入各 harness
 

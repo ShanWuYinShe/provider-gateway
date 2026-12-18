@@ -28,6 +28,18 @@ func (a *App) SetProviderAPIKey(provider, key string) error {
 	return a.core.SetProviderAPIKey(provider, key)
 }
 
+func (a *App) AddCustomEndpoint(name string, in desktopapp.CustomEndpointInput) error {
+	return a.core.AddCustomEndpoint(name, in)
+}
+
+func (a *App) UpdateCustomEndpoint(name string, in desktopapp.CustomEndpointInput) error {
+	return a.core.UpdateCustomEndpoint(name, in)
+}
+
+func (a *App) DeleteCustomEndpoint(name string) error {
+	return a.core.DeleteCustomEndpoint(name)
+}
+
 func (a *App) SetProviderEnabled(name string, enabled bool) error {
 	return a.core.SetProviderEnabled(name, enabled)
 }

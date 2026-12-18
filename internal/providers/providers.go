@@ -163,13 +163,15 @@ func (rt *Runtime) ApplyAuth(req *http.Request, m *registry.Model, format regist
 		}
 		key = tok
 	}
-	if key == "" && rt.wb == nil {
+	if key == "" && rt.wb == nil && rt.Type != "custom" {
 		return fmt.Errorf("provider %s: api key not configured (env %v)", rt.Name, rt.KeyEnvs)
 	}
 	switch format {
 	case registry.FormatAnthropic:
-		req.Header.Set("x-api-key", key)
-		req.Header.Set("authorization", "Bearer "+key)
+		if key != "" {
+			req.Header.Set("x-api-key", key)
+			req.Header.Set("authorization", "Bearer "+key)
+		}
 		v := "2023-06-01"
 		if inbound != nil && inbound.Get("anthropic-version") != "" {
 			v = inbound.Get("anthropic-version")
@@ -179,7 +181,9 @@ func (rt *Runtime) ApplyAuth(req *http.Request, m *registry.Model, format regist
 			req.Header.Set("anthropic-beta", beta)
 		}
 	default:
-		req.Header.Set("Authorization", "Bearer "+key)
+		if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
 	}
 	if rt.Type == "opencode-go" {
 		if inbound != nil && inbound.Get("x-opencode-session") != "" {
@@ -211,6 +215,53 @@ func inboundBeta(h http.Header) string {
 	return h.Get("anthropic-beta")
 }
 
+// NewRuntime constructs one provider runtime and registers its initially enabled
+// models into reg. Caller must validate cfg (Build does this up front); desktop
+// custom-endpoint CRUD uses this after validating its updated config.
+func NewRuntime(cfg *config.Config, name string, pc config.ProviderConfig, reg *registry.Registry) (*Runtime, error) {
+	rt := &Runtime{Name: name, Type: pc.Type, BaseURL: pc.BaseURL, Cfg: pc, KeyEnvs: pc.KeyEnvs(name)}
+	if rt.Type == "" {
+		rt.Type = name
+	}
+	if !config.KnownProviderTypes[rt.Type] {
+		return nil, fmt.Errorf("provider %q: unknown type %q (known types: deepseek, opencode-go, workbuddy, openai-compatible, custom)", name, rt.Type)
+	}
+	providerName := name
+	rt.enabledFn = func() bool { return cfg.Providers[providerName].IsEnabled() }
+	rt.enabledModelsFn = func() []string { return cfg.Providers[providerName].Models }
+	if rt.Type == "workbuddy" {
+		wb, err := newWorkBuddyProvider(name, pc)
+		if err != nil {
+			return nil, fmt.Errorf("provider %s: %w", name, err)
+		}
+		wb.enabledFn = rt.enabledFn
+		wb.modelsFn = rt.enabledModelsFn
+		rt.wb = wb
+		wb.startCatalogRefresh(reg)
+	}
+	if rt.Type == "openai-compatible" || rt.Type == "custom" {
+		gen := newGenericProvider(name, pc, rt.Type)
+		gen.enabledFn = rt.enabledFn
+		gen.modelsFn = rt.enabledModelsFn
+		gen.keyFn = rt.APIKeyValue
+		rt.gen = gen
+		gen.startRefresh(reg)
+	}
+	if pc.IsEnabled() {
+		for _, m := range rt.LiveModels() {
+			reg.Add(m)
+		}
+	}
+	return rt, nil
+}
+
+// Stop terminates background work owned by this runtime (generic discovery refresh).
+func (rt *Runtime) Stop() {
+	if rt.gen != nil {
+		rt.gen.stopRefresh()
+	}
+}
+
 // Build 按配置组装全部渠道与模型注册表。
 func Build(cfg *config.Config) (*registry.Registry, map[string]*Runtime, error) {
 	if err := cfg.Validate(); err != nil {
@@ -219,41 +270,11 @@ func Build(cfg *config.Config) (*registry.Registry, map[string]*Runtime, error) 
 	reg := registry.New(cfg.Aliases)
 	runtimes := map[string]*Runtime{}
 	for name, pc := range cfg.Providers {
-		rt := &Runtime{Name: name, Type: pc.Type, BaseURL: pc.BaseURL, Cfg: pc, KeyEnvs: pc.KeyEnvs(name)}
-		if rt.Type == "" {
-			rt.Type = name
+		rt, err := NewRuntime(cfg, name, pc, reg)
+		if err != nil {
+			return nil, nil, err
 		}
-		if !config.KnownProviderTypes[rt.Type] {
-			return nil, nil, fmt.Errorf("provider %q: unknown type %q (known types: deepseek, opencode-go, workbuddy, openai-compatible)", name, rt.Type)
-		}
-		providerName := name
-		rt.enabledFn = func() bool { return cfg.Providers[providerName].IsEnabled() }
-		rt.enabledModelsFn = func() []string { return cfg.Providers[providerName].Models }
 		runtimes[name] = rt
-		if rt.Type == "workbuddy" {
-			wb, err := newWorkBuddyProvider(name, pc)
-			if err != nil {
-				return nil, nil, fmt.Errorf("provider %s: %w", name, err)
-			}
-			wb.enabledFn = rt.enabledFn
-			wb.modelsFn = rt.enabledModelsFn
-			rt.wb = wb
-			wb.startCatalogRefresh(reg)
-		}
-		if rt.Type == "openai-compatible" {
-			gen := newGenericProvider(name, pc)
-			gen.enabledFn = rt.enabledFn
-			gen.modelsFn = rt.enabledModelsFn
-			gen.keyFn = rt.APIKeyValue
-			rt.gen = gen
-			gen.startRefresh(reg)
-		}
-		if !pc.IsEnabled() {
-			continue
-		}
-		for _, m := range rt.LiveModels() {
-			reg.Add(m)
-		}
 	}
 	return reg, runtimes, nil
 }

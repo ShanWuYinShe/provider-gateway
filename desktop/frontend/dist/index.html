@@ -27,10 +27,67 @@
 </header>
 <div id="serveErr" class="banner hidden"></div>
 <main id="providersEl" class="providers">
-  <div id="providerTabs" class="provider-tabs" role="tablist" aria-label="Provider 渠道"></div>
+  <div class="provider-tabbar">
+    <div id="providerTabs" class="provider-tabs" role="tablist" aria-label="Provider 渠道"></div>
+    <button id="btnAddEndpoint" type="button" class="btn btn-small btn-primary" aria-label="添加自定义 API 端点">＋ 添加自定义端点</button>
+  </div>
   <div id="providerPanel" class="provider-panel" role="tabpanel"></div>
 </main>
 <footer class="footer" id="configPathText"></footer>
+<dialog id="endpointDialog" class="endpoint-dialog" aria-labelledby="endpointDialogTitle">
+  <form id="endpointForm">
+    <div class="dialog-head">
+      <div>
+        <h2 id="endpointDialogTitle">添加自定义 API 端点</h2>
+        <p class="dialog-hint">接入有公开 API 的其它 Provider。保存后从模型 URL 拉取模型；同协议直通，其它协议由网关翻译。</p>
+      </div>
+      <button type="button" class="btn btn-small btn-ghost" id="btnEndpointClose" aria-label="关闭对话框">×</button>
+    </div>
+    <div id="epError" class="form-error hidden" role="alert"></div>
+    <div class="form-grid">
+      <label class="form-field"><span>渠道名称 *</span>
+        <input id="epName" type="text" spellcheck="false" autocomplete="off" placeholder="例如 acme" maxlength="64" />
+        <small>模型前缀：<code>名称/模型id</code>。仅小写字母、数字、点、下划线和连字符。</small>
+      </label>
+      <label class="form-field" id="epKeyRow"><span>API 密钥（可选）</span>
+        <input id="epKey" type="password" autocomplete="off" placeholder="留空 = 无鉴权" />
+        <small>保存到本机配置文件（0600）。添加后也可在渠道卡片上修改。</small>
+      </label>
+    </div>
+    <fieldset class="form-fieldset">
+      <legend>支持协议 *（可多选）</legend>
+      <div class="protocol-options">
+        <label class="protocol-option"><input type="checkbox" name="epProtocol" value="openai" /> <span><b>OpenAI Chat</b><small>POST …/chat/completions</small></span></label>
+        <label class="protocol-option"><input type="checkbox" name="epProtocol" value="anthropic" /> <span><b>Anthropic Messages</b><small>POST …/v1/messages</small></span></label>
+        <label class="protocol-option"><input type="checkbox" name="epProtocol" value="responses" /> <span><b>OpenAI Responses</b><small>POST …/responses</small></span></label>
+      </div>
+      <small class="form-hint">勾选的协议都视为该端点每个模型原生支持：入站同协议直通，其它协议由网关翻译到首个勾选的协议（按 OpenAI → Anthropic → Responses 优先）。</small>
+    </fieldset>
+    <label class="form-field"><span>统一 Base URL *</span>
+      <input id="epBaseUrl" type="text" spellcheck="false" autocomplete="off" placeholder="https://api.example.com/v1" />
+      <small>默认协议 base，也是模型列表与额度 URL 的基址；各协议可在下方单独覆盖。</small>
+    </label>
+    <fieldset class="form-fieldset">
+      <legend>各协议 Base URL（可选，留空使用统一 Base URL）</legend>
+      <label class="form-field"><span>OpenAI Chat Base URL</span><input id="epUrlOpenai" type="text" spellcheck="false" autocomplete="off" placeholder="https://api.example.com/v1（再拼 /chat/completions）" /></label>
+      <label class="form-field"><span>Anthropic Messages Base URL</span><input id="epUrlAnthropic" type="text" spellcheck="false" autocomplete="off" placeholder="https://api.example.com/anthropic（再拼 /v1/messages）" /></label>
+      <label class="form-field"><span>OpenAI Responses Base URL</span><input id="epUrlResponses" type="text" spellcheck="false" autocomplete="off" placeholder="https://api.example.com/v1（再拼 /responses）" /></label>
+      <small class="form-hint">网关会在 base 后追加协议路径：OpenAI <code>/chat/completions</code> · Anthropic <code>/v1/messages</code> · Responses <code>/responses</code>。这里填 base，不要写完整端点路径。</small>
+    </fieldset>
+    <label class="form-field"><span>模型列表 URL（可选）</span>
+      <input id="epModelsUrl" type="text" spellcheck="false" autocomplete="off" placeholder="留空 = {Base URL}/models" />
+      <small>GET；支持 OpenAI / Anthropic 格式 <code>{"data":[{"id":"..."}]}</code>。发现后每 30 分钟刷新，失败保留已有模型。</small>
+    </label>
+    <label class="form-field"><span>额度信息 URL（可选）</span>
+      <input id="epQuotaUrl" type="text" spellcheck="false" autocomplete="off" placeholder="留空 = /v1/quota 显示 unsupported" />
+      <small>GET；不猜测响应字段。2xx JSON 原文进 <code>/v1/quota</code> 的 <code>details.body</code>，非 JSON 原文进 <code>details.raw</code>。</small>
+    </label>
+    <div class="dialog-actions">
+      <button type="button" class="btn" id="btnEndpointCancel">取消</button>
+      <button type="submit" class="btn btn-primary" id="btnEndpointSave">添加端点</button>
+    </div>
+  </form>
+</dialog>
 <script src="/app.js"></script>
 </body>
 </html>

@@ -7,6 +7,7 @@ const credText = {};
 let modelLimit = 60;
 const MODEL_PAGE = 60;
 let activeProvider = "";
+let endpointEditingName = null;
 try { activeProvider = localStorage.getItem("providerGateway.activeProvider") || ""; } catch (e) {}
 
 function esc(s) {
@@ -65,17 +66,38 @@ function providerCard(p) {
   const noModels = all.length === 0;
   const allDisabled = noModels || enabledCount === all.length;
   const noneDisabled = noModels || enabledCount === 0;
-  const typeLabels = { "openai-compatible": "OpenAI 兼容" };
+  const typeLabels = { "openai-compatible": "OpenAI 兼容", "custom": "自定义端点" };
   const typeLabel = typeLabels[p.type] || p.type;
   const typeChip = (p.type && typeLabel.toLowerCase() !== p.name.toLowerCase())
     ? '<span class="chip">' + esc(typeLabel) + '</span>' : "";
   const keyEnvs = (p.keyEnvs && p.keyEnvs.length) ? '<span class="chip">' + esc(p.keyEnvs.join(" / ")) + '</span>' : "";
-  const wbButtons = (p.isWorkBuddy || p.type === "openai-compatible") ?
+  const wbButtons = (p.isWorkBuddy || p.type === "openai-compatible" || p.type === "custom") ?
     '<button class="btn btn-small" data-action="refresh-catalog" data-provider="' + esc(p.name) + '" aria-label="刷新 ' + esc(p.name) + ' 的模型目录">刷新目录</button>' +
     (p.isWorkBuddy ? '<button class="btn btn-small" data-action="check-cred" data-provider="' + esc(p.name) + '" aria-label="检查 ' + esc(p.name) + ' 的登录状态">检查登录状态</button>' : "") : "";
-  const keyRow = (p.keyEnvs && p.keyEnvs.length) ?
+  const keyRow = ((p.keyEnvs && p.keyEnvs.length) || p.type === "custom") ?
     '<div class="key-row"><input type="password" data-provider-key placeholder="上游 API Key（保存到配置文件，留空保存=清除）" autocomplete="off">' +
     '<button class="btn btn-small" data-action="set-provider-key" data-provider="' + esc(p.name) + '" aria-label="保存 ' + esc(p.name) + ' 的上游 API 密钥">保存密钥</button></div>' : "";
+  const customButtons = p.type === "custom" ?
+    '<button class="btn btn-small" data-action="edit-custom-endpoint" data-provider="' + esc(p.name) + '" aria-label="编辑 ' + esc(p.name) + ' 的自定义端点">编辑端点</button>' +
+    '<button class="btn btn-small btn-danger" data-action="delete-custom-endpoint" data-provider="' + esc(p.name) + '" aria-label="删除 ' + esc(p.name) + ' 的自定义端点">删除</button>' : "";
+  const keyChip = p.type === "custom" && p.endpoint
+    ? '<span class="chip' + (p.endpoint.apiKeySet ? ' chip-accent' : '') + '">' + (p.endpoint.apiKeySet ? '密钥已设' : '未设密钥') + '</span>' : "";
+  const endpoint = p.endpoint;
+  const endpointLine = endpoint ? (() => {
+    const labels = { openai: "OpenAI", anthropic: "Anthropic", responses: "Responses" };
+    const protos = (endpoint.protocols || []).map((x) => labels[x] || x).join(" · ") || "—";
+    let baseForModels = endpoint.baseUrl || "";
+    while (baseForModels.endsWith("/")) baseForModels = baseForModels.slice(0, -1);
+    const modelUrl = endpoint.modelsUrl || (baseForModels + "/models");
+    const overrides = Object.entries(endpoint.protocolUrls || {}).map(([x, u]) => (labels[x] || x) + " = " + u).join("；");
+    return '<div class="endpoint-line">' +
+      '<span><b>Base URL</b> <code>' + esc(endpoint.baseUrl || "") + '</code></span>' +
+      '<span><b>协议</b> ' + esc(protos) + '</span>' +
+      '<span><b>模型 URL</b> <code>' + esc(modelUrl) + '</code></span>' +
+      '<span><b>额度 URL</b> ' + (endpoint.quotaUrl ? '<code>' + esc(endpoint.quotaUrl) + '</code>' : '未配置') + '</span>' +
+      (overrides ? '<span><b>协议 URL</b> ' + esc(overrides) + '</span>' : '') +
+      '</div>';
+  })() : "";
   const filterActions = query && visible.length
     ? '<span class="filter-actions">' +
       '<button class="btn btn-small" data-action="enable-filtered" data-provider="' + esc(p.name) + '" aria-label="启用 ' + esc(p.name) + ' 的 ' + visible.length + ' 个筛选结果" title="只新增启用当前筛选结果，不影响其它已启用模型"' + (visible.every((m) => m.enabled) ? " disabled" : "") + '>启用筛选结果</button>' +
@@ -95,15 +117,16 @@ function providerCard(p) {
   return '<section class="card">' +
     '<div class="card-head">' +
     '<span class="p-name">' + esc(p.name) + '</span>' +
-    typeChip + keyEnvs +
+    typeChip + keyEnvs + keyChip +
     '<span class="chip">已启用 ' + enabledCount + ' / ' + all.length + '</span>' +
     '<span class="spacer"></span>' +
-    '<div class="head-actions">' + wbButtons +
+    '<div class="head-actions">' + customButtons + wbButtons +
     '<button class="btn btn-small" data-action="all" data-provider="' + esc(p.name) + '" aria-label="全部启用 ' + esc(p.name) + ' 的模型"' + (allDisabled ? " disabled" : "") + '>全部启用</button>' +
     '<button class="btn btn-small" data-action="none" data-provider="' + esc(p.name) + '" aria-label="全部停用 ' + esc(p.name) + ' 的模型"' + (noneDisabled ? " disabled" : "") + '>全部停用</button>' +
     '<label class="switch"><input type="checkbox" data-action="provider-enabled" data-provider="' + esc(p.name) + '" aria-label="启用渠道 ' + esc(p.name) + '" ' + (p.enabled ? "checked" : "") + ' /> 渠道启用</label>' +
     '</div></div>' +
     keyRow +
+    endpointLine +
     (p.catalogErr ? '<div class="err-line">目录错误: ' + esc(p.catalogErr) + '</div>' : "") +
     (credText[p.name] ? '<div class="cred-line">' + esc(credText[p.name]) + '</div>' : "") +
     listMeta +
@@ -192,12 +215,103 @@ function render(st) {
     panel.removeAttribute("aria-labelledby");
   }
 }
+function setEndpointError(message) {
+  const el = document.getElementById("epError");
+  if (!message) { el.textContent = ""; el.classList.add("hidden"); return; }
+  el.textContent = message;
+  el.classList.remove("hidden");
+}
+
+function endpointInputFromForm() {
+  const protocolURLs = {};
+  const pairs = [["openai", "epUrlOpenai"], ["anthropic", "epUrlAnthropic"], ["responses", "epUrlResponses"]];
+  for (const [proto, id] of pairs) {
+    const value = document.getElementById(id).value.trim();
+    if (value) protocolURLs[proto] = value;
+  }
+  return {
+    baseUrl: document.getElementById("epBaseUrl").value.trim(),
+    protocols: Array.from(document.querySelectorAll('input[name="epProtocol"]:checked')).map((el) => el.value),
+    protocolUrls: protocolURLs,
+    modelsUrl: document.getElementById("epModelsUrl").value.trim(),
+    quotaUrl: document.getElementById("epQuotaUrl").value.trim(),
+  };
+}
+
+function openEndpointDialog(provider) {
+  endpointEditingName = provider ? provider.name : null;
+  const ep = provider && provider.endpoint ? provider.endpoint : null;
+  document.getElementById("endpointDialogTitle").textContent = provider ? "编辑自定义 API 端点" : "添加自定义 API 端点";
+  document.getElementById("btnEndpointSave").textContent = provider ? "保存修改" : "添加端点";
+  const nameInput = document.getElementById("epName");
+  nameInput.value = provider ? provider.name : "";
+  nameInput.disabled = Boolean(provider);
+  document.getElementById("epKeyRow").classList.toggle("hidden", Boolean(provider));
+  document.getElementById("epKey").value = "";
+  const selected = ep ? (ep.protocols || []) : ["openai"];
+  document.querySelectorAll('input[name="epProtocol"]').forEach((el) => { el.checked = selected.includes(el.value); });
+  document.getElementById("epBaseUrl").value = ep ? (ep.baseUrl || "") : "";
+  const urls = (ep && ep.protocolUrls) || {};
+  document.getElementById("epUrlOpenai").value = urls.openai || "";
+  document.getElementById("epUrlAnthropic").value = urls.anthropic || "";
+  document.getElementById("epUrlResponses").value = urls.responses || "";
+  document.getElementById("epModelsUrl").value = ep ? (ep.modelsUrl || "") : "";
+  document.getElementById("epQuotaUrl").value = ep ? (ep.quotaUrl || "") : "";
+  setEndpointError("");
+  const dialog = document.getElementById("endpointDialog");
+  if (!dialog.open) dialog.showModal();
+  (provider ? document.getElementById("epBaseUrl") : nameInput).focus();
+}
+
+function closeEndpointDialog() {
+  const dialog = document.getElementById("endpointDialog");
+  if (dialog.open) dialog.close();
+}
+
+async function submitEndpointForm(ev) {
+  ev.preventDefault();
+  const editing = endpointEditingName;
+  const name = document.getElementById("epName").value.trim();
+  const input = endpointInputFromForm();
+  if (!name) { setEndpointError("请填写渠道名称"); return; }
+  if (!input.protocols.length) { setEndpointError("至少选择一种支持协议"); return; }
+  if (!input.baseUrl) { setEndpointError("请填写统一 Base URL"); return; }
+  if (!editing) input.apiKey = document.getElementById("epKey").value.trim();
+  const btn = document.getElementById("btnEndpointSave");
+  btn.disabled = true;
+  setEndpointError("");
+  try {
+    if (editing) await api().UpdateCustomEndpoint(editing, input);
+    else await api().AddCustomEndpoint(name, input);
+    closeEndpointDialog();
+    activeProvider = editing || name;
+    try { localStorage.setItem("providerGateway.activeProvider", activeProvider); } catch (e) {}
+    searchText = "";
+    modelLimit = MODEL_PAGE;
+    await refresh();
+  } catch (e) {
+    setEndpointError("保存失败: " + (e && e.message ? e.message : e));
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function bindEndpointDialog() {
+  document.getElementById("btnAddEndpoint").addEventListener("click", () => openEndpointDialog(null));
+  document.getElementById("btnEndpointClose").addEventListener("click", closeEndpointDialog);
+  document.getElementById("btnEndpointCancel").addEventListener("click", closeEndpointDialog);
+  document.getElementById("endpointForm").addEventListener("submit", submitEndpointForm);
+  document.getElementById("endpointDialog").addEventListener("click", (ev) => {
+    if (ev.target === ev.currentTarget) closeEndpointDialog();
+  });
+}
 async function copyText(text, btn) {
   try { await api().CopyText(text); }
   catch (e) { try { await navigator.clipboard.writeText(text); } catch (e2) { alert(text); return; } }
   if (btn) { const old = btn.textContent; btn.textContent = "已复制"; setTimeout(() => { btn.textContent = old; }, 1200); }
 }
 function bindEvents() {
+  bindEndpointDialog();
   const root = document.getElementById("providersEl");
   root.addEventListener("change", (ev) => {
     const el = ev.target;
@@ -255,6 +369,16 @@ function bindEvents() {
       try { credText[provider] = await api().CheckCredential(provider); }
       catch (e) { credText[provider] = "登录态异常: " + e; }
       render(stateCache);
+    } else if (action === "edit-custom-endpoint") {
+      const p = stateCache && (stateCache.providers || []).find((x) => x.name === provider);
+      if (p) openEndpointDialog(p);
+    } else if (action === "delete-custom-endpoint") {
+      if (!window.confirm("删除自定义端点 " + provider + "？其模型与 URL 配置一并移除。")) return;
+      try { await api().DeleteCustomEndpoint(provider); }
+      catch (e) { alert("删除失败: " + e); return; }
+      if (activeProvider === provider) activeProvider = "";
+      try { localStorage.removeItem("providerGateway.activeProvider"); } catch (e) {}
+      await refresh();
     } else if (action === "set-provider-key") {
       const input = el.closest("section") ? el.closest("section").querySelector("input[data-provider-key]") : null;
       try { await api().SetProviderAPIKey(provider, input ? input.value : ""); credText[provider] = "上游密钥已保存"; if (input) input.value = ""; }

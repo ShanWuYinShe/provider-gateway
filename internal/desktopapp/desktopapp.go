@@ -74,13 +74,49 @@ type ModelView struct {
 }
 
 type ProviderView struct {
-	Name        string      `json:"name"`
-	Type        string      `json:"type"`
-	Enabled     bool        `json:"enabled"`
-	KeyEnvs     []string    `json:"keyEnvs"`
-	IsWorkBuddy bool        `json:"isWorkBuddy"`
-	CatalogErr  string      `json:"catalogErr"`
-	Models      []ModelView `json:"models"`
+	Name        string        `json:"name"`
+	Type        string        `json:"type"`
+	Enabled     bool          `json:"enabled"`
+	KeyEnvs     []string      `json:"keyEnvs"`
+	IsWorkBuddy bool          `json:"isWorkBuddy"`
+	CatalogErr  string        `json:"catalogErr"`
+	Models      []ModelView   `json:"models"`
+	Endpoint    *EndpointView `json:"endpoint,omitempty"`
+}
+
+// EndpointView 是自定义端点编辑表单需要的配置（不含任何密钥）。
+type EndpointView struct {
+	BaseURL      string            `json:"baseUrl"`
+	Protocols    []string          `json:"protocols"`
+	ProtocolURLs map[string]string `json:"protocolUrls,omitempty"`
+	ModelsURL    string            `json:"modelsUrl,omitempty"`
+	QuotaURL     string            `json:"quotaUrl,omitempty"`
+	APIKeySet    bool              `json:"apiKeySet"`
+}
+
+// CustomEndpointInput 是桌面端新增/编辑自定义端点的表单输入。
+// APIKey 只在 Add 时生效；编辑时请在卡片上的密钥输入框修改（留空保存=清除）。
+type CustomEndpointInput struct {
+	APIKey       string            `json:"apiKey,omitempty"`
+	BaseURL      string            `json:"baseUrl"`
+	Protocols    []string          `json:"protocols"`
+	ProtocolURLs map[string]string `json:"protocolUrls,omitempty"`
+	ModelsURL    string            `json:"modelsUrl,omitempty"`
+	QuotaURL     string            `json:"quotaUrl,omitempty"`
+}
+
+func canonicalProtocolNames(in []string) []string {
+	set := map[string]bool{}
+	for _, p := range in {
+		set[p] = true
+	}
+	var out []string
+	for _, p := range []string{"openai", "anthropic", "responses"} {
+		if set[p] {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 type State struct {
@@ -147,6 +183,21 @@ func (a *App) GetState() State {
 		rt := a.runtimes[name]
 		pc := a.cfg.Providers[name]
 		pv := ProviderView{Name: name, Type: rt.Type, Enabled: pc.IsEnabled(), KeyEnvs: rt.KeyEnvs, IsWorkBuddy: rt.Type == "workbuddy", CatalogErr: a.catalogErrs[name]}
+		if rt.Type == "custom" {
+			ep := &EndpointView{
+				BaseURL: pc.BaseURL, Protocols: canonicalProtocolNames(pc.Protocols),
+				ModelsURL: pc.ModelsURL, QuotaURL: pc.QuotaURL, APIKeySet: rt.APIKeyValue() != "",
+			}
+			if len(pc.ProtocolURLs) > 0 {
+				ep.ProtocolURLs = map[string]string{}
+				for k, v := range pc.ProtocolURLs {
+					if v != "" {
+						ep.ProtocolURLs[k] = v
+					}
+				}
+			}
+			pv.Endpoint = ep
+		}
 		enabledSet := map[string]bool{}
 		allEnabled := pc.Models == nil
 		for _, id := range pc.Models {
@@ -409,19 +460,40 @@ func (a *App) SetEnabledModels(provider string, ids []string) error {
 	return nil
 }
 
-func (a *App) StartGateway() error {
-	a.mu.Lock()
+func (a *App) startGatewayLocked() error {
 	if a.running {
-		addr := a.cfg.Listen
-		a.mu.Unlock()
-		return fmt.Errorf("gateway already running on %s", addr)
+		return fmt.Errorf("gateway already running on %s", a.cfg.Listen)
 	}
 	srv := &http.Server{Addr: a.cfg.Listen, Handler: server.New(a.cfg, a.reg, a.runtimes).Handler(), ReadHeaderTimeout: 30 * time.Second}
 	a.httpServer = srv
 	a.running = true
 	a.serveErr = nil
-	a.mu.Unlock()
 	a.serveAsync(srv, nil)
+	return nil
+}
+
+func (a *App) StartGateway() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.startGatewayLocked()
+}
+
+// shutdownGatewayLocked 与 StopGateway 等价，但要求调用方已持有 a.mu。
+// 自定义端点 CRUD 在改 runtimes map 前先 Shutdown，避免运行中的 handler 读 map 竞争。
+func (a *App) shutdownGatewayLocked() error {
+	srv := a.httpServer
+	if srv == nil {
+		a.running = false
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := srv.Shutdown(ctx)
+	a.httpServer = nil
+	a.running = false
+	if err != nil {
+		return fmt.Errorf("shutdown gateway: %w", err)
+	}
 	return nil
 }
 

@@ -22,6 +22,12 @@ type ProviderConfig struct {
 	ElectronBin string              `json:"electronBin,omitempty"` // workbuddy: Electron 解密助手路径
 	Models      []string            `json:"models"`                // 不加 omitempty：空列表须落盘表示「全部不激活」，null 表示全部激活      // 非空=仅激活列表内的模型 id（裸 id）；空=全部激活
 	Catalog     []ModelCatalogEntry `json:"catalog,omitempty"`     // openai-compatible: 静态模型目录（条目元数据优先于自动发现结果）
+
+	// 以下为 type=custom 的自定义 API 端点参数（openai-compatible 不支持）：
+	Protocols    []string          `json:"protocols,omitempty"`    // 支持的协议：openai / anthropic / responses
+	ProtocolURLs map[string]string `json:"protocolUrls,omitempty"` // 各协议 base URL 覆盖（会拼 /chat/completions、/v1/messages、/responses）；缺省用 baseUrl
+	ModelsURL    string            `json:"modelsUrl,omitempty"`    // 模型列表 GET URL；缺省 {baseUrl}/models
+	QuotaURL     string            `json:"quotaUrl,omitempty"`     // 额度查询 GET URL；空=不支持
 }
 
 // ModelCatalogEntry 是通用 OpenAI 兼容渠道的静态目录条目，空字段取默认值：
@@ -53,6 +59,19 @@ var KnownProviderTypes = map[string]bool{
 	"opencode-go":       true,
 	"workbuddy":         true,
 	"openai-compatible": true,
+	"custom":            true,
+}
+
+// KnownProtocols 是自定义 API 端点可声明的上游协议（与网关三种入站格式一致）。
+var KnownProtocols = map[string]bool{
+	"openai":    true,
+	"anthropic": true,
+	"responses": true,
+}
+
+func validHTTPURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
 // Validate 校验合并后的完整配置：监听地址、渠道类型、上游基址与别名。
@@ -78,13 +97,10 @@ func (c *Config) Validate() error {
 			effectiveType = name
 		}
 		if !KnownProviderTypes[effectiveType] {
-			return fmt.Errorf("provider %q: unknown type %q (known types: deepseek, opencode-go, workbuddy, openai-compatible)", name, effectiveType)
+			return fmt.Errorf("provider %q: unknown type %q (known types: deepseek, opencode-go, workbuddy, openai-compatible, custom)", name, effectiveType)
 		}
-		if pc.BaseURL != "" {
-			u, err := url.Parse(pc.BaseURL)
-			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-				return fmt.Errorf("provider %q: invalid baseUrl %q", name, pc.BaseURL)
-			}
+		if pc.BaseURL != "" && !validHTTPURL(pc.BaseURL) {
+			return fmt.Errorf("provider %q: invalid baseUrl %q", name, pc.BaseURL)
 		}
 		seenCatalog := map[string]bool{}
 		for _, e := range pc.Catalog {
@@ -117,6 +133,40 @@ func (c *Config) Validate() error {
 					return fmt.Errorf("provider %q: catalog %q baseUrl is empty and provider baseUrl is not set", name, e.ID)
 				}
 			}
+		}
+		if effectiveType == "custom" {
+			if pc.BaseURL == "" {
+				return fmt.Errorf("provider %q: baseUrl is required for custom provider", name)
+			}
+			if len(pc.Protocols) == 0 {
+				return fmt.Errorf("provider %q: protocols is required for custom provider", name)
+			}
+			seenProtocols := map[string]bool{}
+			for _, proto := range pc.Protocols {
+				if !KnownProtocols[proto] {
+					return fmt.Errorf("provider %q: unknown protocol %q (known protocols: openai, anthropic, responses)", name, proto)
+				}
+				if seenProtocols[proto] {
+					return fmt.Errorf("provider %q: duplicate protocol %q", name, proto)
+				}
+				seenProtocols[proto] = true
+			}
+			for proto, raw := range pc.ProtocolURLs {
+				if !seenProtocols[proto] {
+					return fmt.Errorf("provider %q: protocolUrls has %q which is not in protocols", name, proto)
+				}
+				if !validHTTPURL(raw) {
+					return fmt.Errorf("provider %q: invalid protocolUrls.%s %q", name, proto, raw)
+				}
+			}
+			if pc.ModelsURL != "" && !validHTTPURL(pc.ModelsURL) {
+				return fmt.Errorf("provider %q: invalid modelsUrl %q", name, pc.ModelsURL)
+			}
+			if pc.QuotaURL != "" && !validHTTPURL(pc.QuotaURL) {
+				return fmt.Errorf("provider %q: invalid quotaUrl %q", name, pc.QuotaURL)
+			}
+		} else if len(pc.Protocols) > 0 || len(pc.ProtocolURLs) > 0 || pc.ModelsURL != "" || pc.QuotaURL != "" {
+			return fmt.Errorf("provider %q: protocols, protocolUrls, modelsUrl and quotaUrl are only supported for custom providers", name)
 		}
 	}
 	for alias, target := range c.Aliases {
@@ -190,6 +240,18 @@ func Load(path string) (*Config, error) {
 				}
 				if pc.Catalog != nil {
 					merged.Catalog = pc.Catalog
+				}
+				if pc.Protocols != nil {
+					merged.Protocols = pc.Protocols
+				}
+				if pc.ProtocolURLs != nil {
+					merged.ProtocolURLs = pc.ProtocolURLs
+				}
+				if pc.ModelsURL != "" {
+					merged.ModelsURL = pc.ModelsURL
+				}
+				if pc.QuotaURL != "" {
+					merged.QuotaURL = pc.QuotaURL
 				}
 				cfg.Providers[name] = merged
 			}
