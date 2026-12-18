@@ -239,6 +239,8 @@ codesign --force --deep --sign - build/bin/provider-gateway.app
 open build/bin/provider-gateway.app
 ```
 
+Wails 支持跨平台构建，在对应系统上可执行 `wails build -platform windows/amd64`、`wails build -platform linux/amd64` 或 `wails build -platform darwin/universal`；Linux 主机需先安装 `libgtk-3-dev libwebkit2gtk-4.0-dev build-essential pkg-config`（Ubuntu 22.04 验证），Wails 不支持从其它系统交叉编译 Linux。GitHub Actions 的 desktop matrix 会自动做 macOS/Windows/Linux 三平台构建。
+
 ## 开发
 
 ```bash
@@ -250,7 +252,7 @@ go build -ldflags "-X main.version=v0.2.0" -o provider-gateway ./cmd/gateway
 ./provider-gateway -version
 ```
 
-桌面端是独立 Go 模块（`desktop/go.mod`，通过 `replace` 引用根模块），校验桌面端需在 `desktop/` 下另跑 `go vet ./... && go test ./...`；根模块的 `./...` 不含桌面端。CI 分两个 job 分别覆盖根模块（Ubuntu）与桌面端（macOS）。
+桌面端是独立 Go 模块（`desktop/go.mod`，通过 `replace` 引用根模块），校验桌面端需在 `desktop/` 下另跑 `go vet ./... && go test ./...`；根模块的 `./...` 不含桌面端。CI 的 core job 覆盖根模块（Ubuntu），desktop job 是三平台 matrix（macOS / Windows / Linux），分别覆盖桌面端测试与 Wails 构建。
 
 结构：`cmd/gateway` 入口；`internal/config` 配置；`internal/registry` 模型注册与路由；`internal/providers` 三家渠道（WorkBuddy 的凭据/解密/目录/整形分别在 `wb_auth.go`、`wb_token.go`、`wb_catalog.go`、`wb_prepare.go`）；`internal/translate` 跨格式翻译与流式转换；`internal/server` HTTP 服务与分发；`internal/upstream` 上游客户端；`scripts/refresh-opencode-go-models.py` OpenCode Go 目录刷新脚本。
 
@@ -270,7 +272,7 @@ go test ./internal/providers/...
 
 - 触发：`push` 到 `main`、`pull_request`、手动 `workflow_dispatch`；也被 Release 通过 `workflow_call` 复用。PR 分支不再额外触发重复的 push run。
 - `core (ubuntu)`：`gofmt -l .` 零输出检查、`go vet ./...`、`go test ./...`、`go build ./cmd/gateway`。
-- `desktop (macos)`：`desktop/` 模块的 `go vet ./...` / `go test ./...`，并按 `desktop/go.mod` 的 Wails 版本安装 CLI，执行 `wails build -platform darwin/universal` 验证桌面构建。
+- `desktop (macos / windows / linux)`：三平台 matrix。`desktop/` 模块的 `go vet ./...` / `go test ./...`，并按 `desktop/go.mod` 的 Wails 版本安装 CLI，分别执行 `wails build -platform darwin/universal`、`windows/amd64`、`linux/amd64` 验证桌面构建；Linux 先安装 `libgtk-3-dev libwebkit2gtk-4.0-dev build-essential pkg-config`。
 - 同 workflow/ref 的旧 run 会被 `concurrency` 取消；手动重跑可从 Actions 页面或 `gh workflow run CI`。
 
 ### Release（`.github/workflows/release.yml`）
@@ -278,7 +280,10 @@ go test ./internal/providers/...
 推送 `v*` tag 时触发；发布前先调用 CI 工作流作为门禁。所有 job 通过后：
 
 - 构建 CLI 六组：`linux/amd64`、`linux/arm64`、`darwin/amd64`、`darwin/arm64`、`windows/amd64`、`windows/arm64`，归档名为 `provider-gateway_<tag>_<os>_<arch>.tar.gz`（Windows 为 `.zip`）；`-ldflags` 注入 `-X main.version=<tag>`，`provider-gateway -version` 会显示 tag。
-- 在 macOS 构建 universal App（x86_64 + arm64）：`provider-gateway_<tag>_macos_universal.zip`。
+- 构建桌面 App 三平台（归档名以 `provider-gateway-desktop_<tag>_` 开头，避免与同名 CLI 归档冲突）：
+  - macOS universal（x86_64 + arm64）：`provider-gateway-desktop_<tag>_macos_universal.zip`
+  - Windows amd64：`provider-gateway-desktop_<tag>_windows_amd64.zip`（解压运行 `provider-gateway.exe`；需要 WebView2 Runtime，Win11 自带，Win10 可装 Microsoft Edge WebView2 Runtime）
+  - Linux amd64：`provider-gateway-desktop_<tag>_linux_amd64.tar.gz`（解压运行 `./provider-gateway`；需要 GTK3 + WebKit2GTK 4.0 运行库，如 Ubuntu 的 `libgtk-3-0 libwebkit2gtk-4.0-37`）
 - 生成 `SHA256SUMS.txt`，创建 GitHub Release（自动生成 release notes），附带以上全部文件。
 - tag 名含 `-` 时自动标为 prerelease（如 `v0.3.0-rc.1`）；同名 release 已存在时重跑会 `gh release upload --clobber` 更新资产。
 - `release` job 会校验 tag 指向的提交是 `main` 的祖先；不在 main 上的 tag 不会发布。

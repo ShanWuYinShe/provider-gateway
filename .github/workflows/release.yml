@@ -70,12 +70,26 @@ jobs:
           if-no-files-found: error
 
   desktop:
-    name: desktop (macos universal)
+    name: desktop (${{ matrix.name }})
     needs: test
-    runs-on: macos-latest
-    timeout-minutes: 40
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos
+            os: macos-latest
+            platform: darwin/universal
+          - name: windows
+            os: windows-latest
+            platform: windows/amd64
+          - name: linux
+            os: ubuntu-22.04
+            platform: linux/amd64
     defaults:
       run:
+        shell: bash
         working-directory: desktop
     steps:
       - uses: actions/checkout@v4
@@ -84,22 +98,43 @@ jobs:
           go-version-file: desktop/go.mod
           cache: true
           cache-dependency-path: desktop/go.sum
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.0-dev build-essential pkg-config
       - name: Install Wails CLI
         run: |
           wails_version="$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)"
           go install "github.com/wailsapp/wails/v2/cmd/wails@${wails_version}"
           echo "$(go env GOPATH)/bin" >> "${GITHUB_PATH}"
-      - name: Build universal macOS app
-        run: wails build -platform darwin/universal -clean -m -nosyncgomod
+      - name: Build desktop app
+        run: wails build -platform ${{ matrix.platform }} -clean -m -nosyncgomod
       - name: Package macOS app
+        if: runner.os == 'macOS'
         run: |
           version="${GITHUB_REF_NAME}"
           mkdir -p dist
-          ditto -c -k --keepParent build/bin/provider-gateway.app "dist/provider-gateway_${version}_macos_universal.zip"
+          ditto -c -k --keepParent build/bin/provider-gateway.app "dist/provider-gateway-desktop_${version}_macos_universal.zip"
+      - name: Package Windows app
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path 'build/bin/provider-gateway.exe' -DestinationPath "dist/provider-gateway-desktop_${version}_windows_amd64.zip"
+      - name: Package Linux app
+        if: runner.os == 'Linux'
+        run: |
+          version="${GITHUB_REF_NAME}"
+          archive="${PWD}/dist/provider-gateway-desktop_${version}_linux_amd64.tar.gz"
+          mkdir -p dist
+          tar -C build/bin -czf "${archive}" provider-gateway
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-macos-universal
-          path: desktop/dist/*.zip
+          name: desktop-${{ matrix.name }}
+          path: desktop/dist/*
           if-no-files-found: error
 
   release:
