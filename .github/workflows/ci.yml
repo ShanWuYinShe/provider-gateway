@@ -2,18 +2,37 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   core:
     name: core (ubuntu)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
+      - name: gofmt check
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "${unformatted}" ]; then
+            echo "The following Go files need gofmt:"
+            printf "%s\n" "${unformatted}"
+            exit 1
+          fi
       - name: go vet
         run: go vet ./...
       - name: go test
@@ -24,6 +43,7 @@ jobs:
   desktop:
     name: desktop (macos)
     runs-on: macos-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: desktop
@@ -38,3 +58,10 @@ jobs:
         run: go vet ./...
       - name: go test
         run: go test ./...
+      - name: Install Wails CLI
+        run: |
+          wails_version="$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)"
+          go install "github.com/wailsapp/wails/v2/cmd/wails@${wails_version}"
+          echo "$(go env GOPATH)/bin" >> "${GITHUB_PATH}"
+      - name: Build desktop app (universal)
+        run: wails build -platform darwin/universal -clean -m -nosyncgomod
