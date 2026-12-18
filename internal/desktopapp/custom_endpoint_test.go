@@ -65,6 +65,7 @@ func TestCustomEndpointCRUD(t *testing.T) {
 		Protocols:    []string{"openai", "anthropic"},
 		ProtocolURLs: map[string]string{"anthropic": up.URL + "/anthropic"},
 		ModelsURL:    up.URL + "/custom/models", QuotaURL: up.URL + "/quota",
+		QuotaFormat: &config.QuotaFormat{Unit: "USD", Remaining: "data.remaining", Total: "data.total"},
 	}
 	if err := app.AddCustomEndpoint("acme", in); err != nil {
 		t.Fatal(err)
@@ -75,6 +76,9 @@ func TestCustomEndpointCRUD(t *testing.T) {
 	}
 	if strings.Join(pv.Endpoint.Protocols, ",") != "openai,anthropic" || pv.Endpoint.ProtocolURLs["anthropic"] != in.ProtocolURLs["anthropic"] {
 		t.Fatalf("endpoint protocols/urls = %+v", pv.Endpoint)
+	}
+	if pv.Endpoint.QuotaFormat == nil || pv.Endpoint.QuotaFormat.Unit != "USD" || pv.Endpoint.QuotaFormat.Remaining != "data.remaining" {
+		t.Fatalf("endpoint quotaFormat = %+v", pv.Endpoint.QuotaFormat)
 	}
 	m := pv.Models[0]
 	if !hasFormat(m.Formats, "openai") || !hasFormat(m.Formats, "anthropic") || hasFormat(m.Formats, "responses") {
@@ -87,6 +91,9 @@ func TestCustomEndpointCRUD(t *testing.T) {
 	pc := loaded.Providers["acme"]
 	if pc.Type != "custom" || pc.APIKey != "sk-custom" || pc.ModelsURL != in.ModelsURL || loaded.Listen != "127.0.0.1:11437" {
 		t.Fatalf("persisted custom provider = %+v", pc)
+	}
+	if pc.QuotaFormat == nil || pc.QuotaFormat.Total != "data.total" {
+		t.Fatalf("persisted quotaFormat = %+v", pc.QuotaFormat)
 	}
 	if err := app.SetProviderAPIKey("acme", "sk-new"); err != nil {
 		t.Fatal(err)
@@ -107,7 +114,7 @@ func TestCustomEndpointCRUD(t *testing.T) {
 	if pv.Models[0].Enabled {
 		t.Fatal("model enabled state must be preserved across endpoint edit")
 	}
-	if !pv.Endpoint.APIKeySet || pv.Endpoint.BaseURL != up.URL+"/v2" || pv.Endpoint.QuotaURL != "" {
+	if !pv.Endpoint.APIKeySet || pv.Endpoint.BaseURL != up.URL+"/v2" || pv.Endpoint.QuotaURL != "" || pv.Endpoint.QuotaFormat != nil {
 		t.Fatalf("update lost endpoint/key: %+v", pv.Endpoint)
 	}
 	if got := app.runtimes["acme"].APIKeyValue(); got != "sk-new" {
@@ -133,10 +140,13 @@ func TestCustomEndpointValidation(t *testing.T) {
 	up := customMockServer(t)
 	valid := CustomEndpointInput{BaseURL: up.URL, Protocols: []string{"openai"}}
 	for name, in := range map[string]CustomEndpointInput{
-		"missing protocols": {BaseURL: up.URL},
-		"missing base":      {Protocols: []string{"openai"}},
-		"bad url":           {BaseURL: "not a url", Protocols: []string{"openai"}},
-		"bad model url":     {BaseURL: up.URL, Protocols: []string{"openai"}, ModelsURL: "ftp://x/models"},
+		"missing protocols":              {BaseURL: up.URL},
+		"missing base":                   {Protocols: []string{"openai"}},
+		"bad url":                        {BaseURL: "not a url", Protocols: []string{"openai"}},
+		"bad model url":                  {BaseURL: up.URL, Protocols: []string{"openai"}, ModelsURL: "ftp://x/models"},
+		"quota format without quota url": {BaseURL: up.URL, Protocols: []string{"openai"}, QuotaFormat: &config.QuotaFormat{Remaining: "data.x"}},
+		"quota format with no field":     {BaseURL: up.URL, Protocols: []string{"openai"}, QuotaURL: up.URL + "/quota", QuotaFormat: &config.QuotaFormat{Unit: "USD"}},
+		"quota format invalid path":      {BaseURL: up.URL, Protocols: []string{"openai"}, QuotaURL: up.URL + "/quota", QuotaFormat: &config.QuotaFormat{Remaining: "data..x"}},
 	} {
 		if err := app.AddCustomEndpoint("x", in); err == nil {
 			t.Fatalf("%s: must reject", name)

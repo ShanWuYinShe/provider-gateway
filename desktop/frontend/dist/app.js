@@ -153,11 +153,13 @@ function providerCard(p) {
     while (baseForModels.endsWith("/")) baseForModels = baseForModels.slice(0, -1);
     const modelUrl = endpoint.modelsUrl || (baseForModels + "/models");
     const overrides = Object.entries(endpoint.protocolUrls || {}).map(([x, u]) => (labels[x] || x) + " · " + u).join("；");
+    const quotaFormatKeys = endpoint.quotaFormat ? Object.keys(endpoint.quotaFormat).filter((k) => k !== "label" && k !== "unit") : [];
     return '<div class="endpoint-panel">' +
       '<div class="endpoint-item"><span class="endpoint-label">统一 BASE URL</span><span class="endpoint-value">' + esc(endpoint.baseUrl || "") + '</span></div>' +
       '<div class="endpoint-item"><span class="endpoint-label">支持协议</span><span class="endpoint-value plain">' + esc(protos) + '</span></div>' +
       '<div class="endpoint-item"><span class="endpoint-label">模型列表 URL</span><span class="endpoint-value">' + esc(modelUrl) + '</span></div>' +
       '<div class="endpoint-item"><span class="endpoint-label">额度 URL</span><span class="endpoint-value">' + (endpoint.quotaUrl ? esc(endpoint.quotaUrl) : "未配置") + '</span></div>' +
+      '<div class="endpoint-item"><span class="endpoint-label">额度解析</span><span class="endpoint-value plain">' + (endpoint.quotaFormat ? "自定义 · " + esc(quotaFormatKeys.join(" / ")) : "未配置（原文输出）") + '</span></div>' +
       (overrides ? '<div class="endpoint-item endpoint-item-wide"><span class="endpoint-label">协议 BASE URL 覆盖</span><span class="endpoint-value">' + esc(overrides) + '</span></div>' : "") +
       '</div>';
   })() : "";
@@ -364,6 +366,16 @@ function setEndpointError(message) {
   el.textContent = message;
   el.classList.remove("hidden");
 }
+function quotaFormatFromForm() {
+  const raw = document.getElementById("epQuotaFormat").value.trim();
+  if (!raw) return null;
+  let parsed;
+  try { parsed = JSON.parse(raw); }
+  catch (e) { throw new Error("额度解析格式不是合法 JSON：" + (e && e.message ? e.message : e)); }
+  if (parsed === null) return null;
+  if (Array.isArray(parsed) || typeof parsed !== "object") throw new Error("额度解析格式必须是一个 JSON 对象");
+  return parsed;
+}
 function endpointInputFromForm() {
   const protocolURLs = {};
   const pairs = [["openai", "epUrlOpenai"], ["anthropic", "epUrlAnthropic"], ["responses", "epUrlResponses"]];
@@ -377,6 +389,7 @@ function endpointInputFromForm() {
     protocolUrls: protocolURLs,
     modelsUrl: document.getElementById("epModelsUrl").value.trim(),
     quotaUrl: document.getElementById("epQuotaUrl").value.trim(),
+    quotaFormat: null,
   };
 }
 function syncProtocolOptionState() {
@@ -405,6 +418,7 @@ function openEndpointDialog(provider) {
   document.getElementById("epUrlResponses").value = urls.responses || "";
   document.getElementById("epModelsUrl").value = ep ? (ep.modelsUrl || "") : "";
   document.getElementById("epQuotaUrl").value = ep ? (ep.quotaUrl || "") : "";
+  document.getElementById("epQuotaFormat").value = ep && ep.quotaFormat ? JSON.stringify(ep.quotaFormat, null, 2) : "";
   setEndpointError("");
   const dialog = document.getElementById("endpointDialog");
   if (!dialog.open) dialog.showModal();
@@ -422,6 +436,8 @@ async function submitEndpointForm(ev) {
   if (!name) { setEndpointError("请填写渠道名称"); return; }
   if (!input.protocols.length) { setEndpointError("至少选择一种支持协议"); return; }
   if (!input.baseUrl) { setEndpointError("请填写统一 Base URL"); return; }
+  try { input.quotaFormat = quotaFormatFromForm(); }
+  catch (e) { setEndpointError(e.message); return; }
   if (!editing) input.apiKey = document.getElementById("epKey").value.trim();
   const btn = document.getElementById("btnEndpointSave");
   btn.disabled = true;

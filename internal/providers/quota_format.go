@@ -1,0 +1,218 @@
+package providers
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+
+	"providergateway/internal/config"
+	"providergateway/internal/jsonpath"
+)
+
+// CustomQuota is the normalized view produced when a custom provider sets quotaFormat.
+type CustomQuota struct {
+	Label     string         `json:"label,omitempty"`
+	Unit      string         `json:"unit,omitempty"`
+	Total     *float64       `json:"total,omitempty"`
+	Used      *float64       `json:"used,omitempty"`
+	Remaining *float64       `json:"remaining,omitempty"`
+	Unlimited *bool          `json:"unlimited,omitempty"`
+	ResetsAt  string         `json:"resetsAt,omitempty"`
+	Values    map[string]any `json:"values,omitempty"`
+}
+
+func lookupQuotaValue(root any, field, path string) (any, error) {
+	v, ok, err := jsonpath.Lookup(root, path)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", field, err)
+	}
+	if !ok {
+		return nil, fmt.Errorf("%s: JSON path %q not found", field, path)
+	}
+	return v, nil
+}
+
+func quotaFloatValue(field, path string, raw any) (*float64, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	var f float64
+	var err error
+	switch v := raw.(type) {
+	case float64:
+		f = v
+	case float32:
+		f = float64(v)
+	case int:
+		f = float64(v)
+	case int64:
+		f = float64(v)
+	case json.Number:
+		f, err = v.Float64()
+	case string:
+		f, err = strconv.ParseFloat(strings.TrimSpace(v), 64)
+	default:
+		return nil, fmt.Errorf("%s: path %q value has type %T, want number or numeric string", field, path, raw)
+	}
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return nil, fmt.Errorf("%s: path %q value %v is not a finite number", field, path, raw)
+	}
+	return &f, nil
+}
+
+func quotaBoolValue(field, path string, raw any) (*bool, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	switch v := raw.(type) {
+	case bool:
+		return &v, nil
+	case string:
+		b, err := strconv.ParseBool(strings.TrimSpace(v))
+		if err != nil {
+			return nil, fmt.Errorf("%s: path %q value %q is not a boolean", field, path, v)
+		}
+		return &b, nil
+	default:
+		return nil, fmt.Errorf("%s: path %q value has type %T, want boolean", field, path, raw)
+	}
+}
+
+func quotaStringValue(field, path string, raw any) (string, error) {
+	if raw == nil {
+		return "", nil
+	}
+	switch v := raw.(type) {
+	case string:
+		return v, nil
+	case float64:
+		return quotaNum(v), nil
+	case json.Number:
+		return v.String(), nil
+	case bool:
+		return strconv.FormatBool(v), nil
+	default:
+		return "", fmt.Errorf("%s: path %q value has type %T, want string or number", field, path, raw)
+	}
+}
+
+// parseCustomQuota applies quotaFormat to a JSON-decoded quota response.
+func parseCustomQuota(root any, qf *config.QuotaFormat) (*CustomQuota, error) {
+	q := &CustomQuota{Label: qf.Label, Unit: qf.Unit}
+	if qf.Total != "" {
+		v, err := lookupQuotaValue(root, "total", qf.Total)
+		if err != nil {
+			return nil, err
+		}
+		if q.Total, err = quotaFloatValue("total", qf.Total, v); err != nil {
+			return nil, err
+		}
+	}
+	if qf.Used != "" {
+		v, err := lookupQuotaValue(root, "used", qf.Used)
+		if err != nil {
+			return nil, err
+		}
+		if q.Used, err = quotaFloatValue("used", qf.Used, v); err != nil {
+			return nil, err
+		}
+	}
+	if qf.Remaining != "" {
+		v, err := lookupQuotaValue(root, "remaining", qf.Remaining)
+		if err != nil {
+			return nil, err
+		}
+		if q.Remaining, err = quotaFloatValue("remaining", qf.Remaining, v); err != nil {
+			return nil, err
+		}
+	}
+	if qf.Unlimited != "" {
+		v, err := lookupQuotaValue(root, "unlimited", qf.Unlimited)
+		if err != nil {
+			return nil, err
+		}
+		if q.Unlimited, err = quotaBoolValue("unlimited", qf.Unlimited, v); err != nil {
+			return nil, err
+		}
+	}
+	if qf.ResetsAt != "" {
+		v, err := lookupQuotaValue(root, "resetsAt", qf.ResetsAt)
+		if err != nil {
+			return nil, err
+		}
+		if q.ResetsAt, err = quotaStringValue("resetsAt", qf.ResetsAt, v); err != nil {
+			return nil, err
+		}
+	}
+	for name, path := range qf.Values {
+		v, err := lookupQuotaValue(root, "values."+name, path)
+		if err != nil {
+			return nil, err
+		}
+		if q.Values == nil {
+			q.Values = map[string]any{}
+		}
+		q.Values[name] = v
+	}
+	// 未直接给的金额可以由另外两项推导（unlimited=true 时不做金额推导）。
+	if q.Unlimited == nil || !*q.Unlimited {
+		if q.Remaining == nil && q.Total != nil && q.Used != nil {
+			v := *q.Total - *q.Used
+			q.Remaining = &v
+		}
+		if q.Used == nil && q.Total != nil && q.Remaining != nil {
+			v := *q.Total - *q.Remaining
+			q.Used = &v
+		}
+		if q.Total == nil && q.Used != nil && q.Remaining != nil {
+			v := *q.Used + *q.Remaining
+			q.Total = &v
+		}
+	}
+	return q, nil
+}
+
+func quotaAmount(v float64, unit string) string {
+	s := quotaNum(v)
+	if unit == "" {
+		return s
+	}
+	if unit == "%" {
+		return s + "%"
+	}
+	return s + " " + unit
+}
+
+func summarizeCustomQuota(q *CustomQuota) string {
+	if q == nil {
+		return ""
+	}
+	prefix := ""
+	if q.Label != "" {
+		prefix = q.Label + "："
+	}
+	parts := []string{}
+	if q.Unlimited != nil && *q.Unlimited {
+		parts = append(parts, "无限")
+	} else {
+		if q.Remaining != nil {
+			parts = append(parts, "剩余 "+quotaAmount(*q.Remaining, q.Unit))
+		}
+		if q.Used != nil && q.Total != nil {
+			parts = append(parts, "已用 "+quotaNum(*q.Used)+" / "+quotaAmount(*q.Total, q.Unit))
+		} else if q.Total != nil {
+			parts = append(parts, "总额 "+quotaAmount(*q.Total, q.Unit))
+		} else if q.Used != nil {
+			parts = append(parts, "已用 "+quotaAmount(*q.Used, q.Unit))
+		}
+	}
+	if q.ResetsAt != "" {
+		parts = append(parts, "重置于 "+q.ResetsAt)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return prefix + strings.Join(parts, " · ")
+}

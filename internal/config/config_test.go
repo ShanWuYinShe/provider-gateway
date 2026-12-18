@@ -181,3 +181,38 @@ func TestLoadCustomProviderValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadCustomQuotaFormat(t *testing.T) {
+	clearGatewayEnv(t)
+	path := writeConfig(t, `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1","protocols":["openai"],"quotaUrl":"https://example.com/quota","quotaFormat":{"label":"钱包","unit":"USD","total":"data.total","used":"data.used","remaining":"data.balance","unlimited":"data.unlimited","resetsAt":"data.reset_at","values":{"plan":"data.plan"}}}}}`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := cfg.Providers["g"].QuotaFormat
+	if q == nil || q.Label != "钱包" || q.Unit != "USD" || q.Total != "data.total" || q.Used != "data.used" || q.Remaining != "data.balance" || q.Unlimited != "data.unlimited" || q.ResetsAt != "data.reset_at" {
+		t.Fatalf("quotaFormat not loaded: %+v", q)
+	}
+	if q.Values["plan"] != "data.plan" {
+		t.Fatalf("quotaFormat values not loaded: %+v", q.Values)
+	}
+}
+
+func TestLoadCustomQuotaFormatValidation(t *testing.T) {
+	clearGatewayEnv(t)
+	base := `"type":"custom","baseUrl":"https://example.com/v1","protocols":["openai"],"quotaUrl":"https://example.com/quota"`
+	cases := map[string]string{
+		"quotaFormat without quotaUrl": `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1","protocols":["openai"],"quotaFormat":{"remaining":"data.x"}}}}`,
+		"no quota field mapped":        `{"providers":{"g":{` + base + `,"quotaFormat":{"label":"x","unit":"USD","values":{"plan":"data.plan"}}}}}`,
+		"invalid path":                 `{"providers":{"g":{` + base + `,"quotaFormat":{"remaining":"data..x"}}}}`,
+		"invalid values path":          `{"providers":{"g":{` + base + `,"quotaFormat":{"remaining":"data.x","values":{"plan":"data[bad]"}}}}}`,
+		"empty values key":             `{"providers":{"g":{` + base + `,"quotaFormat":{"remaining":"data.x","values":{"":"data.plan"}}}}}`,
+		"quotaFormat on non-custom":    `{"providers":{"g":{"type":"deepseek","quotaFormat":{"remaining":"data.x"}}}}`,
+	}
+	for name, doc := range cases {
+		path := writeConfig(t, doc)
+		if _, err := Load(path); err == nil {
+			t.Fatalf("%s: must be rejected", name)
+		}
+	}
+}

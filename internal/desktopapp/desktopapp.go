@@ -86,23 +86,25 @@ type ProviderView struct {
 
 // EndpointView 是自定义端点编辑表单需要的配置（不含任何密钥）。
 type EndpointView struct {
-	BaseURL      string            `json:"baseUrl"`
-	Protocols    []string          `json:"protocols"`
-	ProtocolURLs map[string]string `json:"protocolUrls,omitempty"`
-	ModelsURL    string            `json:"modelsUrl,omitempty"`
-	QuotaURL     string            `json:"quotaUrl,omitempty"`
-	APIKeySet    bool              `json:"apiKeySet"`
+	BaseURL      string              `json:"baseUrl"`
+	Protocols    []string            `json:"protocols"`
+	ProtocolURLs map[string]string   `json:"protocolUrls,omitempty"`
+	ModelsURL    string              `json:"modelsUrl,omitempty"`
+	QuotaURL     string              `json:"quotaUrl,omitempty"`
+	QuotaFormat  *config.QuotaFormat `json:"quotaFormat,omitempty"`
+	APIKeySet    bool                `json:"apiKeySet"`
 }
 
 // CustomEndpointInput 是桌面端新增/编辑自定义端点的表单输入。
 // APIKey 只在 Add 时生效；编辑时请在卡片上的密钥输入框修改（留空保存=清除）。
 type CustomEndpointInput struct {
-	APIKey       string            `json:"apiKey,omitempty"`
-	BaseURL      string            `json:"baseUrl"`
-	Protocols    []string          `json:"protocols"`
-	ProtocolURLs map[string]string `json:"protocolUrls,omitempty"`
-	ModelsURL    string            `json:"modelsUrl,omitempty"`
-	QuotaURL     string            `json:"quotaUrl,omitempty"`
+	APIKey       string              `json:"apiKey,omitempty"`
+	BaseURL      string              `json:"baseUrl"`
+	Protocols    []string            `json:"protocols"`
+	ProtocolURLs map[string]string   `json:"protocolUrls,omitempty"`
+	ModelsURL    string              `json:"modelsUrl,omitempty"`
+	QuotaURL     string              `json:"quotaUrl,omitempty"`
+	QuotaFormat  *config.QuotaFormat `json:"quotaFormat,omitempty"`
 }
 
 func canonicalProtocolNames(in []string) []string {
@@ -186,7 +188,7 @@ func (a *App) GetState() State {
 		if rt.Type == "custom" {
 			ep := &EndpointView{
 				BaseURL: pc.BaseURL, Protocols: canonicalProtocolNames(pc.Protocols),
-				ModelsURL: pc.ModelsURL, QuotaURL: pc.QuotaURL, APIKeySet: rt.APIKeyValue() != "",
+				ModelsURL: pc.ModelsURL, QuotaURL: pc.QuotaURL, QuotaFormat: pc.QuotaFormat, APIKeySet: rt.APIKeyValue() != "",
 			}
 			if len(pc.ProtocolURLs) > 0 {
 				ep.ProtocolURLs = map[string]string{}

@@ -156,8 +156,31 @@
       </label>
       <label class="form-field"><span>额度信息 URL（可选）</span>
         <input id="epQuotaUrl" type="text" spellcheck="false" autocomplete="off" placeholder="留空 = /v1/quota 显示 unsupported" />
-        <small>GET；不猜测响应字段。2xx JSON 原文进 <code>/v1/quota</code> 的 <code>details.body</code>，非 JSON 原文进 <code>details.raw</code>。</small>
+        <small>GET；2xx 时 JSON 原文进 <code>/v1/quota</code> 的 <code>details.body</code>，非 JSON 原文进 <code>details.raw</code>。</small>
       </label>
+      <label class="form-field"><span>额度响应解析格式（可选，JSON）</span>
+        <textarea id="epQuotaFormat" class="code-textarea" rows="7" spellcheck="false" autocomplete="off" placeholder='{ "unit": "USD", "remaining": "data.balance.remaining" }'></textarea>
+        <small>按 JSON 路径从额度响应取值，结果进 <code>details.quota</code> 并生成 <code>summary</code>。留空 = 不解析（仍看 <code>details.body</code>）。<code>total</code> / <code>used</code> / <code>remaining</code> 至少写一个，缺的金额会由另两项推导。</small>
+      </label>
+      <details class="quota-examples">
+        <summary>查看 3 组 quotaFormat 示例（点开仿写）</summary>
+        <p>路径相对整个响应 JSON；支持 <code>data.balance</code>、<code>data.items[0].total</code>、<code>data["a.b"]</code>，可带 <code>$</code> 前缀。字段值为 <code>null</code> 视为未设置；<code>label</code>、<code>unit</code> 是字面展示文字，<code>values</code> 是「输出名 → 路径」额外取数。</p>
+        <div class="quota-example">
+          <b>示例 1 · 嵌套余额；只写 total + used，自动算 remaining</b>
+          <pre>响应 {"data":{"limit":20,"used":5.5,"resets_at":"2026-01-01T00:00:00Z"}}
+格式 {"unit":"USD","total":"data.limit","used":"data.used","resetsAt":"data.resets_at"}</pre>
+        </div>
+        <div class="quota-example">
+          <b>示例 2 · 数组 + 数字字符串</b>
+          <pre>响应 {"data":{"balance_infos":[{"currency":"CNY","total_balance":"12.50"}]}}
+格式 {"label":"账户余额","unit":"CNY","remaining":"data.balance_infos[0].total_balance"}</pre>
+        </div>
+        <div class="quota-example">
+          <b>示例 3 · unlimited 布尔值 + 额外字段</b>
+          <pre>响应 {"plan":"pro","quota":{"unlimited":false,"limit":1000,"spent":250,"window":"monthly"}}
+格式 {"unit":"tokens","total":"quota.limit","used":"quota.spent","unlimited":"quota.unlimited","values":{"plan":"plan","window":"quota.window"}}</pre>
+        </div>
+      </details>
     </div>
     <div class="dialog-actions">
       <button type="button" class="btn" id="btnEndpointCancel">取消</button>

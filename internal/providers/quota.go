@@ -98,12 +98,13 @@ type WorkBuddyQuotaAccount struct {
 	Size        float64 `json:"size"`
 }
 
-// CustomQuotaDetails 是 type=custom + quotaUrl 的原始响应。
-// 自定义额度端点没有统一 schema，因此不伪造 summary 数值：调用方按需读取 body/raw。
+// CustomQuotaDetails 是 type=custom + quotaUrl 的响应。
+// 未配 quotaFormat 时只给 httpStatus/body/raw；配了则多一个按 quotaFormat 解析好的 quota。
 type CustomQuotaDetails struct {
-	HTTPStatus int    `json:"httpStatus"`
-	Body       any    `json:"body,omitempty"`
-	Raw        string `json:"raw,omitempty"`
+	HTTPStatus int          `json:"httpStatus"`
+	Body       any          `json:"body,omitempty"`
+	Raw        string       `json:"raw,omitempty"`
+	Quota      *CustomQuota `json:"quota,omitempty"`
 }
 
 func quotaResult(rt *Runtime) QuotaResult {
@@ -275,6 +276,26 @@ func (rt *Runtime) queryCustomQuota(ctx context.Context, r QuotaResult) QuotaRes
 		r.Summary = fmt.Sprintf("自定义额度端点返回 HTTP %d（空响应）", resp.StatusCode)
 	}
 	r.Details = details
+	if rt.Cfg.QuotaFormat != nil {
+		if details.Body == nil {
+			r.Status = QuotaStatusError
+			r.Kind = "custom"
+			r.Error = "quotaFormat: response is not valid JSON"
+			return r
+		}
+		q, err := parseCustomQuota(details.Body, rt.Cfg.QuotaFormat)
+		if err != nil {
+			r.Status = QuotaStatusError
+			r.Kind = "custom"
+			r.Error = "quotaFormat: " + err.Error()
+			return r
+		}
+		details.Quota = q
+		r.Summary = summarizeCustomQuota(q)
+		if r.Summary == "" {
+			r.Summary = fmt.Sprintf("自定义额度端点返回 HTTP %d（已按 quotaFormat 解析）", resp.StatusCode)
+		}
+	}
 	return r
 }
 
