@@ -144,8 +144,8 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 | `providers.<name>.protocolUrls` | 仅 `custom`：按协议覆盖 base URL，例如 `{"anthropic":"https://api.example.com/anthropic"}`；未设的协议用 `baseUrl`。值是 base，不是完整端点（网关会拼固定路径） |
 | `providers.<name>.modelsUrl` | 仅 `custom`：模型列表 GET URL；缺省 `{baseUrl}/models`。响应解析 `{data:[{id,...}]}`（OpenAI / Anthropic 模型列表同形） |
 | `providers.<name>.quotaUrl` | 仅 `custom`：额度查询 GET URL；空 = `/v1/quota` 返回 `unsupported`。2xx JSON 原文放 `details.body`，非 JSON 原文放 `details.raw` |
-| `providers.workbuddy*.authFile` | 显式指定 WorkBuddy 桌面凭据文件（默认自动探测 `~/Library/Application Support/CodeBuddyExtension/Data/Public/auth/` 下对应文件；环境变量 `WORKBUDDY_AUTH_FILE` / `WORKBUDDY_AI_AUTH_FILE` 亦可） |
-| `providers.workbuddy*.electronBin` | Electron 解密助手路径（默认自动定位桌面 App；环境变量 `WORKBUDDY_ELECTRON_BIN` / `WORKBUDDY_AI_ELECTRON_BIN` 亦可） |
+| `providers.workbuddy*.authFile` | 显式指定 WorkBuddy 桌面凭据文件。默认优先探测 WorkBuddy 5.13.1+ 的新数据目录 `~/.workbuddy/auth/`（国际版 `~/.workbuddy-ai/auth/`）下的对应文件，未找到时回退旧路径（macOS `~/Library/Application Support/CodeBuddyExtension/Data/Public/auth/`，Windows `%LOCALAPPDATA%\\CodeBuddyExtension\\Data\\Public\\auth\\`，Linux `~/.config/CodeBuddyExtension/Data/Public/auth/`）；环境变量 `WORKBUDDY_AUTH_FILE` / `WORKBUDDY_AI_AUTH_FILE` 亦可 |
+| `providers.workbuddy*.electronBin` | Electron 解密助手路径。默认自动定位桌面 App：macOS 为 App 包内 `Contents/MacOS/Electron`；Windows 会跳过根目录启动器 `WorkBuddy.exe`，在 `versions\\<version>\\` 下寻找带 `version` 与 `resources\\app.asar` 的 `WorkBuddy-app.exe`（取最高版本）并兼容旧版根目录布局；环境变量 `WORKBUDDY_ELECTRON_BIN` / `WORKBUDDY_AI_ELECTRON_BIN` 亦可显式指定 |
 | `aliases` | 模型别名映射 |
 
 网关会在 `~/.provider-gateway/`（可用 `PROVIDER_GATEWAY_HOME` 改）维护 WorkBuddy 的刷新后凭据副本（0600）与模型目录缓存；桌面端凭据文件只读、永不写回。
@@ -166,7 +166,7 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 
 ### 自定义 API 端点（`type: custom`）
 
-桌面版渠道标签栏右侧的「＋ 添加自定义端点」即可添加（也可直接写配置）。支持从公开 API 接入其它 provider：
+桌面版左侧渠道栏的「添加自定义端点」按钮即可添加（也可直接写配置）。支持从公开 API 接入其它 provider：
 
 ```json
 "acme": {
@@ -186,7 +186,7 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 - **模型发现**：`modelsUrl` 按 OpenAI / Anthropic 的同形 JSON `{data:[{id,...}]}` 解析，尊重 `context_length`/`context_window`/`max_tokens`/`supported_parameters` 等常见字段；也可在 `catalog` 里放静态条目兜底。
 - **额度**：`quotaUrl` 返回的 JSON 不做字段猜测，原文放 `GET /v1/quota` 的 `details.body`（非 JSON 回应放 `details.raw`）；`kind: custom`，HTTP 非 2xx 变成该 provider 的 `status:error`。
 - **认证**：`apiKey` / `apiKeyEnv` 同其它渠道；OpenAI/Responses 发 `Authorization: Bearer`，声明 Anthropic 时同时发 `x-api-key`、`anthropic-version: 2023-06-01`（与协议直通一致）。`custom` 可不填 API key（适合本地无鉴权端点）。
-- 添加后可在渠道卡片「编辑端点」修改 URL/协议（密钥、启用状态、模型勾选保留），或「删除」；页面顶部该渠道显示 Base URL、协议、模型 URL、额度 URL。
+- 添加后可在渠道卡片「编辑端点」修改 URL/协议（密钥、启用状态、模型勾选保留），或「删除」；渠道卡片顶部显示 Base URL、协议、模型 URL、额度 URL 与协议 URL 覆盖。
 
 ## 接入各 harness
 
@@ -219,7 +219,7 @@ env_key = "PROVIDER_GATEWAY_API_KEY"
 http_headers = { Authorization = "Bearer <网关 key>" }
 ```
 
-模型列表过长时，在桌面 App 的 Provider Tab 中搜索（空格分隔多个关键字），再点「启用筛选结果」或「只启用筛选结果」。模型启用状态变化后，桌面 App 会把 Codex 的静态模型目录（`~/.codex/gateway-model-catalog.json`，即 `$CODEX_HOME` 下同名文件）自动过滤为 gateway 当前启用的模型；同目录的 `gateway-model-catalog.full.json` 是全量模板，重新启用模型时从它恢复。该同步只在目录文件存在时进行。
+模型列表过长时，在桌面 App 的模型工具栏中搜索（空格分隔多个关键字）、勾选「只显示已启用」筛出当前渠道已启用的模型，再点「启用筛选结果」或「只启用筛选结果」批量处理搜索匹配结果。模型启用状态变化后，桌面 App 会把 Codex 的静态模型目录（`~/.codex/gateway-model-catalog.json`，即 `$CODEX_HOME` 下同名文件）自动过滤为 gateway 当前启用的模型；同目录的 `gateway-model-catalog.full.json` 是全量模板，重新启用模型时从它恢复。该同步只在目录文件存在时进行。
 
 ### 其他 OpenAI 兼容客户端（Cline / Continue / Aider / SDK）
 
@@ -230,7 +230,7 @@ http_headers = { Authorization = "Bearer <网关 key>" }
 ## WorkBuddy 渠道说明
 
 - 前置条件：本机安装并登录 WorkBuddy（国内版）与/或 WorkBuddy AI（国际版）桌面 App。两版共用同一套上游 wire，仅基址、目录端点与凭据文件不同，分别以 `workbuddy`、`workbuddy-ai` 两个渠道名出现。
-- WorkBuddy 5.6+ 桌面端把 `accessToken` / `refreshToken` 以 `$wbEncrypted` 信封（AES-256-GCM + 认证上下文 AAD）加密落盘。网关按 dsh-any-connect 插件实测的协议，以 `ELECTRON_RUN_AS_NODE=1 <桌面App Electron> -e <helper脚本>` 子进程取出 at-rest 密钥后在内存解密，不启动 GUI。
+- WorkBuddy 5.6+ 桌面端把 `accessToken` / `refreshToken` 以 `$wbEncrypted` 信封（AES-256-GCM + 认证上下文 AAD）加密落盘。网关按 dsh-any-connect 插件实测的协议，以 `ELECTRON_RUN_AS_NODE=1 <桌面App Electron> -e <helper脚本>` 子进程取出 at-rest 密钥后在内存解密，不启动 GUI。WorkBuddy 5.13.1+ 将登录态等数据目录迁移到 `~/.workbuddy/`（国际版 `~/.workbuddy-ai/`），网关优先读取新目录 `auth/` 下的凭据并兼容旧 `CodeBuddyExtension` 路径（旧路径可能残留已吊销的历史 token）；Windows 新版根目录的 `WorkBuddy.exe` 只是启动器，实际 Electron 可执行文件位于 `versions/<version>/WorkBuddy-app.exe`，网关按 `version` + `resources/app.asar` 应用布局自动定位最高版本。
 - 上游强制流式、拒绝非流式：网关对客户端的非流式请求在回程聚合 SSE 分片；`developer` 角色自动改写为 `system`，`tool_choice` 归一为上游要求的字符串形，`reasoning_effort: off` 在不能关闭思考的模型上自动补默认档位，国际版缺 system 首消息时自动插入占位 system。
 - 模型目录启动时先用本地缓存（网关自有缓存，或同机 dsh-any-connect 插件的目录缓存），随后后台拉取上游目录刷新，之后每 30 分钟刷新一次；拉取失败保留旧目录。离线且无缓存时回退插件实测的静态名单。
 - token 过期前 5 分钟自动刷新（单飞合并），新凭据只写网关自己的状态文件。
@@ -254,7 +254,7 @@ http_headers = { Authorization = "Bearer <网关 key>" }
 
 ## 桌面版（Wails）
 
-`desktop/` 下是 Wails v2 桌面应用（与命令行版共用同一套核心：配置、注册表、三家适配、翻译与 HTTP 服务）。每个 Provider Tab 有独立搜索框（空格分词 AND 匹配），可逐个勾选要启用的模型，也可对筛选结果「启用筛选结果」或「只启用筛选结果」；还支持整渠道启停、修改监听地址与网关密钥、启动/停止网关、刷新 WorkBuddy 目录并检查桌面登录态；每个模型行可一键复制模型名（填到 harness 的 model 配置即可，全部模型共用页眉显示的同一个 API URL）。所有改动自动写入配置文件（默认 `~/.provider-gateway/config.json`，与命令行版 `-config` 可指同一文件）。
+`desktop/` 下是 Wails v2 桌面应用（与命令行版共用同一套核心：配置、注册表、三家适配、翻译与 HTTP 服务）。左侧栏是渠道导航与网关设置：每个渠道显示启用状态与「已启用/总数」计数，底部有醒目的「添加自定义端点」入口，网关监听地址、网关密钥与启停按钮也在此处或顶部状态栏；右侧是渠道卡片与模型工作区：模型工具栏提供独立搜索（空格分词 AND 匹配）与「只显示已启用」筛选开关，可逐个勾选模型，也可对搜索匹配结果「启用筛选结果」或「只启用筛选结果」，渠道卡片支持整渠道启停、编辑/删除自定义端点、修改上游密钥、刷新 WorkBuddy 目录并检查桌面登录态；每个模型行可一键复制模型名（填到 harness 的 model 配置即可，顶部显示并支持复制统一 API URL）。所有改动自动写入配置文件（默认 `~/.provider-gateway/config.json`，与命令行版 `-config` 可指同一文件）。
 
 构建（前端为纯静态文件，无需 Node 构建步骤）：
 
