@@ -8,6 +8,9 @@ import (
 	"os"
 	"sort"
 	"strconv"
+	"strings"
+
+	"providergateway/internal/jsonpath"
 )
 
 // ProviderConfig 是一个上游渠道的配置。
@@ -28,6 +31,7 @@ type ProviderConfig struct {
 	ProtocolURLs map[string]string `json:"protocolUrls,omitempty"` // 各协议 base URL 覆盖（会拼 /chat/completions、/v1/messages、/responses）；缺省用 baseUrl
 	ModelsURL    string            `json:"modelsUrl,omitempty"`    // 模型列表 GET URL；缺省 {baseUrl}/models
 	QuotaURL     string            `json:"quotaUrl,omitempty"`     // 额度查询 GET URL；空=不支持
+	QuotaFormat  *QuotaFormat      `json:"quotaFormat,omitempty"`  // 额度响应字段映射（不配则 details 只带原始 body）
 }
 
 // ModelCatalogEntry 是通用 OpenAI 兼容渠道的静态目录条目，空字段取默认值：
@@ -40,6 +44,21 @@ type ModelCatalogEntry struct {
 	MaxTokens     int      `json:"maxTokens,omitempty"`
 	Input         []string `json:"input,omitempty"`
 	Reasoning     bool     `json:"reasoning,omitempty"`
+}
+
+// QuotaFormat 描述如何从 custom 额度响应 JSON 里取值。每个字段值是一个
+// 简化 JSON path（`data.balance.remaining`、`data.items[0].total`、
+// `data["a.b"]`，可带 `$` 前缀）。label/unit 是字面展示文本；其他都是 path。
+// remaining 缺失时可由 total-used 推导（反之亦然）。
+type QuotaFormat struct {
+	Label     string            `json:"label,omitempty"`
+	Unit      string            `json:"unit,omitempty"`
+	Total     string            `json:"total,omitempty"`
+	Used      string            `json:"used,omitempty"`
+	Remaining string            `json:"remaining,omitempty"`
+	Unlimited string            `json:"unlimited,omitempty"`
+	ResetsAt  string            `json:"resetsAt,omitempty"`
+	Values    map[string]string `json:"values,omitempty"` // 额外原样提取：输出名 -> path
 }
 
 func (p ProviderConfig) IsEnabled() bool { return p.Enabled == nil || *p.Enabled }
@@ -72,6 +91,35 @@ var KnownProtocols = map[string]bool{
 func validHTTPURL(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+func validateQuotaFormat(q *QuotaFormat) error {
+	if q.Total == "" && q.Used == "" && q.Remaining == "" && q.Unlimited == "" {
+		return fmt.Errorf("at least one of total, used, remaining, unlimited is required")
+	}
+	for _, field := range []struct {
+		name string
+		path string
+	}{{"total", q.Total}, {"used", q.Used}, {"remaining", q.Remaining}, {"unlimited", q.Unlimited}, {"resetsAt", q.ResetsAt}} {
+		if field.path == "" {
+			continue
+		}
+		if err := jsonpath.Validate(field.path); err != nil {
+			return fmt.Errorf("%s: %w", field.name, err)
+		}
+	}
+	if len(q.Values) > 32 {
+		return fmt.Errorf("values has %d entries (max 32)", len(q.Values))
+	}
+	for key, path := range q.Values {
+		if strings.TrimSpace(key) == "" {
+			return fmt.Errorf("values key is empty")
+		}
+		if err := jsonpath.Validate(path); err != nil {
+			return fmt.Errorf("values.%s: %w", key, err)
+		}
+	}
+	return nil
 }
 
 // Validate 校验合并后的完整配置：监听地址、渠道类型、上游基址与别名。
@@ -165,8 +213,16 @@ func (c *Config) Validate() error {
 			if pc.QuotaURL != "" && !validHTTPURL(pc.QuotaURL) {
 				return fmt.Errorf("provider %q: invalid quotaUrl %q", name, pc.QuotaURL)
 			}
-		} else if len(pc.Protocols) > 0 || len(pc.ProtocolURLs) > 0 || pc.ModelsURL != "" || pc.QuotaURL != "" {
-			return fmt.Errorf("provider %q: protocols, protocolUrls, modelsUrl and quotaUrl are only supported for custom providers", name)
+			if pc.QuotaFormat != nil {
+				if pc.QuotaURL == "" {
+					return fmt.Errorf("provider %q: quotaFormat requires quotaUrl", name)
+				}
+				if err := validateQuotaFormat(pc.QuotaFormat); err != nil {
+					return fmt.Errorf("provider %q: quotaFormat: %w", name, err)
+				}
+			}
+		} else if len(pc.Protocols) > 0 || len(pc.ProtocolURLs) > 0 || pc.ModelsURL != "" || pc.QuotaURL != "" || pc.QuotaFormat != nil {
+			return fmt.Errorf("provider %q: protocols, protocolUrls, modelsUrl, quotaUrl and quotaFormat are only supported for custom providers", name)
 		}
 	}
 	for alias, target := range c.Aliases {
@@ -252,6 +308,9 @@ func Load(path string) (*Config, error) {
 				}
 				if pc.QuotaURL != "" {
 					merged.QuotaURL = pc.QuotaURL
+				}
+				if pc.QuotaFormat != nil {
+					merged.QuotaFormat = pc.QuotaFormat
 				}
 				cfg.Providers[name] = merged
 			}

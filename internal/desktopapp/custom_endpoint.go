@@ -23,11 +23,12 @@ func validateCustomEndpointName(name string) error {
 
 func customEndpointConfigFromInput(in CustomEndpointInput) config.ProviderConfig {
 	pc := config.ProviderConfig{
-		Type:      "custom",
-		BaseURL:   strings.TrimRight(strings.TrimSpace(in.BaseURL), "/"),
-		Protocols: canonicalProtocolNames(in.Protocols),
-		ModelsURL: strings.TrimSpace(in.ModelsURL),
-		QuotaURL:  strings.TrimSpace(in.QuotaURL),
+		Type:        "custom",
+		BaseURL:     strings.TrimRight(strings.TrimSpace(in.BaseURL), "/"),
+		Protocols:   canonicalProtocolNames(in.Protocols),
+		ModelsURL:   strings.TrimSpace(in.ModelsURL),
+		QuotaURL:    strings.TrimSpace(in.QuotaURL),
+		QuotaFormat: in.QuotaFormat,
 	}
 	for _, proto := range pc.Protocols {
 		if raw := strings.TrimSpace(in.ProtocolURLs[proto]); raw != "" {

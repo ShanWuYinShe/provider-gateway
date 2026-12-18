@@ -409,6 +409,22 @@ svg { flex: 0 0 auto; }
 .protocol-option small { display: block; color: var(--muted); font-size: 10.5px; margin-top: 1px; line-height: 1.4; }
 .form-error { padding: 9px 11px; border: 1px solid rgba(251, 113, 133, .38); color: #fecdd3; border-radius: 9px; background: rgba(251, 113, 133, .09); font-size: 12px; word-break: break-word; }
 
+.form-field textarea.code-textarea {
+  min-height: 128px; padding: 9px 10px; resize: vertical; width: 100%;
+  background: var(--panel-3); border: 1px solid var(--border); border-radius: 8px;
+  color: var(--text); font-family: var(--mono); font-size: 11.5px; line-height: 1.55; outline: none;
+  transition: border-color .14s ease, box-shadow .14s ease;
+}
+.form-field textarea.code-textarea::placeholder { color: var(--faint); }
+.form-field textarea.code-textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(45, 212, 191, .12); }
+.quota-examples { border: 1px solid var(--border); border-radius: 10px; background: rgba(45, 212, 191, .035); padding: 8px 11px; font-size: 11.5px; color: var(--muted); }
+.quota-examples summary { cursor: pointer; color: var(--text-2); font-size: 12px; font-weight: 600; }
+.quota-examples p { margin: 8px 0 0; line-height: 1.6; }
+.quota-examples code { color: #cbd5e1; font-family: var(--mono); font-size: 10.5px; background: rgba(255, 255, 255, .055); padding: 1px 4px; border-radius: 4px; }
+.quota-example { margin-top: 8px; }
+.quota-example b { display: block; color: var(--text-2); font-size: 11.5px; margin-bottom: 3px; }
+.quota-example pre { margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: #0b1018; overflow-x: auto; color: #cbd5e1; font-family: var(--mono); font-size: 10.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+
 @media (max-width: 1060px) {
   .sidebar { width: 242px; flex-basis: 242px; }
   .topbar { padding: 12px 18px; }

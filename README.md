@@ -5,7 +5,7 @@
 - **DeepSeek 官方 API**（`DEEPSEEK_API_KEY`）：`deepseek-flash`、`deepseek-v4-pro`，OpenAI 兼容端点直连。
 - **OpenCode Go**（`OPENCODE_GO_API_KEY`，回退 `OPENCODE_API_KEY`）：31 个文本模型，按各模型原生 wire（Anthropic / OpenAI Chat / OpenAI Responses）直连；`gemini-4-argon` 走网关 OpenAI 入口（官方文档说明网关自带协议转换）。
 - **WorkBuddy 国内版 / 国际版**（`workbuddy` / `workbuddy-ai`）：复用本机 WorkBuddy 桌面 App 的登录态，自动读取桌面凭据、解密 `$wbEncrypted` 信封、刷新 token、拉取模型目录，聊天走官方 OpenAI 形 `/v2/chat/completions` 并补齐渠道校验头。
-- **自定义 API 端点**（`custom`）：有公开 API 的其它 provider 可在桌面版用「＋ 添加自定义端点」接入；声明 OpenAI Chat / Anthropic Messages / OpenAI Responses 中支持的协议、各协议 base URL、模型列表 URL 与额度 URL。
+- **自定义 API 端点**（`custom`）：有公开 API 的其它 provider 可在桌面版用「＋ 添加自定义端点」接入；声明 OpenAI Chat / Anthropic Messages / OpenAI Responses 中支持的协议、各协议 base URL、模型列表 URL 与额度 URL，并可用 `quotaFormat` 自定义任意额度 JSON 的字段路径解析。
 
 命令行核心纯 Go 标准库实现，零第三方依赖；桌面版（`desktop/`，独立 `go.mod`）额外依赖 Wails v2。
 
@@ -90,7 +90,7 @@ curl -H 'Authorization: Bearer <网关key>' 'http://127.0.0.1:11435/v1/quota?pro
 | `openrouter`（`openai-compatible`，名字为 `openrouter` 或 baseUrl 为 openrouter.ai） | `credits` | `isFreeTier`、`limit`、`limitRemaining`、`limitReset`、`usage`、`usageDaily`、`usageWeekly`、`usageMonthly`、`expiresAt`、`freeModelDailyRequests`、`credits{totalCredits,totalUsage,remaining}`；`/key` 成功而 `/credits` 失败时仍 `ok` 并带 `creditsError` |
 | `workbuddy` / `workbuddy-ai` | `credits` | `total`、`accounts[{packageName,remain,size}]`（按当前登录态聚合积分包）；来自 billing `get-user-resource` |
 | 其它 `openai-compatible` | — | `status: unsupported`，不伪造数据 |
-| `custom` 配了 `quotaUrl` | `custom` | `details: {httpStatus, body}`（2xx JSON 原文）或 `{httpStatus, raw}`（非 JSON 原文，截断到 4KB）；未配 `quotaUrl` 为 `unsupported`；不猜测响应字段 |
+| `custom` 配了 `quotaUrl` | `custom` | `details: {httpStatus, body}`（2xx JSON 原文）或 `{httpStatus, raw}`（非 JSON 原文，截断到 4KB）。配了 `quotaFormat` 且解析成功时额外有 `quota`（见「自定义额度 JSON 解析」）并填 `summary`；未配 `quotaUrl` 为 `unsupported`；未配 `quotaFormat` 时不猜字段 |
 
 `workbuddy` 的积分计算沿用 WorkBuddy 额度包规则：可用量 = 当前周期剩余 + 未开始周期整包；`size` 包含未开始的周期。额度查询只读，不消耗推理额度。
 
@@ -144,6 +144,7 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 | `providers.<name>.protocolUrls` | 仅 `custom`：按协议覆盖 base URL，例如 `{"anthropic":"https://api.example.com/anthropic"}`；未设的协议用 `baseUrl`。值是 base，不是完整端点（网关会拼固定路径） |
 | `providers.<name>.modelsUrl` | 仅 `custom`：模型列表 GET URL；缺省 `{baseUrl}/models`。响应解析 `{data:[{id,...}]}`（OpenAI / Anthropic 模型列表同形） |
 | `providers.<name>.quotaUrl` | 仅 `custom`：额度查询 GET URL；空 = `/v1/quota` 返回 `unsupported`。2xx JSON 原文放 `details.body`，非 JSON 原文放 `details.raw` |
+| `providers.<name>.quotaFormat` | 仅 `custom` 且需 `quotaUrl`：额度响应解析格式（JSON 对象，路径映射见「自定义额度 JSON 解析」）。`total` / `used` / `remaining` / `unlimited` 至少写一个；配了才生成 `details.quota` 与 `summary` |
 | `providers.workbuddy*.authFile` | 显式指定 WorkBuddy 桌面凭据文件。默认优先探测 WorkBuddy 5.13.1+ 的新数据目录 `~/.workbuddy/auth/`（国际版 `~/.workbuddy-ai/auth/`）下的对应文件，未找到时回退旧路径（macOS `~/Library/Application Support/CodeBuddyExtension/Data/Public/auth/`，Windows `%LOCALAPPDATA%\\CodeBuddyExtension\\Data\\Public\\auth\\`，Linux `~/.config/CodeBuddyExtension/Data/Public/auth/`）；环境变量 `WORKBUDDY_AUTH_FILE` / `WORKBUDDY_AI_AUTH_FILE` 亦可 |
 | `providers.workbuddy*.electronBin` | Electron 解密助手路径。默认自动定位桌面 App：macOS 为 App 包内 `Contents/MacOS/Electron`；Windows 会跳过根目录启动器 `WorkBuddy.exe`，在 `versions\\<version>\\` 下寻找带 `version` 与 `resources\\app.asar` 的 `WorkBuddy-app.exe`（取最高版本）并兼容旧版根目录布局；环境变量 `WORKBUDDY_ELECTRON_BIN` / `WORKBUDDY_AI_ELECTRON_BIN` 亦可显式指定 |
 | `aliases` | 模型别名映射 |
@@ -184,7 +185,65 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 - **协议**：只支持 `openai`（`POST {base}/chat/completions`）、`anthropic`（`POST {base}/v1/messages`）、`responses`（`POST {base}/responses`）三种上游格式。选择多个时每个模型都直通这些格式；客户端用未声明协议时，网关翻译到主协议（固定优先顺序 OpenAI → Anthropic → Responses 中第一个已选协议）。
 - **URL**：`baseUrl` 是统一 base（必填），`protocolUrls.<协议>` 可选按协议覆盖 base；网关在 base 后拼上面列出的协议路径，别填完整端点。模型列表默认 `{baseUrl}/models`，只有 `modelsUrl` 可换完整 GET URL（如不同路径/主机）；单次请求超时 30s，之后每 30 分钟刷新。
 - **模型发现**：`modelsUrl` 按 OpenAI / Anthropic 的同形 JSON `{data:[{id,...}]}` 解析，尊重 `context_length`/`context_window`/`max_tokens`/`supported_parameters` 等常见字段；也可在 `catalog` 里放静态条目兜底。
-- **额度**：`quotaUrl` 返回的 JSON 不做字段猜测，原文放 `GET /v1/quota` 的 `details.body`（非 JSON 回应放 `details.raw`）；`kind: custom`，HTTP 非 2xx 变成该 provider 的 `status:error`。
+- **额度**：`quotaUrl` 返回的 JSON 默认不做字段猜测，原文放 `GET /v1/quota` 的 `details.body`（非 JSON 回应放 `details.raw`，截断 4KB）；`kind: custom`，HTTP 非 2xx 变成该 provider 的 `status:error`。若响应形状特殊，可在桌面「编辑端点」的「额度响应解析格式」填写下面的 `quotaFormat`。
+
+#### 自定义额度 JSON 解析（`quotaFormat`）
+
+`quotaFormat` 是可选 JSON 对象（与 `quotaUrl` 一起用），声明从响应 JSON 的哪个路径取总/已用/剩余等。添加或编辑端点时，对话框里有同名文本框和 3 组可仿写示例。字段：
+
+| quotaFormat 字段 | 说明 |
+| --- | --- |
+| `label` / `unit` | 可选的字面展示文字（不是路径）；用于 `summary` 前缀与金额单位 |
+| `total` / `used` / `remaining` | 总额 / 已用 / 剩余的路径；至少写一个（也可只写 `unlimited`）。缺的金额可由另外两项自动推导 |
+| `unlimited` | 是否无限额；接受 JSON `true`/`false` 或 `"true"`/`"false"` |
+| `resetsAt` | 重置时间的路径；接受字符串或数字（转成字符串） |
+| `values` | 可选 `{输出名: 路径}`；额外字段原样提取到 `details.quota.values`，最多 32 个 |
+
+路径相对于**整个响应 JSON**：支持 `data.balance`、`data.balance_infos[0].total_balance`、`data["a.b"]`，可带 `$` 前缀（`$.data...`），数组也可写 `.0`；不支持通配/过滤表达式。路径不存在会报错，路径值为 `null` 视为未设。金额接受 JSON number 或数字字符串（如 `"12.50"`）。
+
+配置后（HTTP 2xx 且解析成功）：`details` 除了原来的 `httpStatus`、`body` 之外多一个 `quota`，`summary` 变成「剩余 … · 已用 …」的人读摘要。例如：
+
+```json
+"summary": "月度额度：剩余 14.5 USD · 已用 5.5 / 20 USD · 重置于 2026-01-01T00:00:00Z",
+"details": {
+  "httpStatus": 200,
+  "body": { "data": { "limit": 20, "used": 5.5, "resets_at": "2026-01-01T00:00:00Z", "unlimited": false, "plan": "pro" } },
+  "quota": {
+    "label": "月度额度", "unit": "USD",
+    "total": 20, "used": 5.5, "remaining": 14.5,
+    "unlimited": false, "resetsAt": "2026-01-01T00:00:00Z",
+    "values": { "plan": "pro" }
+  }
+}
+```
+
+- `total` / `used` / `remaining` 缺一个时可由另两个推导（`remaining = total - used`；`total = used + remaining`；`used = total - remaining`）。`unlimited: true` 时 `summary` 为「无限」，不做金额推导。
+- 解析失败（路径不存在、类型不对、响应不是 JSON）→ 该 provider `status: "error"`，`error` 以 `quotaFormat:` 开头并带上字段/路径；`details` 仍保留 `httpStatus` 与 `body`（或 `raw`）方便排查，此时没有 `quota`。
+- 不配置 `quotaFormat` 时完全保持旧行为：只有 `details.httpStatus` / `body` / `raw`，不猜字段。
+
+**示例 1 · 嵌套余额；只写 total + used，自动算 remaining**
+
+```text
+响应: {"data":{"limit":20,"used":5.5,"resets_at":"2026-01-01T00:00:00Z"}}
+格式: {"label":"月度额度","unit":"USD","total":"data.limit","used":"data.used","resetsAt":"data.resets_at"}
+→ details.quota: total=20, used=5.5, remaining=14.5
+```
+
+**示例 2 · 数组 + 数字字符串**
+
+```text
+响应: {"data":{"balance_infos":[{"currency":"CNY","total_balance":"12.50"}]}}
+格式: {"label":"账户余额","unit":"CNY","remaining":"data.balance_infos[0].total_balance"}
+→ details.quota.remaining=12.5, summary="账户余额：剩余 12.5 CNY"
+```
+
+**示例 3 · unlimited 布尔值 + 额外字段**
+
+```text
+响应: {"plan":"pro","quota":{"unlimited":false,"limit":1000,"spent":250,"window":"monthly"}}
+格式: {"unit":"tokens","total":"quota.limit","used":"quota.spent","unlimited":"quota.unlimited","values":{"plan":"plan","window":"quota.window"}}
+→ details.quota.unlimited=false, details.quota.values={"plan":"pro","window":"monthly"}
+```
 - **认证**：`apiKey` / `apiKeyEnv` 同其它渠道；OpenAI/Responses 发 `Authorization: Bearer`，声明 Anthropic 时同时发 `x-api-key`、`anthropic-version: 2023-06-01`（与协议直通一致）。`custom` 可不填 API key（适合本地无鉴权端点）。
 - 添加后可在渠道卡片「编辑端点」修改 URL/协议（密钥、启用状态、模型勾选保留），或「删除」；渠道卡片顶部显示 Base URL、协议、模型 URL、额度 URL 与协议 URL 覆盖。
 
