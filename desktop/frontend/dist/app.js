@@ -7,24 +7,59 @@ const credText = {};
 let modelLimit = 60;
 const MODEL_PAGE = 60;
 let activeProvider = "";
+let onlyEnabled = false;
 let endpointEditingName = null;
-try { activeProvider = localStorage.getItem("providerGateway.activeProvider") || ""; } catch (e) {}
+try {
+  activeProvider = localStorage.getItem("providerGateway.activeProvider") || "";
+  onlyEnabled = localStorage.getItem("providerGateway.onlyEnabled") === "1";
+} catch (e) {}
 
+const ICON_PATHS = {
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  refresh: '<path d="M21 12a9 9 0 0 0-15.5-6.36L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 15.5 6.36L21 16"/><path d="M21 21v-5h-5"/>',
+  key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+  trash: '<path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/>',
+  alert: '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  layers: '<path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>'
+};
+function icon(name, size) {
+  const path = ICON_PATHS[name] || "";
+  const s = size || 14;
+  return '<svg viewBox="0 0 24 24" width="' + s + '" height="' + s + '" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + path + '</svg>';
+}
 function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 function fmtCtx(n) {
+  if (!n) return "—";
   if (n >= 1000000) return (n / 1000000).toFixed(n % 1000000 ? 1 : 0) + "M";
   if (n >= 1000) return Math.round(n / 1000) + "k";
   return "" + n;
 }
-function providerVisibleModels(p) {
-  const q = providerSearchText[p.name] || "";
-  return (p.models || []).filter((m) => {
-    if (!q) return true;
+function providerTypeLabel(p) {
+  if (p.type === "workbuddy") return p.name === "workbuddy-ai" ? "WorkBuddy 国际版" : "WorkBuddy 国内版";
+  const map = { "deepseek": "DeepSeek 官方", "opencode-go": "OpenCode Go", "openai-compatible": "OpenAI 兼容", "custom": "自定义端点" };
+  return map[p.type] || map[p.name] || p.type || "渠道";
+}
+function enabledCountOf(p) {
+  return (p.models || []).filter((m) => m.enabled).length;
+}
+function providerSearchMatches(p) {
+  const q = (providerSearchText[p.name] || "").trim();
+  const all = p.models || [];
+  if (!q) return all;
+  const parts = q.toLowerCase().split(/\s+/).filter(Boolean);
+  return all.filter((m) => {
     const hay = (p.name + " " + (m.publicId || "") + " " + (m.id || "")).toLowerCase();
-    return q.split(/\s+/).every((part) => hay.includes(part));
+    return parts.every((part) => hay.includes(part));
   });
+}
+function providerVisibleModels(p) {
+  const matches = providerSearchMatches(p);
+  return onlyEnabled ? matches.filter((m) => m.enabled) : matches;
 }
 async function waitBinding() {
   for (let i = 0; i < 100; i++) {
@@ -41,110 +76,165 @@ async function call(fn) {
   try { await fn(); } catch (e) { alert("操作失败: " + e); }
   await refresh();
 }
+function publicIdMarkup(p, m) {
+  const full = String(m.publicId == null ? (p.name + "/" + m.id) : m.publicId);
+  const prefix = p.name + "/";
+  if (full.startsWith(prefix)) {
+    return '<div class="m-id"><span class="m-prefix">' + esc(prefix) + '</span><span class="m-model-name">' + esc(full.slice(prefix.length)) + '</span></div>';
+  }
+  return '<div class="m-id"><span class="m-model-name">' + esc(full) + '</span></div>';
+}
 function modelRow(p, m) {
   const badges = [];
-  if ((m.input || []).includes("image")) badges.push('<span class="chip">图片</span>');
+  if ((m.input || []).includes("image")) badges.push('<span class="chip">图片输入</span>');
   if (m.reasoning) badges.push('<span class="chip chip-accent">思考</span>');
   const formatLabels = { openai: "OpenAI", anthropic: "Anthropic", responses: "Responses" };
   const direct = (m.formats || []).map((f) => formatLabels[f] || f);
-  if (direct.length) badges.push('<span class="chip">直通: ' + esc(direct.join("·")) + '</span>');
+  if (direct.length) badges.push('<span class="chip chip-info">直通 ' + esc(direct.join(" · ")) + '</span>');
   return '<div class="model-row' + (m.enabled ? "" : " disabled") + '">' +
-    '<input type="checkbox" data-action="model-enabled" data-provider="' + esc(p.name) + '" data-model="' + esc(m.id) + '" aria-label="启用模型 ' + esc(m.publicId) + '" ' + (m.enabled ? "checked" : "") + ' />' +
-    '<div><div class="m-id">' + esc(m.publicId) + '</div>' +
-    '<div class="m-meta"><span>上下文 ' + esc(fmtCtx(m.contextWindow)) + '</span><span>最大输出 ' + esc(fmtCtx(m.maxTokens)) + '</span>' + badges.join("") + '</div></div>' +
+    '<input type="checkbox" class="row-check" data-action="model-enabled" data-provider="' + esc(p.name) + '" data-model="' + esc(m.id) + '" aria-label="启用模型 ' + esc(m.publicId) + '" ' + (m.enabled ? "checked" : "") + ' />' +
+    '<div class="m-main">' + publicIdMarkup(p, m) +
+    '<div class="m-meta">' +
+    '<span class="meta-item">上下文 <b>' + esc(fmtCtx(m.contextWindow)) + '</b></span>' +
+    '<span class="meta-item">最大输出 <b>' + esc(fmtCtx(m.maxTokens)) + '</b></span>' +
+    badges.join("") +
+    '</div></div>' +
     '<div class="m-actions">' +
-    '<button class="btn btn-small btn-ghost" data-action="copy-model" data-model="' + esc(m.publicId) + '" aria-label="复制模型名 ' + esc(m.publicId) + '" title="复制模型名">复制</button>' +
+    '<button class="btn btn-small btn-ghost" data-action="copy-model" data-model="' + esc(m.publicId) + '" aria-label="复制模型名 ' + esc(m.publicId) + '" title="复制模型名">' + icon("copy", 13) + '<span>复制</span></button>' +
     '</div></div>';
 }
 function providerCard(p) {
-  const query = providerSearchText[p.name] || "";
+  const query = (providerSearchText[p.name] || "").trim();
   const all = p.models || [];
+  const searchMatches = providerSearchMatches(p);
   const visible = providerVisibleModels(p);
   const shown = visible.slice(0, modelLimit);
   const remaining = visible.length - shown.length;
-  const enabledCount = all.filter((m) => m.enabled).length;
+  const enabledCount = enabledCountOf(p);
   const noModels = all.length === 0;
-  const allDisabled = noModels || enabledCount === all.length;
-  const noneDisabled = noModels || enabledCount === 0;
-  const typeLabels = { "openai-compatible": "OpenAI 兼容", "custom": "自定义端点" };
-  const typeLabel = typeLabels[p.type] || p.type;
-  const typeChip = (p.type && typeLabel.toLowerCase() !== p.name.toLowerCase())
-    ? '<span class="chip">' + esc(typeLabel) + '</span>' : "";
-  const keyEnvs = (p.keyEnvs && p.keyEnvs.length) ? '<span class="chip">' + esc(p.keyEnvs.join(" / ")) + '</span>' : "";
-  const wbButtons = (p.isWorkBuddy || p.type === "openai-compatible" || p.type === "custom") ?
-    '<button class="btn btn-small" data-action="refresh-catalog" data-provider="' + esc(p.name) + '" aria-label="刷新 ' + esc(p.name) + ' 的模型目录">刷新目录</button>' +
-    (p.isWorkBuddy ? '<button class="btn btn-small" data-action="check-cred" data-provider="' + esc(p.name) + '" aria-label="检查 ' + esc(p.name) + ' 的登录状态">检查登录状态</button>' : "") : "";
-  const keyRow = ((p.keyEnvs && p.keyEnvs.length) || p.type === "custom") ?
-    '<div class="key-row"><input type="password" data-provider-key placeholder="上游 API Key（保存到配置文件，留空保存=清除）" autocomplete="off">' +
-    '<button class="btn btn-small" data-action="set-provider-key" data-provider="' + esc(p.name) + '" aria-label="保存 ' + esc(p.name) + ' 的上游 API 密钥">保存密钥</button></div>' : "";
-  const customButtons = p.type === "custom" ?
-    '<button class="btn btn-small" data-action="edit-custom-endpoint" data-provider="' + esc(p.name) + '" aria-label="编辑 ' + esc(p.name) + ' 的自定义端点">编辑端点</button>' +
-    '<button class="btn btn-small btn-danger" data-action="delete-custom-endpoint" data-provider="' + esc(p.name) + '" aria-label="删除 ' + esc(p.name) + ' 的自定义端点">删除</button>' : "";
+  const allEnabled = noModels || enabledCount === all.length;
+  const noneEnabled = noModels || enabledCount === 0;
+  const typeLabel = providerTypeLabel(p);
+  const initial = (p.name || "?").slice(0, 1).toUpperCase();
+  const keyEnvs = (p.keyEnvs || []).map((e) => '<span class="chip chip-code">' + esc(e) + '</span>').join("");
   const keyChip = p.type === "custom" && p.endpoint
-    ? '<span class="chip' + (p.endpoint.apiKeySet ? ' chip-accent' : '') + '">' + (p.endpoint.apiKeySet ? '密钥已设' : '未设密钥') + '</span>' : "";
+    ? '<span class="chip' + (p.endpoint.apiKeySet ? ' chip-accent' : ' chip-muted') + '">' + (p.endpoint.apiKeySet ? '密钥已设' : '未设密钥') + '</span>' : "";
+
+  const buttons = [];
+  if (p.type === "custom") {
+    buttons.push('<button class="btn btn-small" data-action="edit-custom-endpoint" data-provider="' + esc(p.name) + '" aria-label="编辑 ' + esc(p.name) + ' 的自定义端点">' + icon("edit", 13) + '编辑端点</button>');
+  }
+  if (p.isWorkBuddy || p.type === "openai-compatible" || p.type === "custom") {
+    buttons.push('<button class="btn btn-small" data-action="refresh-catalog" data-provider="' + esc(p.name) + '" aria-label="刷新 ' + esc(p.name) + ' 的模型目录">' + icon("refresh", 13) + '刷新目录</button>');
+  }
+  if (p.isWorkBuddy) {
+    buttons.push('<button class="btn btn-small" data-action="check-cred" data-provider="' + esc(p.name) + '" aria-label="检查 ' + esc(p.name) + ' 的登录状态">' + icon("key", 13) + '检查登录状态</button>');
+  }
+  if (p.type === "custom") {
+    buttons.push('<button class="btn btn-small btn-danger" data-action="delete-custom-endpoint" data-provider="' + esc(p.name) + '" aria-label="删除 ' + esc(p.name) + ' 的自定义端点">' + icon("trash", 13) + '删除</button>');
+  }
+  const actionsLeft = buttons.length ? '<div class="actions-left">' + buttons.join("") + '</div>' : "";
+  const actionsRight = '<div class="actions-right">' +
+    '<button class="btn btn-small" data-action="all" data-provider="' + esc(p.name) + '" aria-label="全部启用 ' + esc(p.name) + ' 的模型"' + (allEnabled ? " disabled" : "") + '>全部启用</button>' +
+    '<button class="btn btn-small" data-action="none" data-provider="' + esc(p.name) + '" aria-label="全部停用 ' + esc(p.name) + ' 的模型"' + (noneEnabled ? " disabled" : "") + '>全部停用</button>' +
+    '</div>';
+
+  const keyRow = ((p.keyEnvs && p.keyEnvs.length) || p.type === "custom")
+    ? '<div class="key-row"><label class="key-row-label" for="provider-key-' + esc(p.name) + '">上游 API 密钥</label>' +
+      '<input id="provider-key-' + esc(p.name) + '" type="password" data-provider-key placeholder="输入新的 API Key；留空保存 = 清除" autocomplete="off">' +
+      '<button class="btn btn-small" data-action="set-provider-key" data-provider="' + esc(p.name) + '" aria-label="保存 ' + esc(p.name) + ' 的上游 API 密钥">保存密钥</button></div>'
+    : "";
+
   const endpoint = p.endpoint;
-  const endpointLine = endpoint ? (() => {
+  const endpointPanel = endpoint ? (() => {
     const labels = { openai: "OpenAI", anthropic: "Anthropic", responses: "Responses" };
     const protos = (endpoint.protocols || []).map((x) => labels[x] || x).join(" · ") || "—";
     let baseForModels = endpoint.baseUrl || "";
     while (baseForModels.endsWith("/")) baseForModels = baseForModels.slice(0, -1);
     const modelUrl = endpoint.modelsUrl || (baseForModels + "/models");
-    const overrides = Object.entries(endpoint.protocolUrls || {}).map(([x, u]) => (labels[x] || x) + " = " + u).join("；");
-    return '<div class="endpoint-line">' +
-      '<span><b>Base URL</b> <code>' + esc(endpoint.baseUrl || "") + '</code></span>' +
-      '<span><b>协议</b> ' + esc(protos) + '</span>' +
-      '<span><b>模型 URL</b> <code>' + esc(modelUrl) + '</code></span>' +
-      '<span><b>额度 URL</b> ' + (endpoint.quotaUrl ? '<code>' + esc(endpoint.quotaUrl) + '</code>' : '未配置') + '</span>' +
-      (overrides ? '<span><b>协议 URL</b> ' + esc(overrides) + '</span>' : '') +
+    const overrides = Object.entries(endpoint.protocolUrls || {}).map(([x, u]) => (labels[x] || x) + " · " + u).join("；");
+    return '<div class="endpoint-panel">' +
+      '<div class="endpoint-item"><span class="endpoint-label">统一 BASE URL</span><span class="endpoint-value">' + esc(endpoint.baseUrl || "") + '</span></div>' +
+      '<div class="endpoint-item"><span class="endpoint-label">支持协议</span><span class="endpoint-value plain">' + esc(protos) + '</span></div>' +
+      '<div class="endpoint-item"><span class="endpoint-label">模型列表 URL</span><span class="endpoint-value">' + esc(modelUrl) + '</span></div>' +
+      '<div class="endpoint-item"><span class="endpoint-label">额度 URL</span><span class="endpoint-value">' + (endpoint.quotaUrl ? esc(endpoint.quotaUrl) : "未配置") + '</span></div>' +
+      (overrides ? '<div class="endpoint-item endpoint-item-wide"><span class="endpoint-label">协议 BASE URL 覆盖</span><span class="endpoint-value">' + esc(overrides) + '</span></div>' : "") +
       '</div>';
   })() : "";
-  const filterActions = query && visible.length
-    ? '<span class="filter-actions">' +
-      '<button class="btn btn-small" data-action="enable-filtered" data-provider="' + esc(p.name) + '" aria-label="启用 ' + esc(p.name) + ' 的 ' + visible.length + ' 个筛选结果" title="只新增启用当前筛选结果，不影响其它已启用模型"' + (visible.every((m) => m.enabled) ? " disabled" : "") + '>启用筛选结果</button>' +
-      '<button class="btn btn-small" data-action="only-filtered" data-provider="' + esc(p.name) + '" aria-label="只启用 ' + esc(p.name) + ' 的 ' + visible.length + ' 个筛选结果，停用该渠道其它模型" title="停用该渠道其它模型，只保留当前筛选结果"' + (visible.every((m) => m.enabled) && enabledCount === visible.length ? " disabled" : "") + '>只启用筛选结果</button>' +
-      '</span>'
+
+  const catalogNotice = p.catalogErr
+    ? '<div class="notice notice-error" role="alert">' + icon("alert", 15) + '<div><span class="notice-title">目录刷新失败</span>' + esc(p.catalogErr) + '</div></div>'
     : "";
-  const listMeta = (query || remaining > 0)
-    ? '<div class="list-meta" aria-live="polite">' +
-      '<span>' + (query ? '搜索 “' + esc(query) + '” 匹配 ' + visible.length + ' 个' : '') + (query && remaining > 0 ? ' · ' : '') + (remaining > 0 ? '已显示 ' + shown.length + ' / ' + visible.length + ' 个' : '') + '</span>' +
-      filterActions +
-      '</div>'
+  const credNotice = credText[p.name]
+    ? '<div class="notice notice-info" role="status">' + icon("info", 15) + '<div>' + esc(credText[p.name]) + '</div></div>'
     : "";
-  const listHtml = shown.length
-    ? shown.map((m) => modelRow(p, m)).join("")
-    : '<div class="empty">' + (query ? '没有匹配的模型<br><button class="btn btn-small" data-action="clear-search">清除搜索</button>' : '该渠道暂无模型') + '</div>';
-  const moreBtn = remaining > 0 ? '<div class="load-more"><button class="btn" data-action="show-more">显示更多（还有 ' + remaining + ' 个）</button></div>' : "";
-  return '<section class="card">' +
+
+  let listHtml;
+  if (shown.length) {
+    listHtml = shown.map((m) => modelRow(p, m)).join("");
+  } else {
+    let title, sub, actions;
+    if (noModels) {
+      title = "该渠道暂无模型";
+      sub = "可以点击上方「刷新目录」，或检查端点配置后重试。";
+      actions = "";
+    } else if (query && onlyEnabled) {
+      title = "没有同时匹配且已启用的模型";
+      sub = "当前搜索 “" + esc(query) + "” 并开启了「只显示已启用」。";
+      actions = '<button class="btn btn-small" data-action="clear-search">清除搜索</button>' +
+        '<button class="btn btn-small" data-action="clear-enabled-filter">显示全部模型</button>';
+    } else if (query) {
+      title = "没有匹配的模型";
+      sub = "没有找到与 “" + esc(query) + "” 匹配的模型。";
+      actions = '<button class="btn btn-small" data-action="clear-search">清除搜索</button>';
+    } else {
+      title = "该渠道还没有已启用的模型";
+      sub = "关闭「只显示已启用」后可勾选要启用的模型，或点击上方「全部启用」。";
+      actions = '<button class="btn btn-small" data-action="clear-enabled-filter">显示全部模型</button>' +
+        '<button class="btn btn-small btn-primary" data-action="all" data-provider="' + esc(p.name) + '">全部启用</button>';
+    }
+    listHtml = '<div class="empty">' +
+      '<div class="empty-icon">' + icon("layers", 18) + '</div>' +
+      '<div class="empty-title">' + title + '</div>' +
+      '<div class="empty-sub">' + sub + '</div>' +
+      (actions ? '<div class="empty-actions">' + actions + '</div>' : "") +
+      '</div>';
+  }
+  const moreBtn = remaining > 0
+    ? '<div class="load-more"><button class="btn" data-action="show-more">显示更多（还有 ' + remaining + ' 个）</button></div>'
+    : "";
+
+  return '<section class="card provider-card" aria-label="' + esc(p.name) + ' 渠道">' +
     '<div class="card-head">' +
-    '<span class="p-name">' + esc(p.name) + '</span>' +
-    typeChip + keyEnvs + keyChip +
-    '<span class="chip">已启用 ' + enabledCount + ' / ' + all.length + '</span>' +
+    '<div class="p-avatar" aria-hidden="true">' + esc(initial) + '</div>' +
+    '<div class="p-identity">' +
+    '<div class="p-name-row"><span class="p-name">' + esc(p.name) + '</span>' +
+    '<span class="chip' + (p.enabled ? ' chip-accent' : ' chip-muted') + '">' + (p.enabled ? '已启用' : '已停用') + '</span>' +
+    '<span class="chip chip-muted">已启用 ' + enabledCount + ' / ' + all.length + '</span>' +
+    '</div>' +
+    '<div class="p-sub"><span>' + esc(typeLabel) + '</span>' + keyEnvs + keyChip + '</div>' +
+    '</div>' +
     '<span class="spacer"></span>' +
-    '<div class="head-actions">' + customButtons + wbButtons +
-    '<button class="btn btn-small" data-action="all" data-provider="' + esc(p.name) + '" aria-label="全部启用 ' + esc(p.name) + ' 的模型"' + (allDisabled ? " disabled" : "") + '>全部启用</button>' +
-    '<button class="btn btn-small" data-action="none" data-provider="' + esc(p.name) + '" aria-label="全部停用 ' + esc(p.name) + ' 的模型"' + (noneDisabled ? " disabled" : "") + '>全部停用</button>' +
-    '<label class="switch"><input type="checkbox" data-action="provider-enabled" data-provider="' + esc(p.name) + '" aria-label="启用渠道 ' + esc(p.name) + '" ' + (p.enabled ? "checked" : "") + ' /> 渠道启用</label>' +
-    '</div></div>' +
-    keyRow +
-    endpointLine +
-    (p.catalogErr ? '<div class="err-line">目录错误: ' + esc(p.catalogErr) + '</div>' : "") +
-    (credText[p.name] ? '<div class="cred-line">' + esc(credText[p.name]) + '</div>' : "") +
-    listMeta +
-    '<div class="model-list">' + listHtml + '</div>' +
+    '<label class="switch" title="启用或停用整个渠道"><input type="checkbox" data-action="provider-enabled" data-provider="' + esc(p.name) + '" aria-label="启用渠道 ' + esc(p.name) + '" ' + (p.enabled ? "checked" : "") + ' /><span class="switch-track" aria-hidden="true"></span><span class="switch-text">渠道启用</span></label>' +
+    '</div>' +
+    '<div class="card-actions">' + actionsLeft + actionsRight + '</div>' +
+    keyRow + endpointPanel + catalogNotice + credNotice +
+    '<div class="model-section">' +
+    (shown.length ? '<div class="model-list">' + listHtml + '</div>' : listHtml) +
     moreBtn +
+    '</div>' +
     '</section>';
 }
 function providerTab(p, index) {
   const all = p.models || [];
-  const query = providerSearchText[p.name] || "";
-  const match = providerVisibleModels(p).length;
-  const count = query ? match + '/' + all.length : String(all.length);
+  const enabled = enabledCountOf(p);
   const selected = p.name === activeProvider;
-  const label = p.name + "，" + (p.enabled ? "已启用" : "已停用") + "，" + all.length + " 个模型" + (query ? "，搜索匹配 " + match + " 个" : "");
+  const type = providerTypeLabel(p);
+  const label = p.name + "，" + (p.enabled ? "已启用" : "已停用") + "，已启用 " + enabled + " / 共 " + all.length + " 个模型";
   return '<button type="button" role="tab" id="provider-tab-' + index + '" class="provider-tab' + (selected ? ' is-active' : '') + (p.enabled ? '' : ' is-off') + '" aria-selected="' + (selected ? 'true' : 'false') + '" aria-controls="providerPanel" tabindex="' + (selected ? '0' : '-1') + '" data-action="select-provider" data-provider="' + esc(p.name) + '" aria-label="' + esc(label) + '" title="' + esc(label) + '">' +
-    '<span class="tab-name">' + esc(p.name) + '</span>' +
-    '<span class="tab-count">' + count + '</span>' +
-    (p.enabled ? '' : '<span class="tab-off">停用</span>') +
+    '<span class="tab-dot" aria-hidden="true"></span>' +
+    '<span class="tab-info"><span class="tab-name">' + esc(p.name) + '</span><span class="tab-type">' + esc(type) + (p.enabled ? '' : ' · <span class="tab-off-dot">已停用</span>') + '</span></span>' +
+    '<span class="tab-count" title="已启用 / 总数">' + enabled + '/' + all.length + '</span>' +
     '</button>';
 }
 function selectProvider(name) {
@@ -157,42 +247,71 @@ function selectProvider(name) {
   modelLimit = MODEL_PAGE;
   try { localStorage.setItem("providerGateway.activeProvider", name); } catch (e) {}
   render(st);
-  const panel = document.getElementById("providerPanel");
+  const panel = document.getElementById("providersEl");
   if (panel) panel.scrollTop = 0;
   const tab = document.querySelector('#providerTabs [aria-selected="true"]');
   if (tab) tab.focus({ preventScroll: true });
 }
 function clearProviderSearch() {
   searchText = "";
-  if (activeProvider) providerSearchText[activeProvider] = "";
+  const active = stateCache && (stateCache.providers || []).find((p) => p.name === activeProvider);
+  if (active) providerSearchText[activeProvider] = "";
   modelLimit = MODEL_PAGE;
   const input = document.getElementById("searchInput");
   if (input) input.value = "";
   render(stateCache);
+  if (input) input.focus();
+}
+function updateFilterActions(p) {
+  const el = document.getElementById("filterActions");
+  if (!el) return;
+  const query = p ? (providerSearchText[p.name] || "").trim() : "";
+  if (!p || !query) { el.innerHTML = ""; return; }
+  const matches = providerSearchMatches(p);
+  if (!matches.length) { el.innerHTML = ""; return; }
+  const enabledCount = enabledCountOf(p);
+  const allMatchedEnabled = matches.every((m) => m.enabled);
+  const onlyDisabled = allMatchedEnabled && enabledCount === matches.length;
+  el.innerHTML =
+    '<button class="btn btn-small" data-action="enable-filtered" data-provider="' + esc(p.name) + '" aria-label="启用 ' + esc(p.name) + ' 的 ' + matches.length + ' 个筛选结果" title="只新增启用当前搜索匹配的模型，不影响其它已启用模型"' + (allMatchedEnabled ? " disabled" : "") + '>启用筛选结果</button>' +
+    '<button class="btn btn-small" data-action="only-filtered" data-provider="' + esc(p.name) + '" aria-label="只启用 ' + esc(p.name) + ' 的 ' + matches.length + ' 个筛选结果，停用该渠道其它模型" title="停用该渠道其它模型，只保留当前搜索匹配的模型"' + (onlyDisabled ? " disabled" : "") + '>只启用筛选结果</button>';
 }
 function render(st) {
   if (!st) return;
   const providers = st.providers || [];
-  document.getElementById("statsText").textContent = providers.length + " 个渠道 · 已启用 " + st.enabledCount + " / " + st.totalCount + " 个模型 · 统一 API: " + st.apiBase + " · 入站支持 Chat / Anthropic / Responses 三协议";
+  document.getElementById("statsText").textContent = providers.length + " 个渠道 · 已启用 " + st.enabledCount + " / " + st.totalCount + " 个模型";
+  const providerCountText = document.getElementById("providerCountText");
+  if (providerCountText) providerCountText.textContent = "共 " + providers.length + " 个";
+  const apiBaseText = document.getElementById("apiBaseText");
+  if (apiBaseText) {
+    apiBaseText.textContent = st.apiBase || "";
+    apiBaseText.title = st.apiBase || "";
+  }
   const gatewayStatus = document.getElementById("gatewayStatus");
+  const gatewayStatusBadge = document.getElementById("gatewayStatusBadge");
   const gatewayStatusText = st.running ? "网关运行中" : "网关未启动";
   if (gatewayStatus.textContent !== gatewayStatusText) gatewayStatus.textContent = gatewayStatusText;
+  if (gatewayStatusBadge) {
+    gatewayStatusBadge.classList.toggle("is-running", !!st.running);
+    gatewayStatusBadge.classList.toggle("is-stopped", !st.running);
+  }
   const btn = document.getElementById("btnToggleGateway");
   btn.textContent = st.running ? "停止网关" : "启动网关";
   btn.className = "btn " + (st.running ? "btn-danger" : "btn-primary");
   btn.setAttribute("aria-label", st.running ? "停止网关（网关运行中）" : "启动网关（网关未启动）");
   btn.title = st.running ? "网关运行中，点击停止" : "网关未启动，点击启动";
   const listenInput = document.getElementById("listenInput");
-  if (document.activeElement !== listenInput) listenInput.value = st.listen;
+  if (listenInput && document.activeElement !== listenInput) listenInput.value = st.listen;
   const keyInput = document.getElementById("keyInput");
-  if (document.activeElement !== keyInput) keyInput.placeholder = st.gatewayKeySet ? "已设置（保存空值=清除）" : "未设置，建议填写";
+  if (keyInput && document.activeElement !== keyInput) keyInput.placeholder = st.gatewayKeySet ? "已设置（保存空值=清除）" : "未设置，建议填写";
   const errEl = document.getElementById("serveErr");
   if (st.serveErr) { errEl.textContent = "网关错误: " + st.serveErr; errEl.classList.remove("hidden"); }
   else errEl.classList.add("hidden");
   let footerText = "配置文件: " + st.configPath;
-  if (st.codexCatalogCount > 0) footerText += " · Codex 模型列表: " + st.codexCatalogCount + " 个（自动同步）";
-  if (st.codexCatalogErr) footerText += " · Codex 模型列表同步失败: " + st.codexCatalogErr;
+  if (st.codexCatalogCount > 0) footerText += " · Codex 模型目录 " + st.codexCatalogCount + " 个（自动同步）";
+  if (st.codexCatalogErr) footerText += " · Codex 模型目录同步失败: " + st.codexCatalogErr;
   document.getElementById("configPathText").textContent = footerText;
+
   let activeIndex = providers.findIndex((p) => p.name === activeProvider);
   if (activeIndex < 0) {
     activeIndex = providers.length ? 0 : -1;
@@ -202,16 +321,40 @@ function render(st) {
   const searchInput = document.getElementById("searchInput");
   if (searchInput) {
     if (document.activeElement !== searchInput) searchInput.value = searchText;
-    searchInput.placeholder = activeProvider ? "搜索 " + activeProvider + " 的模型名…" : "搜索模型名";
+    searchInput.placeholder = activeProvider ? "搜索 " + activeProvider + " 的模型名…" : "搜索模型名…";
     searchInput.setAttribute("aria-label", activeProvider ? "搜索 " + activeProvider + " 的模型" : "搜索模型");
   }
+  const clearBtn = document.getElementById("btnClearSearch");
+  if (clearBtn) clearBtn.classList.toggle("hidden", !searchText);
+  const toggle = document.getElementById("enabledOnlyToggle");
+  if (toggle) toggle.checked = onlyEnabled;
+  const active = activeIndex >= 0 ? providers[activeIndex] : null;
+  const summaryEl = document.getElementById("modelSummaryText");
+  if (summaryEl) {
+    if (!active) {
+      summaryEl.textContent = "";
+    } else {
+      const total = (active.models || []).length;
+      const enabledCount = enabledCountOf(active);
+      const query = (providerSearchText[active.name] || "").trim();
+      const visibleCount = providerVisibleModels(active).length;
+      const parts = [];
+      if (query) parts.push("搜索 “" + esc(query) + "”");
+      if (onlyEnabled) parts.push("仅已启用");
+      if (query || onlyEnabled) parts.push("匹配 <b>" + visibleCount + "</b> 个");
+      else parts.push("共 <b>" + total + "</b> 个模型");
+      if (query || onlyEnabled) parts.push("已启用 <b>" + enabledCount + "</b> / " + total);
+      summaryEl.innerHTML = parts.join(" · ");
+    }
+  }
+  updateFilterActions(active);
   document.getElementById("providerTabs").innerHTML = providers.map(providerTab).join("");
   const panel = document.getElementById("providerPanel");
   if (activeIndex >= 0) {
-    panel.innerHTML = providerCard(providers[activeIndex]);
+    panel.innerHTML = providerCard(active);
     panel.setAttribute("aria-labelledby", "provider-tab-" + activeIndex);
   } else {
-    panel.innerHTML = '<div class="empty">没有可用的渠道</div>';
+    panel.innerHTML = '<div class="empty empty-card"><div class="empty-icon">' + icon("layers", 18) + '</div><div class="empty-title">没有可用的渠道</div><div class="empty-sub">点击左侧「添加自定义端点」接入一个 API 端点。</div></div>';
     panel.removeAttribute("aria-labelledby");
   }
 }
@@ -221,7 +364,6 @@ function setEndpointError(message) {
   el.textContent = message;
   el.classList.remove("hidden");
 }
-
 function endpointInputFromForm() {
   const protocolURLs = {};
   const pairs = [["openai", "epUrlOpenai"], ["anthropic", "epUrlAnthropic"], ["responses", "epUrlResponses"]];
@@ -237,7 +379,12 @@ function endpointInputFromForm() {
     quotaUrl: document.getElementById("epQuotaUrl").value.trim(),
   };
 }
-
+function syncProtocolOptionState() {
+  document.querySelectorAll(".protocol-option").forEach((label) => {
+    const cb = label.querySelector('input[name="epProtocol"]');
+    if (cb) label.classList.toggle("is-checked", cb.checked);
+  });
+}
 function openEndpointDialog(provider) {
   endpointEditingName = provider ? provider.name : null;
   const ep = provider && provider.endpoint ? provider.endpoint : null;
@@ -250,6 +397,7 @@ function openEndpointDialog(provider) {
   document.getElementById("epKey").value = "";
   const selected = ep ? (ep.protocols || []) : ["openai"];
   document.querySelectorAll('input[name="epProtocol"]').forEach((el) => { el.checked = selected.includes(el.value); });
+  syncProtocolOptionState();
   document.getElementById("epBaseUrl").value = ep ? (ep.baseUrl || "") : "";
   const urls = (ep && ep.protocolUrls) || {};
   document.getElementById("epUrlOpenai").value = urls.openai || "";
@@ -262,12 +410,10 @@ function openEndpointDialog(provider) {
   if (!dialog.open) dialog.showModal();
   (provider ? document.getElementById("epBaseUrl") : nameInput).focus();
 }
-
 function closeEndpointDialog() {
   const dialog = document.getElementById("endpointDialog");
   if (dialog.open) dialog.close();
 }
-
 async function submitEndpointForm(ev) {
   ev.preventDefault();
   const editing = endpointEditingName;
@@ -286,6 +432,7 @@ async function submitEndpointForm(ev) {
     closeEndpointDialog();
     activeProvider = editing || name;
     try { localStorage.setItem("providerGateway.activeProvider", activeProvider); } catch (e) {}
+    providerSearchText[activeProvider] = "";
     searchText = "";
     modelLimit = MODEL_PAGE;
     await refresh();
@@ -295,12 +442,12 @@ async function submitEndpointForm(ev) {
     btn.disabled = false;
   }
 }
-
 function bindEndpointDialog() {
   document.getElementById("btnAddEndpoint").addEventListener("click", () => openEndpointDialog(null));
   document.getElementById("btnEndpointClose").addEventListener("click", closeEndpointDialog);
   document.getElementById("btnEndpointCancel").addEventListener("click", closeEndpointDialog);
   document.getElementById("endpointForm").addEventListener("submit", submitEndpointForm);
+  document.querySelectorAll('input[name="epProtocol"]').forEach((el) => el.addEventListener("change", syncProtocolOptionState));
   document.getElementById("endpointDialog").addEventListener("click", (ev) => {
     if (ev.target === ev.currentTarget) closeEndpointDialog();
   });
@@ -308,85 +455,133 @@ function bindEndpointDialog() {
 async function copyText(text, btn) {
   try { await api().CopyText(text); }
   catch (e) { try { await navigator.clipboard.writeText(text); } catch (e2) { alert(text); return; } }
-  if (btn) { const old = btn.textContent; btn.textContent = "已复制"; setTimeout(() => { btn.textContent = old; }, 1200); }
+  if (!btn) return;
+  if (!btn.dataset.originalHtml) {
+    btn.dataset.originalHtml = btn.innerHTML;
+    btn.dataset.originalTitle = btn.title || "";
+    btn.dataset.originalAria = btn.getAttribute("aria-label") || "";
+  }
+  if (btn.classList.contains("btn-icon")) {
+    btn.innerHTML = icon("check", 14);
+    btn.title = "已复制";
+    btn.setAttribute("aria-label", "已复制");
+  } else {
+    btn.textContent = "已复制";
+    btn.setAttribute("aria-label", "已复制");
+  }
+  window.clearTimeout(btn._copyTimer);
+  btn._copyTimer = window.setTimeout(() => {
+    btn.innerHTML = btn.dataset.originalHtml || "";
+    btn.title = btn.dataset.originalTitle || "";
+    btn.setAttribute("aria-label", btn.dataset.originalAria || "");
+    delete btn.dataset.originalHtml;
+    delete btn.dataset.originalTitle;
+    delete btn.dataset.originalAria;
+  }, 1200);
+}
+async function onActionClick(ev) {
+  const el = ev.target.closest("[data-action]");
+  if (!el) return;
+  const action = el.getAttribute("data-action");
+  const provider = el.getAttribute("data-provider");
+  if (action === "select-provider") { selectProvider(provider); return; }
+  if (action === "show-more") { modelLimit += MODEL_PAGE; render(stateCache); return; }
+  if (action === "clear-search") { clearProviderSearch(); return; }
+  if (action === "clear-enabled-filter") {
+    onlyEnabled = false;
+    try { localStorage.setItem("providerGateway.onlyEnabled", "0"); } catch (e) {}
+    modelLimit = MODEL_PAGE;
+    render(stateCache);
+    const toggle = document.getElementById("enabledOnlyToggle");
+    if (toggle) toggle.focus({ preventScroll: true });
+    return;
+  }
+  if (action === "enable-filtered" || action === "only-filtered") {
+    const st = stateCache;
+    const p = st && (st.providers || []).find((x) => x.name === provider);
+    if (!p) return;
+    const all = p.models || [];
+    const matches = providerSearchMatches(p);
+    if (!matches.length) return;
+    const matchIds = new Set(matches.map((m) => m.id));
+    let ids;
+    if (action === "only-filtered") {
+      const otherCount = all.length - matches.length;
+      if (otherCount > 0 && !window.confirm("将在 " + p.name + " 中只启用当前搜索匹配的 " + matches.length + " 个模型，并停用其余 " + otherCount + " 个模型。继续？")) return;
+      ids = matches.map((m) => m.id);
+    } else {
+      ids = all.filter((m) => m.enabled || matchIds.has(m.id)).map((m) => m.id);
+    }
+    try {
+      await api().SetEnabledModels(provider, ids);
+      credText[provider] = action === "only-filtered" ? "已只启用 " + matches.length + " 个搜索匹配模型" : "已启用 " + matches.length + " 个搜索匹配模型";
+    } catch (e) {
+      credText[provider] = "启用失败: " + e;
+    }
+    await refresh();
+    return;
+  }
+  if (action === "copy-model") copyText(el.getAttribute("data-model"), el);
+  else if (action === "all") call(() => api().SetAllModelsEnabled(provider, true));
+  else if (action === "none") call(() => api().SetAllModelsEnabled(provider, false));
+  else if (action === "refresh-catalog") {
+    el.disabled = true;
+    try {
+      const n = await api().RefreshCatalog(provider);
+      credText[provider] = "模型目录已刷新" + (typeof n === "number" ? "（" + n + " 个模型）" : "");
+    } catch (e) {
+      credText[provider] = "刷新失败: " + (e && e.message ? e.message : e);
+    }
+    el.disabled = false;
+    await refresh();
+  } else if (action === "check-cred") {
+    try { credText[provider] = await api().CheckCredential(provider); }
+    catch (e) { credText[provider] = "登录态异常: " + (e && e.message ? e.message : e); }
+    render(stateCache);
+  } else if (action === "edit-custom-endpoint") {
+    const p = stateCache && (stateCache.providers || []).find((x) => x.name === provider);
+    if (p) openEndpointDialog(p);
+  } else if (action === "delete-custom-endpoint") {
+    if (!window.confirm("删除自定义端点 " + provider + "？其模型与 URL 配置一并移除。")) return;
+    try { await api().DeleteCustomEndpoint(provider); }
+    catch (e) { alert("删除失败: " + e); return; }
+    if (activeProvider === provider) activeProvider = "";
+    delete providerSearchText[provider];
+    try { localStorage.removeItem("providerGateway.activeProvider"); } catch (e) {}
+    await refresh();
+  } else if (action === "set-provider-key") {
+    const card = el.closest("section");
+    const input = card ? card.querySelector("input[data-provider-key]") : null;
+    try {
+      await api().SetProviderAPIKey(provider, input ? input.value : "");
+      credText[provider] = "上游密钥已保存";
+      if (input) input.value = "";
+    } catch (e) {
+      credText[provider] = "保存密钥失败: " + (e && e.message ? e.message : e);
+    }
+    await refresh();
+  }
 }
 function bindEvents() {
   bindEndpointDialog();
   const root = document.getElementById("providersEl");
+  const tabsEl = document.getElementById("providerTabs");
   root.addEventListener("change", (ev) => {
     const el = ev.target;
     const action = el.getAttribute("data-action");
-    if (action === "model-enabled") {
+    if (action === "enabled-only") {
+      onlyEnabled = el.checked;
+      try { localStorage.setItem("providerGateway.onlyEnabled", onlyEnabled ? "1" : "0"); } catch (e) {}
+      modelLimit = MODEL_PAGE;
+      render(stateCache);
+    } else if (action === "model-enabled") {
       call(() => api().SetModelEnabled(el.getAttribute("data-provider"), el.getAttribute("data-model"), el.checked));
     } else if (action === "provider-enabled") {
       call(() => api().SetProviderEnabled(el.getAttribute("data-provider"), el.checked));
     }
   });
-  root.addEventListener("click", async (ev) => {
-    const el = ev.target.closest("[data-action]");
-    if (!el) return;
-    const action = el.getAttribute("data-action");
-    const provider = el.getAttribute("data-provider");
-    if (action === "select-provider") { selectProvider(provider); return; }
-    if (action === "show-more") { modelLimit += MODEL_PAGE; render(stateCache); return; }
-    if (action === "clear-search") { clearProviderSearch(); return; }
-    if (action === "enable-filtered" || action === "only-filtered") {
-      const st = stateCache;
-      const p = st && (st.providers || []).find((x) => x.name === provider);
-      if (!p) return;
-      const all = p.models || [];
-      const visible = providerVisibleModels(p);
-      if (!visible.length) return;
-      const visibleIds = new Set(visible.map((m) => m.id));
-      let ids;
-      if (action === "only-filtered") {
-        const otherCount = all.length - visible.length;
-        if (otherCount > 0 && !window.confirm("将在 " + p.name + " 中只启用当前筛选的 " + visible.length + " 个模型，并停用其余 " + otherCount + " 个模型。继续？")) return;
-        ids = visible.map((m) => m.id);
-      } else {
-        ids = all.filter((m) => m.enabled || visibleIds.has(m.id)).map((m) => m.id);
-      }
-      try {
-        await api().SetEnabledModels(provider, ids);
-        credText[provider] = action === "only-filtered" ? "已只启用 " + visible.length + " 个筛选结果" : "已启用 " + visible.length + " 个筛选结果";
-      } catch (e) {
-        credText[provider] = "启用失败: " + e;
-      }
-      await refresh();
-      return;
-    }
-    if (action === "copy") copyText(el.getAttribute("data-url"), el);
-    else if (action === "copy-model") copyText(el.getAttribute("data-model"), el);
-    else if (action === "all") call(() => api().SetAllModelsEnabled(provider, true));
-    else if (action === "none") call(() => api().SetAllModelsEnabled(provider, false));
-    else if (action === "refresh-catalog") {
-      el.disabled = true;
-      try { await api().RefreshCatalog(provider); credText[provider] = "目录已刷新"; }
-      catch (e) { credText[provider] = "刷新失败: " + e; }
-      el.disabled = false;
-      await refresh();
-    } else if (action === "check-cred") {
-      try { credText[provider] = await api().CheckCredential(provider); }
-      catch (e) { credText[provider] = "登录态异常: " + e; }
-      render(stateCache);
-    } else if (action === "edit-custom-endpoint") {
-      const p = stateCache && (stateCache.providers || []).find((x) => x.name === provider);
-      if (p) openEndpointDialog(p);
-    } else if (action === "delete-custom-endpoint") {
-      if (!window.confirm("删除自定义端点 " + provider + "？其模型与 URL 配置一并移除。")) return;
-      try { await api().DeleteCustomEndpoint(provider); }
-      catch (e) { alert("删除失败: " + e); return; }
-      if (activeProvider === provider) activeProvider = "";
-      try { localStorage.removeItem("providerGateway.activeProvider"); } catch (e) {}
-      await refresh();
-    } else if (action === "set-provider-key") {
-      const input = el.closest("section") ? el.closest("section").querySelector("input[data-provider-key]") : null;
-      try { await api().SetProviderAPIKey(provider, input ? input.value : ""); credText[provider] = "上游密钥已保存"; if (input) input.value = ""; }
-      catch (e) { credText[provider] = "保存密钥失败: " + e; }
-      await refresh();
-    }
-  });
-  const tabsEl = document.getElementById("providerTabs");
+  root.addEventListener("click", onActionClick);
+  tabsEl.addEventListener("click", onActionClick);
   tabsEl.addEventListener("keydown", (ev) => {
     if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
     const tabs = Array.from(tabsEl.querySelectorAll('[role="tab"]'));
@@ -414,17 +609,19 @@ function bindEvents() {
     const v = document.getElementById("keyInput").value;
     call(async () => { await api().SetGatewayAPIKey(v); document.getElementById("keyInput").value = ""; });
   });
+  document.getElementById("btnClearSearch").addEventListener("click", (ev) => { ev.preventDefault(); clearProviderSearch(); });
+  document.getElementById("btnCopyApi").addEventListener("click", (ev) => {
+    if (stateCache && stateCache.apiBase) copyText(stateCache.apiBase, ev.currentTarget);
+  });
   const searchInput = document.getElementById("searchInput");
   searchInput.addEventListener("input", (ev) => {
-    searchText = ev.target.value.trim().toLowerCase();
+    searchText = ev.target.value.trim();
     if (activeProvider) providerSearchText[activeProvider] = searchText;
     modelLimit = MODEL_PAGE;
     render(stateCache);
   });
   searchInput.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape" && searchText) {
-      clearProviderSearch();
-    }
+    if (ev.key === "Escape" && searchText) clearProviderSearch();
   });
 }
 (async function init() {
@@ -435,6 +632,8 @@ function bindEvents() {
     const active = document.activeElement;
     if (active && active.tagName === "INPUT" && (active.type === "text" || active.type === "password")) return;
     if (active && active.closest && active.closest("#providersEl")) return;
+    const dialog = document.getElementById("endpointDialog");
+    if (dialog && dialog.open) return;
     refresh();
   }, 4000);
 })();
