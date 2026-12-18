@@ -11,7 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -39,18 +41,64 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 }
 
 func wbHelperEnv() []string {
-	allow := map[string]bool{"PATH": true, "HOME": true, "TMPDIR": true, "TEMP": true, "TMP": true, "LANG": true, "LC_ALL": true, "LC_CTYPE": true, "TZ": true, "USER": true, "LOGNAME": true, "SHELL": true, "SystemRoot": true, "windir": true}
+	allow := map[string]bool{
+		"path": true, "pathext": true, "home": true, "userprofile": true, "homedrive": true, "homepath": true,
+		"appdata": true, "localappdata": true, "programdata": true, "programfiles": true, "programfiles(x86)": true,
+		"tmpdir": true, "temp": true, "tmp": true, "lang": true, "lc_all": true, "lc_ctype": true, "tz": true,
+		"user": true, "username": true, "logname": true, "shell": true, "comspec": true, "systemdrive": true,
+		"systemroot": true, "windir": true,
+	}
 	var env []string
+	wslenv := ""
+	wslenvSet := false
 	for _, kv := range os.Environ() {
 		idx := strings.Index(kv, "=")
 		if idx < 0 {
 			continue
 		}
-		if allow[kv[:idx]] {
+		key, val := kv[:idx], kv[idx+1:]
+		lower := strings.ToLower(key)
+		if lower == "wslenv" {
+			wslenv = val
+			wslenvSet = true
+			continue
+		}
+		if allow[lower] {
 			env = append(env, kv)
 		}
 	}
+	// Linux 侧（WSL）跨 interop 调 Windows Electron 时，白名单环境变量需经 WSLENV 转发；
+	// 原生 Windows 下 runtime.GOOS == windows，不受影响。
+	if runtime.GOOS == "linux" && (os.Getenv("WSL_DISTRO_NAME") != "" || os.Getenv("WSL_INTEROP") != "") {
+		if !wslEnvHasField(wslenv, "ELECTRON_RUN_AS_NODE") {
+			wslenv = appendWslEnvField(wslenv, "ELECTRON_RUN_AS_NODE/w")
+		}
+		wslenvSet = true
+	}
+	if wslenvSet {
+		env = append(env, "WSLENV="+wslenv)
+	}
 	return append(env, "ELECTRON_RUN_AS_NODE=1")
+}
+
+func wslEnvHasField(existing, name string) bool {
+	for _, part := range strings.Split(existing, ":") {
+		if part == name || strings.HasPrefix(part, name+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func appendWslEnvField(existing, field string) string {
+	parts := make([]string, 0, 4)
+	for _, part := range strings.Split(existing, ":") {
+		if part != "" {
+			parts = append(parts, part)
+		}
+	}
+	parts = append(parts, field)
+	return strings.Join(parts, ":")
 }
 
 func (p *workBuddyProvider) atRestSecret() (string, error) {
@@ -68,10 +116,15 @@ func (p *workBuddyProvider) atRestSecret() (string, error) {
 	cmd := exec.CommandContext(ctx, bin, "-e", wbHelperScript)
 	cmd.Env = wbHelperEnv()
 	cmd.Stdin = nil
-	cmd.Stderr = io.Discard
+	errOut := &cappedBuffer{limit: 64 << 10}
+	cmd.Stderr = errOut
 	out := &cappedBuffer{limit: 1 << 20}
 	cmd.Stdout = out
 	if err := cmd.Run(); err != nil {
+		detail := strings.TrimSpace(strings.ReplaceAll(string(errOut.buf.Bytes()), "\r", ""))
+		if detail != "" {
+			return "", fmt.Errorf("electron at-rest helper %s failed: %w: %s", bin, err, truncateStr(detail, 240))
+		}
 		return "", fmt.Errorf("electron at-rest helper %s failed: %w", bin, err)
 	}
 	secret, err := parseAtRestPayload(out.buf.Bytes())
@@ -82,14 +135,12 @@ func (p *workBuddyProvider) atRestSecret() (string, error) {
 	return secret, nil
 }
 
-func parseAtRestPayload(data []byte) (string, error) {
-	var payload struct {
-		Version         int    `json:"version"`
-		AtRestSecretKey string `json:"atRestSecretKey"`
-	}
-	if err := json.Unmarshal(bytes.TrimSpace(data), &payload); err != nil {
-		return "", fmt.Errorf("parse at-rest helper output: %w", err)
-	}
+type atRestPayload struct {
+	Version         int    `json:"version"`
+	AtRestSecretKey string `json:"atRestSecretKey"`
+}
+
+func validateAtRestPayload(payload atRestPayload) (string, error) {
 	if payload.Version != 1 {
 		return "", fmt.Errorf("at-rest helper payload version %d unsupported", payload.Version)
 	}
@@ -112,6 +163,41 @@ func parseAtRestPayload(data []byte) (string, error) {
 	return payload.AtRestSecretKey, nil
 }
 
+// parseAtRestPayload 从 helper 标准输出中取出 at-rest 密钥。
+// 某些 Electron 发行版会在 payload 前打印启动日志，故先尝试整段 JSON，再按
+// atRestSecretKey 标记定位最后一个完整对象；错误信息不回显原始输出，避免泄漏密钥。
+func parseAtRestPayload(data []byte) (string, error) {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return "", fmt.Errorf("parse at-rest helper output: empty output")
+	}
+	var direct atRestPayload
+	if err := json.Unmarshal(trimmed, &direct); err == nil {
+		if direct.Version != 0 || direct.AtRestSecretKey != "" {
+			return validateAtRestPayload(direct)
+		}
+	}
+	marker := []byte(`"atRestSecretKey"`)
+	if idx := bytes.LastIndex(trimmed, marker); idx >= 0 {
+		for start := idx; start >= 0; {
+			pos := bytes.LastIndexByte(trimmed[:start], '{')
+			if pos < 0 {
+				break
+			}
+			dec := json.NewDecoder(bytes.NewReader(trimmed[pos:]))
+			var payload atRestPayload
+			if err := dec.Decode(&payload); err == nil && (payload.Version != 0 || payload.AtRestSecretKey != "") {
+				return validateAtRestPayload(payload)
+			}
+			start = pos
+		}
+	}
+	if bytes.Contains(trimmed, []byte("activation-log launch")) {
+		return "", fmt.Errorf("parse at-rest helper output: got WorkBuddy launcher output instead of its Electron binary; point electronBin or the WORKBUDDY_ELECTRON_BIN env var at the Electron executable (for versioned layouts: versions\\<version>\\WorkBuddy-app.exe)")
+	}
+	return "", fmt.Errorf("parse at-rest helper output: no {version:1, atRestSecretKey} JSON payload found (output %d bytes)", len(trimmed))
+}
+
 func (p *workBuddyProvider) electronPath() (string, error) {
 	if p.cfg.ElectronBin != "" {
 		b := expandHome(p.cfg.ElectronBin)
@@ -127,6 +213,13 @@ func (p *workBuddyProvider) electronPath() (string, error) {
 		}
 		return "", fmt.Errorf("%s=%s is not executable", p.electronEnvName(), b)
 	}
+	if runtime.GOOS == "windows" {
+		roots := windowsElectronRoots(p.name, os.Getenv)
+		if found := discoverElectronInRoots(roots, p.electronExeNames()); found != "" {
+			return found, nil
+		}
+		return "", fmt.Errorf("workbuddy electron helper not found in %s; install or update the WorkBuddy app, or set %s to its Electron executable (for versioned layouts: versions\\<version>\\WorkBuddy-app.exe)", strings.Join(roots, "; "), p.electronEnvName())
+	}
 	var defaults []string
 	switch runtime.GOOS {
 	case "darwin":
@@ -138,13 +231,6 @@ func (p *workBuddyProvider) electronPath() (string, error) {
 		defaults = []string{
 			filepath.Join("/Applications", app, "Contents", "MacOS", "Electron"),
 			filepath.Join(home, "Applications", app, "Contents", "MacOS", "Electron"),
-		}
-	case "windows":
-		for _, base := range []string{os.Getenv("LOCALAPPDATA"), os.Getenv("ProgramFiles")} {
-			if base != "" {
-				defaults = append(defaults, filepath.Join(base, "Programs", "WorkBuddy", "WorkBuddy.exe"))
-				defaults = append(defaults, filepath.Join(base, "WorkBuddy", "WorkBuddy.exe"))
-			}
 		}
 	default:
 		for _, c := range []string{"workbuddy", "codebuddy", "WorkBuddy"} {
@@ -168,6 +254,191 @@ func (p *workBuddyProvider) electronPath() (string, error) {
 		}
 	}
 	return "", fmt.Errorf("workbuddy electron helper not found; install the WorkBuddy app or set %s", p.electronEnvName())
+}
+
+func (p *workBuddyProvider) electronExeNames() []string {
+	if p.name == "workbuddy-ai" {
+		return []string{
+			"WorkBuddy AI-app.exe", "WorkBuddyAI-app.exe", "WorkBuddy-ai-app.exe",
+			"WorkBuddy AI.exe", "WorkBuddyAI.exe", "WorkBuddy-ai.exe",
+		}
+	}
+	return []string{"WorkBuddy-app.exe", "WorkBuddy.exe"}
+}
+
+// windowsElectronRoots 返回 Windows 上可能的 WorkBuddy 安装根目录。
+// 安装器新布局把启动器放在根目录（%LOCALAPPDATA%\\Programs\\WorkBuddy\\WorkBuddy.exe），
+// 真正的 Electron 可执行文件在 versions/<version>/ 下；旧布局则直接在根目录。
+func windowsElectronRoots(name string, getenv func(string) string) []string {
+	var bases []string
+	seenBase := map[string]bool{}
+	for _, key := range []string{"LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"} {
+		v := strings.TrimSpace(getenv(key))
+		if v == "" {
+			continue
+		}
+		k := strings.ToLower(filepath.Clean(v))
+		if seenBase[k] {
+			continue
+		}
+		seenBase[k] = true
+		bases = append(bases, v)
+	}
+	products := []string{"WorkBuddy"}
+	if name == "workbuddy-ai" {
+		products = []string{"WorkBuddy AI", "WorkBuddyAI", "WorkBuddy-ai"}
+	}
+	var roots []string
+	seen := map[string]bool{}
+	add := func(dir string) {
+		k := strings.ToLower(filepath.Clean(dir))
+		if seen[k] {
+			return
+		}
+		seen[k] = true
+		roots = append(roots, dir)
+	}
+	for _, base := range bases {
+		for _, product := range products {
+			add(filepath.Join(base, "Programs", product))
+			add(filepath.Join(base, product))
+		}
+	}
+	return roots
+}
+
+var electronVersionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$`)
+
+// isElectronAppBinary 验证 exe 位于真实 Electron 应用目录（同级 version 文件与 resources/app.asar），
+// 以排除 WorkBuddy 启动器（WorkBuddy.exe 545KB，会把 ELECTRON_RUN_AS_NODE 转发给子进程并打印 activation-log）、
+// 更新服务与残留 stub。
+func isElectronAppBinary(path string) bool {
+	if !isExecutableFile(path) {
+		return false
+	}
+	dir := filepath.Dir(path)
+	rawVersion, err := os.ReadFile(filepath.Join(dir, "version"))
+	if err != nil || !electronVersionPattern.MatchString(strings.TrimSpace(string(rawVersion))) {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(dir, "resources", "app.asar"))
+	if err != nil || info.IsDir() {
+		return false
+	}
+	return true
+}
+
+type electronCandidate struct {
+	path      string
+	version   string
+	versioned bool
+}
+
+// discoverElectronInRoots 在给定安装根目录中寻找真实的 Electron 可执行文件：
+// 优先 versions/<version>/ 版本目录（忽略 .*.stub 等隐藏目录，按版本号取最高），
+// 其次兼容旧版直接放在根目录的 Electron 二进制；启动器等不满足应用布局的 exe 一律跳过。
+func discoverElectronInRoots(roots []string, exeNames []string) string {
+	var candidates []electronCandidate
+	seen := map[string]bool{}
+	addCandidate := func(path, version string, versioned bool) {
+		key := strings.ToLower(filepath.Clean(path))
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		candidates = append(candidates, electronCandidate{path: path, version: version, versioned: versioned})
+	}
+	for _, root := range roots {
+		for _, exe := range exeNames {
+			p := filepath.Join(root, exe)
+			if isElectronAppBinary(p) {
+				addCandidate(p, "", false)
+			}
+		}
+		versionsDir := filepath.Join(root, "versions")
+		entries, err := os.ReadDir(versionsDir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				continue
+			}
+			name := entry.Name()
+			if strings.HasPrefix(name, ".") {
+				continue
+			}
+			dir := filepath.Join(versionsDir, name)
+			for _, exe := range exeNames {
+				p := filepath.Join(dir, exe)
+				if isElectronAppBinary(p) {
+					addCandidate(p, name, true)
+				}
+			}
+		}
+	}
+	if len(candidates) == 0 {
+		return ""
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].versioned != candidates[j].versioned {
+			return candidates[i].versioned
+		}
+		if candidates[i].versioned {
+			if cmp := compareElectronVersions(candidates[i].version, candidates[j].version); cmp != 0 {
+				return cmp > 0
+			}
+		}
+		return candidates[i].path < candidates[j].path
+	})
+	return candidates[0].path
+}
+
+func compareElectronVersions(a, b string) int {
+	pa := parseVersionNums(a)
+	pb := parseVersionNums(b)
+	n := len(pa)
+	if len(pb) > n {
+		n = len(pb)
+	}
+	for i := 0; i < n; i++ {
+		var va, vb int
+		if i < len(pa) {
+			va = pa[i]
+		}
+		if i < len(pb) {
+			vb = pb[i]
+		}
+		if va != vb {
+			if va > vb {
+				return 1
+			}
+			return -1
+		}
+	}
+	return strings.Compare(a, b)
+}
+
+func parseVersionNums(s string) []int {
+	s = strings.TrimPrefix(strings.TrimSpace(s), "v")
+	parts := strings.Split(s, ".")
+	var out []int
+	for _, part := range parts {
+		n := 0
+		digits := 0
+		for _, r := range part {
+			if r < '0' || r > '9' {
+				break
+			}
+			n = n*10 + int(r-'0')
+			digits++
+		}
+		if digits == 0 {
+			break
+		}
+		out = append(out, n)
+	}
+	return out
 }
 
 func isExecutableFile(path string) bool {
