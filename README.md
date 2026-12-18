@@ -263,3 +263,42 @@ python3 scripts/refresh-opencode-go-models.py --source <opencode-go.json 路径>
 python3 scripts/refresh-opencode-go-models.py --source <opencode-go.json 路径> --source-label "pi-ai@<新版本> opencode-go.json"
 go test ./internal/providers/...
 ```
+
+## GitHub Actions：CI 与发布
+
+### CI（`.github/workflows/ci.yml`）
+
+- 触发：`push` 到 `main`、`pull_request`、手动 `workflow_dispatch`；也被 Release 通过 `workflow_call` 复用。PR 分支不再额外触发重复的 push run。
+- `core (ubuntu)`：`gofmt -l .` 零输出检查、`go vet ./...`、`go test ./...`、`go build ./cmd/gateway`。
+- `desktop (macos)`：`desktop/` 模块的 `go vet ./...` / `go test ./...`，并按 `desktop/go.mod` 的 Wails 版本安装 CLI，执行 `wails build -platform darwin/universal` 验证桌面构建。
+- 同 workflow/ref 的旧 run 会被 `concurrency` 取消；手动重跑可从 Actions 页面或 `gh workflow run CI`。
+
+### Release（`.github/workflows/release.yml`）
+
+推送 `v*` tag 时触发；发布前先调用 CI 工作流作为门禁。所有 job 通过后：
+
+- 构建 CLI 六组：`linux/amd64`、`linux/arm64`、`darwin/amd64`、`darwin/arm64`、`windows/amd64`、`windows/arm64`，归档名为 `provider-gateway_<tag>_<os>_<arch>.tar.gz`（Windows 为 `.zip`）；`-ldflags` 注入 `-X main.version=<tag>`，`provider-gateway -version` 会显示 tag。
+- 在 macOS 构建 universal App（x86_64 + arm64）：`provider-gateway_<tag>_macos_universal.zip`。
+- 生成 `SHA256SUMS.txt`，创建 GitHub Release（自动生成 release notes），附带以上全部文件。
+- tag 名含 `-` 时自动标为 prerelease（如 `v0.3.0-rc.1`）；同名 release 已存在时重跑会 `gh release upload --clobber` 更新资产。
+- `release` job 会校验 tag 指向的提交是 `main` 的祖先；不在 main 上的 tag 不会发布。
+- macOS App 由 Wails `Self-signing` 做 ad-hoc 签名，**没有 Apple Developer ID / notarization**；首次打开若被 Gatekeeper 拦，需右键打开，或 `xattr -cr '/Applications/Provider Gateway.app'`（见上面的本地构建说明）。
+
+发布命令：
+
+```bash
+git switch main
+git pull --ff-only
+# 可选：如版本号变化，先更新 desktop/wails.json 的 info.productVersion 并合并
+git tag -a v0.2.0 -m 'v0.2.0'
+git push origin v0.2.0
+gh run list --workflow Release --limit 3
+gh release view v0.2.0
+```
+
+发版前本地可先跑与 CI 相同的快速检查：
+
+```bash
+test -z "$(gofmt -l .)" && go vet ./... && go test ./...
+(cd desktop && go vet ./... && go test ./...)
+```
