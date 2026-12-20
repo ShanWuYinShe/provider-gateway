@@ -80,9 +80,10 @@ function publicIdMarkup(p, m) {
   const full = String(m.publicId == null ? (p.name + "/" + m.id) : m.publicId);
   const prefix = p.name + "/";
   if (full.startsWith(prefix)) {
-    return '<div class="m-id"><span class="m-prefix">' + esc(prefix) + '</span><span class="m-model-name">' + esc(full.slice(prefix.length)) + '</span></div>';
+    // 当前渠道内省略与渠道名重复的前缀，全名仍通过 title 与复制按钮提供
+    return '<div class="m-id" title="' + esc(full) + '"><span class="m-model-name">' + esc(full.slice(prefix.length)) + '</span></div>';
   }
-  return '<div class="m-id"><span class="m-model-name">' + esc(full) + '</span></div>';
+  return '<div class="m-id" title="' + esc(full) + '"><span class="m-model-name">' + esc(full) + '</span></div>';
 }
 function modelRow(p, m) {
   const badges = [];
@@ -90,8 +91,8 @@ function modelRow(p, m) {
   if (m.reasoning) badges.push('<span class="chip chip-accent">思考</span>');
   const formatLabels = { openai: "OpenAI", anthropic: "Anthropic", responses: "Responses" };
   const direct = (m.formats || []).map((f) => formatLabels[f] || f);
-  if (direct.length) badges.push('<span class="chip chip-info">直通 ' + esc(direct.join(" · ")) + '</span>');
-  return '<div class="model-row' + (m.enabled ? "" : " disabled") + '">' +
+  if (direct.length) badges.push('<span class="chip chip-info" title="直通协议: ' + esc(direct.join(" · ")) + '">直通 ' + direct.length + ' 协议</span>');
+  return '<div class="model-row' + (m.enabled ? " is-enabled" : " disabled") + '">' +
     '<input type="checkbox" class="row-check" data-action="model-enabled" data-provider="' + esc(p.name) + '" data-model="' + esc(m.id) + '" aria-label="启用模型 ' + esc(m.publicId) + '" ' + (m.enabled ? "checked" : "") + ' />' +
     '<div class="m-main">' + publicIdMarkup(p, m) +
     '<div class="m-meta">' +
@@ -138,6 +139,11 @@ function providerCard(p) {
     '<button class="btn btn-small" data-action="all" data-provider="' + esc(p.name) + '" aria-label="全部启用 ' + esc(p.name) + ' 的模型"' + (allEnabled ? " disabled" : "") + '>全部启用</button>' +
     '<button class="btn btn-small" data-action="none" data-provider="' + esc(p.name) + '" aria-label="全部停用 ' + esc(p.name) + ' 的模型"' + (noneEnabled ? " disabled" : "") + '>全部停用</button>' +
     '</div>';
+  // 没有左侧渠道专属操作时，把右侧操作并入同一行，避免出现空的动作条带
+  const cardActions = buttons.length
+    ? '<div class="card-actions">' + actionsLeft + actionsRight + '</div>'
+    : '<div class="card-actions card-actions-slim">' + actionsRight + '</div>';
+  const progressPct = all.length ? Math.round((enabledCount / all.length) * 100) : 0;
 
   const keyRow = ((p.keyEnvs && p.keyEnvs.length) || p.type === "custom")
     ? '<div class="key-row"><label class="key-row-label" for="provider-key-' + esc(p.name) + '">上游 API 密钥</label>' +
@@ -212,14 +218,15 @@ function providerCard(p) {
     '<div class="p-identity">' +
     '<div class="p-name-row"><span class="p-name">' + esc(p.name) + '</span>' +
     '<span class="chip' + (p.enabled ? ' chip-accent' : ' chip-muted') + '">' + (p.enabled ? '已启用' : '已停用') + '</span>' +
-    '<span class="chip chip-muted">已启用 ' + enabledCount + ' / ' + all.length + '</span>' +
     '</div>' +
-    '<div class="p-sub"><span>' + esc(typeLabel) + '</span>' + keyEnvs + keyChip + '</div>' +
+    '<div class="p-sub"><span>' + esc(typeLabel) + '</span>' + keyEnvs + keyChip +
+    '<span class="chip chip-muted">已启用 ' + enabledCount + ' / ' + all.length + '</span></div>' +
+    '<div class="p-progress" role="img" aria-label="已启用 ' + enabledCount + ' 个，共 ' + all.length + ' 个模型，' + progressPct + '%"><span style="width:' + progressPct + '%"></span></div>' +
     '</div>' +
     '<span class="spacer"></span>' +
     '<label class="switch" title="启用或停用整个渠道"><input type="checkbox" data-action="provider-enabled" data-provider="' + esc(p.name) + '" aria-label="启用渠道 ' + esc(p.name) + '" ' + (p.enabled ? "checked" : "") + ' /><span class="switch-track" aria-hidden="true"></span><span class="switch-text">渠道启用</span></label>' +
     '</div>' +
-    '<div class="card-actions">' + actionsLeft + actionsRight + '</div>' +
+    cardActions +
     keyRow + endpointPanel + catalogNotice + credNotice +
     '<div class="model-section">' +
     (shown.length ? '<div class="model-list">' + listHtml + '</div>' : listHtml) +
