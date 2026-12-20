@@ -2,10 +2,12 @@ package desktopapp
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -123,6 +125,35 @@ func TestProviderAndAllToggle(t *testing.T) {
 	}
 	if _, err := app.Registry().Resolve("deepseek/deepseek-flash"); err != nil {
 		t.Fatalf("re-enabled provider broken: %v", err)
+	}
+}
+
+func TestSaveConfigFallsBackToInPlaceWrite(t *testing.T) {
+	app, cfgPath := setupApp(t)
+	oldRename := renameFile
+	renameFile = func(oldpath, newpath string) error {
+		return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: errors.New("simulated sharing violation")}
+	}
+	defer func() { renameFile = oldRename }()
+
+	if err := app.SetListen("127.0.0.1:11438"); err != nil {
+		t.Fatalf("SetListen with rename failure: %v", err)
+	}
+	loaded, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Listen != "127.0.0.1:11438" {
+		t.Fatalf("persisted listen = %q, want 127.0.0.1:11438", loaded.Listen)
+	}
+	entries, err := os.ReadDir(filepath.Dir(cfgPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.Contains(e.Name(), ".tmp-") {
+			t.Fatalf("leftover temporary file: %s", e.Name())
+		}
 	}
 }
 

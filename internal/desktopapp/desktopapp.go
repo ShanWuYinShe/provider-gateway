@@ -225,20 +225,12 @@ func (a *App) GetState() State {
 }
 
 func (a *App) saveLocked() error {
-	dir := filepath.Dir(a.cfgPath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
 	data, err := json.MarshalIndent(a.cfg, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := a.cfgPath + ".tmp"
 	out := append(data, byte(10))
-	if err := os.WriteFile(tmp, out, 0600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, a.cfgPath)
+	return replaceFile(a.cfgPath, out, 0600)
 }
 
 func (a *App) syncProviderLocked(name string) {

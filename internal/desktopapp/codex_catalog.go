@@ -33,11 +33,7 @@ func writeCodexCatalog(path string, data []byte) error {
 	if info, err := os.Stat(path); err == nil {
 		mode = info.Mode().Perm()
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, mode); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return replaceFile(path, data, mode)
 }
 
 // syncCodexCatalogFile filters the full Codex model catalog down to enabled
