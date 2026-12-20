@@ -28,6 +28,9 @@ type Model struct {
 	MaxTokens     int
 	Input         []string // text / image
 	Reasoning     bool
+	// ReasoningLevels 是模型支持的思考等级（low/medium/high/xhigh/max/minimal 等），
+	// 按上游目录声明顺序输出；Reasoning 为 false 时为空。
+	ReasoningLevels []string
 }
 
 func (m *Model) PublicID() string { return m.Provider + "/" + m.ID }
@@ -130,7 +133,8 @@ func modelEqual(a, b Model) bool {
 	return a.Provider == b.Provider && a.ID == b.ID && a.Format == b.Format &&
 		a.BaseURL == b.BaseURL && maps.Equal(a.AltBase, b.AltBase) &&
 		a.ContextWindow == b.ContextWindow && a.MaxTokens == b.MaxTokens &&
-		slices.Equal(a.Input, b.Input) && a.Reasoning == b.Reasoning
+		slices.Equal(a.Input, b.Input) && a.Reasoning == b.Reasoning &&
+		slices.Equal(a.ReasoningLevels, b.ReasoningLevels)
 }
 
 func (r *Registry) Models() []*Model {

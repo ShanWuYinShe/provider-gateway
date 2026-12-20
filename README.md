@@ -24,6 +24,8 @@
 
 所有模型共用同一个 API URL，网关只做中转与协议转换：请求体里的 `model` 填 `provider/model` 全名（或无歧义的裸名）即路由到对应渠道。harness 只需配置一次 base URL（`http://127.0.0.1:11435/v1`），切换模型改请求里的 `model` 字段即可。
 
+OpenAI 形的模型列表与单模型响应额外带 `reasoning`（是否支持思考）和 `supported_reasoning_levels`（支持的思考等级数组，如 `["low", "high", "max"]`，按 minimal/low/medium/high/xhigh/max 排序且不含 off；不支持思考或未知时为空数组 `[]`）。DeepSeek 与 OpenCode Go 按 pi-ai 目录的 `reasoning` / `thinkingLevelMap` 计算，WorkBuddy 国内/国际按目录的 `reasoning.supportedEfforts`（缺失时回退默认档位）填充；自定义与通用 OpenAI 兼容渠道暂不推断等级。
+
 三种入站格式任意组合都能调任意模型：同格式时请求原样透传（只改写 `model` 与鉴权头，最大限度保留 `reasoning_content`、缓存标记、签名思考块等上游细节）；跨格式时网关做请求/响应/流式事件翻译。
 
 协议选路原则：**真实上游支持客户端所用的协议时就同协议直转**（只改写 `model` 与鉴权头，最大限度保留思考签名、缓存标记、工具字段等原生细节）；**上游不支持时才由网关翻译**（请求/响应/流式事件）。每个模型在注册表里声明自己真实支持的协议集：
@@ -317,6 +319,8 @@ http_headers = { Authorization = "Bearer <网关 key>" }
 
 关闭主窗口时应用只隐藏到系统托盘（Windows 通知区域、macOS 菜单栏、Linux StatusNotifierItem / AppIndicator 区域），网关继续在后台运行；托盘菜单提供「显示主窗口」「启动网关」「停止网关」与「退出」，只有「退出」（或系统应用菜单的退出）会真正停止网关并结束进程。Linux 托盘通过 D-Bus StatusNotifierItem 实现（`fyne.io/systray`，无需编译期安装 `libayatana-appindicator`），桌面环境需提供 StatusNotifierItem 宿主（KDE Plasma 自带；Ubuntu/GNOME 需启用 AppIndicator 扩展等）。
 
+配置保存优先写同目录唯一临时文件后原子替换；若目标 `config.json` 被编辑器以共享写方式占用（Windows 上常见 `Access is denied`）导致替换失败，会回退为保留原文件权限的原地覆盖写入。
+
 构建（前端为纯静态文件，无需 Node 构建步骤）：
 
 ```bash
@@ -350,11 +354,11 @@ go build -ldflags "-X main.version=v0.4.0" -o provider-gateway ./cmd/gateway
 
 ### OpenCode Go 目录刷新
 
-`internal/providers/opencodego_models.go` 是静态生成文件（数据源为 pi-ai 内置目录 `opencode-go.json`，当前为 pi-ai@1.9.0 快照）。上游模型增减或单个模型调用 404 时，准备好新版 pi-ai 的 `opencode-go.json`，先校验再生成：
+`internal/providers/opencodego_models.go` 是静态生成文件（数据源为 pi-ai 内置目录 `opencode-go.json`，当前为 pi-ai@1.10.0 快照；同时提取 `thinkingLevelMap` 生成 `ReasoningLevels`）。上游模型增减或单个模型调用 404 时，准备好新版 pi-ai 的 `opencode-go.json`，先校验再生成：
 
 ```bash
-python3 scripts/refresh-opencode-go-models.py --source <opencode-go.json 路径> --source-label "pi-ai@<新版本> opencode-go.json" --check
-python3 scripts/refresh-opencode-go-models.py --source <opencode-go.json 路径> --source-label "pi-ai@<新版本> opencode-go.json"
+python3 scripts/refresh-opencode-go-models.py --source <opencode-go.json 路径> --source-label "pi-ai@<新版本>" --check
+python3 scripts/refresh-opencode-go-models.py --source <opencode-go.json 路径> --source-label "pi-ai@<新版本>"
 go test ./internal/providers/...
 ```
 

@@ -288,8 +288,8 @@ func deepseekModels(rt *Runtime) []registry.Model {
 	// DeepSeek 官方同时提供 OpenAI 兼容、Anthropic 兼容与 Responses API 三种端点（官方文档：Responses 专为 Codex 接入而设，base 同为 api.deepseek.com）。
 	alt := map[registry.Format]string{registry.FormatAnthropic: base + "/anthropic", registry.FormatResponses: base}
 	return []registry.Model{
-		{Provider: rt.Name, ID: "deepseek-flash", Format: registry.FormatOpenAI, BaseURL: base, AltBase: alt, ContextWindow: 1000000, MaxTokens: 384000, Input: []string{"text", "image"}, Reasoning: true},
-		{Provider: rt.Name, ID: "deepseek-v4-pro", Format: registry.FormatOpenAI, BaseURL: base, AltBase: alt, ContextWindow: 1000000, MaxTokens: 384000, Input: []string{"text"}, Reasoning: true},
+		{Provider: rt.Name, ID: "deepseek-flash", Format: registry.FormatOpenAI, BaseURL: base, AltBase: alt, ContextWindow: 1000000, MaxTokens: 384000, Input: []string{"text", "image"}, Reasoning: true, ReasoningLevels: []string{"low", "high", "max"}},
+		{Provider: rt.Name, ID: "deepseek-v4-pro", Format: registry.FormatOpenAI, BaseURL: base, AltBase: alt, ContextWindow: 1000000, MaxTokens: 384000, Input: []string{"text"}, Reasoning: true, ReasoningLevels: []string{"high", "max"}},
 	}
 }
 

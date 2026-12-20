@@ -264,8 +264,9 @@ func (p *workBuddyProvider) staticFallbackModels() []registry.Model {
 		if r.images {
 			input = []string{"text", "image"}
 		}
-		out = append(out, registry.Model{Provider: p.name, ID: r.id, Format: registry.FormatOpenAI, BaseURL: p.variantBase() + "/v2", ContextWindow: r.ctx, MaxTokens: r.maxTok, Input: input, Reasoning: r.supports})
-		p.meta[r.id] = wbModelMeta{OnlyReasoning: r.only, DefaultEffort: r.defEff, SupportedEfforts: r.efforts}
+		meta := wbModelMeta{OnlyReasoning: r.only, DefaultEffort: r.defEff, SupportedEfforts: r.efforts}
+		out = append(out, registry.Model{Provider: p.name, ID: r.id, Format: registry.FormatOpenAI, BaseURL: p.variantBase() + "/v2", ContextWindow: r.ctx, MaxTokens: r.maxTok, Input: input, Reasoning: r.supports, ReasoningLevels: wbReasoningLevels(r.supports, meta)})
+		p.meta[r.id] = meta
 	}
 	return out
 }

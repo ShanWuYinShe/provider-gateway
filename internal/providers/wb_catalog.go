@@ -46,6 +46,30 @@ type wbModelMeta struct {
 	CanDisableThinking bool
 }
 
+// wbReasoningLevels 把 WorkBuddy 元数据里的 supportedEfforts 规范化成对外输出的思考等级：
+// 按固定顺序去重；目录只给默认档位时退化为仅该档位。
+func wbReasoningLevels(reasoning bool, meta wbModelMeta) []string {
+	if !reasoning {
+		return nil
+	}
+	seen := make(map[string]bool, len(meta.SupportedEfforts))
+	for _, e := range meta.SupportedEfforts {
+		if wbEffortValid(e) {
+			seen[e] = true
+		}
+	}
+	levels := make([]string, 0, len(seen))
+	for _, e := range wbEffortOrder {
+		if seen[e] {
+			levels = append(levels, e)
+		}
+	}
+	if len(levels) == 0 && wbEffortValid(meta.DefaultEffort) {
+		levels = append(levels, meta.DefaultEffort)
+	}
+	return levels
+}
+
 // workBuddyProvider 负责 WorkBuddy 通道：桌面凭据、目录、渠道头与请求整形。
 // 协议细节对齐 dsh-any-connect 插件的 upstream-workbuddy 系列实现（见 README 出处）。
 type workBuddyProvider struct {
@@ -156,7 +180,7 @@ func (p *workBuddyProvider) loadOwnCatalogCache() []registry.Model {
 		if base == "" {
 			base = p.variantBase() + "/v2"
 		}
-		out = append(out, registry.Model{Provider: p.name, ID: e.ID, Format: registry.FormatOpenAI, BaseURL: base, ContextWindow: e.ContextWindow, MaxTokens: e.MaxTokens, Input: e.Input, Reasoning: e.Reasoning})
+		out = append(out, registry.Model{Provider: p.name, ID: e.ID, Format: registry.FormatOpenAI, BaseURL: base, ContextWindow: e.ContextWindow, MaxTokens: e.MaxTokens, Input: e.Input, Reasoning: e.Reasoning, ReasoningLevels: wbReasoningLevels(e.Reasoning, e.Meta)})
 		p.meta[e.ID] = e.Meta
 	}
 	return out
@@ -222,7 +246,7 @@ func (p *workBuddyProvider) loadPluginCatalogCache() []registry.Model {
 				}
 			}
 		}
-		out = append(out, registry.Model{Provider: p.name, ID: id, Format: registry.FormatOpenAI, BaseURL: p.variantBase() + "/v2", ContextWindow: int(ctxW), MaxTokens: int(maxT), Input: input, Reasoning: reasoning})
+		out = append(out, registry.Model{Provider: p.name, ID: id, Format: registry.FormatOpenAI, BaseURL: p.variantBase() + "/v2", ContextWindow: int(ctxW), MaxTokens: int(maxT), Input: input, Reasoning: reasoning, ReasoningLevels: wbReasoningLevels(reasoning, meta)})
 		p.meta[id] = meta
 	}
 	return out
@@ -454,6 +478,6 @@ func parseWbModelRow(provider, baseURL string, row map[string]any, international
 		}
 		meta.CanDisableThinking = rm["canDisableThinking"] == true
 	}
-	m := registry.Model{Provider: provider, ID: id, Format: registry.FormatOpenAI, BaseURL: baseURL, ContextWindow: ctxW, MaxTokens: int(outputTok), Input: input, Reasoning: reasoning}
+	m := registry.Model{Provider: provider, ID: id, Format: registry.FormatOpenAI, BaseURL: baseURL, ContextWindow: ctxW, MaxTokens: int(outputTok), Input: input, Reasoning: reasoning, ReasoningLevels: wbReasoningLevels(reasoning, meta)}
 	return m, meta, true
 }
