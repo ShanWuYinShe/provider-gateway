@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"sync"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
@@ -10,13 +11,30 @@ import (
 
 // App 是 Wails 绑定层：把 desktopapp 的方法暴露给前端，并补上剪贴板能力。
 type App struct {
-	ctx  context.Context
-	core *desktopapp.App
+	ctxMu sync.RWMutex
+	ctx   context.Context
+	core  *desktopapp.App
+	tray  *trayController
 }
 
-func (a *App) startup(ctx context.Context) { a.ctx = ctx }
+func (a *App) startup(ctx context.Context) {
+	a.ctxMu.Lock()
+	a.ctx = ctx
+	a.ctxMu.Unlock()
+}
 
-func (a *App) shutdown(ctx context.Context) { _ = a.core.StopGateway() }
+func (a *App) runtimeContext() context.Context {
+	a.ctxMu.RLock()
+	defer a.ctxMu.RUnlock()
+	return a.ctx
+}
+
+func (a *App) shutdown(ctx context.Context) {
+	_ = a.core.StopGateway()
+	if a.tray != nil {
+		a.tray.shutdown()
+	}
+}
 
 func (a *App) GetState() desktopapp.State { return a.core.GetState() }
 
@@ -56,9 +74,23 @@ func (a *App) SetEnabledModels(provider string, ids []string) error {
 	return a.core.SetEnabledModels(provider, ids)
 }
 
-func (a *App) StartGateway() error { return a.core.StartGateway() }
+func (a *App) StartGateway() error {
+	err := a.core.StartGateway()
+	a.syncTray()
+	return err
+}
 
-func (a *App) StopGateway() error { return a.core.StopGateway() }
+func (a *App) StopGateway() error {
+	err := a.core.StopGateway()
+	a.syncTray()
+	return err
+}
+
+func (a *App) syncTray() {
+	if a.tray != nil {
+		a.tray.syncGatewayState()
+	}
+}
 
 func (a *App) IsRunning() bool { return a.core.IsRunning() }
 
@@ -71,5 +103,5 @@ func (a *App) CheckCredential(provider string) (string, error) {
 }
 
 func (a *App) CopyText(s string) error {
-	return runtime.ClipboardSetText(a.ctx, s)
+	return runtime.ClipboardSetText(a.runtimeContext(), s)
 }

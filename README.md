@@ -315,6 +315,8 @@ http_headers = { Authorization = "Bearer <网关 key>" }
 
 `desktop/` 下是 Wails v2 桌面应用（与命令行版共用同一套核心：配置、注册表、三家适配、翻译与 HTTP 服务）。左侧栏是渠道导航与网关设置：每个渠道显示启用状态与「已启用/总数」计数，底部有醒目的「添加自定义端点」入口，网关监听地址、网关密钥与启停按钮也在此处或顶部状态栏；右侧是渠道卡片与模型工作区：模型工具栏提供独立搜索（空格分词 AND 匹配）与「只显示已启用」筛选开关，可逐个勾选模型，也可对搜索匹配结果「启用筛选结果」或「只启用筛选结果」，渠道卡片支持整渠道启停、编辑/删除自定义端点、修改上游密钥、刷新 WorkBuddy 目录并检查桌面登录态；每个模型行可一键复制模型名（填到 harness 的 model 配置即可，顶部显示并支持复制统一 API URL）。所有改动自动写入配置文件（默认 `~/.provider-gateway/config.json`，与命令行版 `-config` 可指同一文件）。
 
+关闭主窗口时应用只隐藏到系统托盘（Windows 通知区域、macOS 菜单栏、Linux StatusNotifierItem / AppIndicator 区域），网关继续在后台运行；托盘菜单提供「显示主窗口」「启动网关」「停止网关」与「退出」，只有「退出」（或系统应用菜单的退出）会真正停止网关并结束进程。Linux 托盘通过 D-Bus StatusNotifierItem 实现（`fyne.io/systray`，无需编译期安装 `libayatana-appindicator`），桌面环境需提供 StatusNotifierItem 宿主（KDE Plasma 自带；Ubuntu/GNOME 需启用 AppIndicator 扩展等）。
+
 构建（前端为纯静态文件，无需 Node 构建步骤）：
 
 ```bash
