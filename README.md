@@ -338,7 +338,7 @@ go vet ./...
 go test ./...
 go build -o provider-gateway ./cmd/gateway
 # 发布构建注入版本：
-go build -ldflags "-X main.version=v0.3.0" -o provider-gateway ./cmd/gateway
+go build -ldflags "-X main.version=v0.4.0" -o provider-gateway ./cmd/gateway
 ./provider-gateway -version
 ```
 
@@ -385,10 +385,10 @@ go test ./internal/providers/...
 git switch main
 git pull --ff-only
 # 可选：如版本号变化，先更新 desktop/wails.json 的 info.productVersion 并合并
-git tag -a v0.3.0 -m 'Provider Gateway v0.3.0'
-git push origin v0.3.0
+git tag -a v0.4.0 -m 'Provider Gateway v0.4.0'
+git push origin v0.4.0
 gh run list --workflow Release --limit 3
-gh release view v0.3.0
+gh release view v0.4.0
 ```
 
 发版前本地可先跑与 CI 相同的快速检查：
