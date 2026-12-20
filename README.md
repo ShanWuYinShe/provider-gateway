@@ -266,6 +266,7 @@ export ANTHROPIC_MODEL=workbuddy/glm-5.3-flash
 ```toml
 model = "opencode-go/gpt-5.6-luna"
 model_provider = "provider-gateway"
+model_catalog_json = "~/.codex/models.json"
 
 [model_providers.provider-gateway]
 name = "Provider Gateway"
@@ -280,7 +281,14 @@ env_key = "PROVIDER_GATEWAY_API_KEY"
 http_headers = { Authorization = "Bearer <网关 key>" }
 ```
 
-模型列表过长时，在桌面 App 的模型工具栏中搜索（空格分隔多个关键字）、勾选「只显示已启用」筛出当前渠道已启用的模型，再点「启用筛选结果」或「只启用筛选结果」批量处理搜索匹配结果。模型启用状态变化后，桌面 App 会把 Codex 的静态模型目录（`~/.codex/gateway-model-catalog.json`，即 `$CODEX_HOME` 下同名文件）自动过滤为 gateway 当前启用的模型；同目录的 `gateway-model-catalog.full.json` 是全量模板，重新启用模型时从它恢复。该同步只在目录文件存在时进行。
+Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原生目录（`{ "models": [ModelInfo...] }`，见上面的 `~/.codex/models.json`），不是网关的 OpenAI 形 `/v1/models` 响应。桌面 App 会按网关当前启用的模型自动生成/更新该目录：
+
+- 目标路径取 `$CODEX_HOME/config.toml`（默认 `~/.codex/config.toml`）里的 `model_catalog_json`（支持 `~` 展开）；未配置时若 `$CODEX_HOME/models.json` 已存在也会更新；未配置且该文件不存在时不写入。
+- 每个条目的 `slug` 是网关模型全名 `provider/model`，并写入上下文窗口、输入模态、`supported_reasoning_levels`（不含 `off`）、`default_reasoning_level` 等 Codex `ModelInfo` 字段；不支持推理的模型等级为空数组。
+- 已有目录中第一条带指令模板的模型用于保留 `model_messages` / `base_instructions`；没有既有模板时使用内置简短提示。目录内容会替换为网关启用模型，不保留旧条目；启用模型为空时保留上一次目录不写入（Codex 要求至少一个模型）。
+- 模型启用状态变化后自动重写；Codex 在启动时读取 `model_catalog_json`，需要重启 Codex 才会加载新目录。
+
+模型列表过长时，在桌面 App 的模型工具栏中搜索（空格分隔多个关键字）、勾选「只显示已启用」筛出当前渠道已启用的模型，再点「启用筛选结果」或「只启用筛选结果」批量处理搜索匹配结果。
 
 ### 其他 OpenAI 兼容客户端（Cline / Continue / Aider / SDK）
 

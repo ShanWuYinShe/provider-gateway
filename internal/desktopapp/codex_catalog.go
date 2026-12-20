@@ -6,26 +6,311 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
+
+	"providergateway/internal/registry"
 )
 
-type codexCatalogModel struct {
-	Slug string `json:"slug"`
-}
+const defaultCodexBaseInstructions = "You are Codex, a coding agent working with the user in their workspace. Inspect relevant files before editing, make the requested changes with the available tools, verify your work, and keep the final response concise."
 
-func codexCatalogPath() string {
+func codexHome() string {
 	if home := os.Getenv("CODEX_HOME"); home != "" {
-		return filepath.Join(home, "gateway-model-catalog.json")
+		return home
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".codex", "gateway-model-catalog.json")
+	return filepath.Join(home, ".codex")
 }
 
-func codexCatalogTemplatePath(path string) string {
-	return strings.TrimSuffix(path, ".json") + ".full.json"
+// resolveCodexCatalogTarget finds the Codex catalog path and reports whether
+// integration is active. It is active when config.toml sets model_catalog_json
+// or when the default $CODEX_HOME/models.json file already exists.
+func resolveCodexCatalogTarget(home string) (string, bool, error) {
+	if home == "" {
+		return "", false, nil
+	}
+	raw, configured, err := readCodexCatalogSetting(home)
+	if err != nil {
+		return "", false, err
+	}
+	if configured {
+		return resolveCodexConfigPath(home, raw), true, nil
+	}
+	path := filepath.Join(home, "models.json")
+	if _, err := os.Stat(path); err == nil {
+		return path, true, nil
+	} else if !os.IsNotExist(err) {
+		return "", false, err
+	}
+	return path, false, nil
+}
+
+func readCodexCatalogSetting(home string) (string, bool, error) {
+	raw, err := os.ReadFile(filepath.Join(home, "config.toml"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.HasPrefix(line, "[") {
+			break
+		}
+		key, value, ok := strings.Cut(line, "=")
+		if !ok || strings.TrimSpace(key) != "model_catalog_json" {
+			continue
+		}
+		value, err := parseTOMLString(strings.TrimSpace(value))
+		if err != nil {
+			return "", false, fmt.Errorf("codex config.toml model_catalog_json: %w", err)
+		}
+		if value == "" {
+			return "", false, fmt.Errorf("codex config.toml model_catalog_json is empty")
+		}
+		return value, true, nil
+	}
+	return "", false, nil
+}
+
+func parseTOMLString(raw string) (string, error) {
+	if raw == "" {
+		return "", fmt.Errorf("expected string")
+	}
+	switch raw[0] {
+	case '"':
+		for i := 1; i < len(raw); i++ {
+			if raw[i] == '\\' {
+				i++
+				continue
+			}
+			if raw[i] == '"' {
+				return strconv.Unquote(raw[:i+1])
+			}
+		}
+		return "", fmt.Errorf("unterminated string")
+	case '\'':
+		end := strings.IndexByte(raw[1:], '\'')
+		if end < 0 {
+			return "", fmt.Errorf("unterminated string")
+		}
+		return raw[1 : 1+end], nil
+	default:
+		return "", fmt.Errorf("expected quoted string")
+	}
+}
+
+func resolveCodexConfigPath(home, raw string) string {
+	if raw == "~" {
+		if userHome, err := os.UserHomeDir(); err == nil {
+			return userHome
+		}
+	}
+	if strings.HasPrefix(raw, "~/") || strings.HasPrefix(raw, "~\\") {
+		if userHome, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(userHome, raw[2:])
+		}
+	}
+	if filepath.IsAbs(raw) {
+		return filepath.Clean(raw)
+	}
+	return filepath.Join(home, raw)
+}
+
+func readCodexCatalogTemplate(path string) map[string]any {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var doc struct {
+		Models []map[string]any `json:"models"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil
+	}
+	for _, m := range doc.Models {
+		if hasCodexInstructions(m) {
+			return m
+		}
+	}
+	if len(doc.Models) > 0 {
+		return doc.Models[0]
+	}
+	return nil
+}
+
+func hasCodexInstructions(m map[string]any) bool {
+	if mm, ok := m["model_messages"].(map[string]any); ok {
+		if s, ok := mm["instructions_template"].(string); ok && s != "" {
+			return true
+		}
+	}
+	if s, ok := m["base_instructions"].(string); ok && s != "" {
+		return true
+	}
+	return false
+}
+
+func buildCodexCatalog(models []*registry.Model, template map[string]any) map[string]any {
+	ordered := append([]*registry.Model(nil), models...)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].PublicID() < ordered[j].PublicID() })
+	out := make([]map[string]any, 0, len(ordered))
+	for i, m := range ordered {
+		out = append(out, buildCodexModelInfo(m, i+1, template))
+	}
+	return map[string]any{"models": out}
+}
+
+func buildCodexModelInfo(m *registry.Model, priority int, template map[string]any) map[string]any {
+	entry := make(map[string]any, len(template)+16)
+	for k, v := range template {
+		entry[k] = v
+	}
+	for _, k := range []string{
+		"slug", "display_name", "description",
+		"default_reasoning_level", "supported_reasoning_levels",
+		"priority", "visibility", "supported_in_api",
+		"context_window", "max_context_window", "auto_compact_token_limit", "comp_hash",
+		"input_modalities", "support_verbosity", "default_verbosity",
+		"additional_speed_tiers", "service_tiers", "default_service_tier",
+		"available_access_programs", "model_specialty", "model_etag",
+		"availability_nux", "upgrade",
+	} {
+		delete(entry, k)
+	}
+	entry["slug"] = m.PublicID()
+	entry["display_name"] = m.PublicID()
+	entry["description"] = fmt.Sprintf("%s via Provider Gateway", m.ID)
+	entry["supported_reasoning_levels"] = codexReasoningLevels(m.ReasoningLevels)
+	if def := codexDefaultReasoningLevel(m.ReasoningLevels); def != "" {
+		entry["default_reasoning_level"] = def
+	}
+	entry["priority"] = priority
+	entry["visibility"] = "list"
+	entry["supported_in_api"] = true
+	entry["support_verbosity"] = false
+	if m.ContextWindow > 0 {
+		entry["context_window"] = m.ContextWindow
+		entry["max_context_window"] = m.ContextWindow
+	}
+	entry["input_modalities"] = codexInputModalities(m.Input)
+	if _, ok := entry["shell_type"]; !ok {
+		entry["shell_type"] = "shell_command"
+	}
+	if _, ok := entry["truncation_policy"]; !ok {
+		entry["truncation_policy"] = map[string]any{"mode": "tokens", "limit": 10000}
+	}
+	if _, ok := entry["supports_parallel_tool_calls"]; !ok {
+		entry["supports_parallel_tool_calls"] = true
+	}
+	if _, ok := entry["experimental_supported_tools"]; !ok || entry["experimental_supported_tools"] == nil {
+		entry["experimental_supported_tools"] = []any{}
+	}
+	if _, ok := entry["apply_patch_tool_type"]; !ok {
+		entry["apply_patch_tool_type"] = "freeform"
+	}
+	ensureCodexInstructions(entry)
+	return entry
+}
+
+func ensureCodexInstructions(entry map[string]any) {
+	if hasCodexInstructions(entry) {
+		return
+	}
+	if mm, ok := entry["model_messages"].(map[string]any); ok {
+		cloned := make(map[string]any, len(mm)+1)
+		for k, v := range mm {
+			cloned[k] = v
+		}
+		cloned["instructions_template"] = defaultCodexBaseInstructions
+		entry["model_messages"] = cloned
+		return
+	}
+	entry["base_instructions"] = defaultCodexBaseInstructions
+}
+
+func codexReasoningLevels(levels []string) []map[string]string {
+	out := make([]map[string]string, 0, len(levels))
+	seen := make(map[string]bool, len(levels))
+	for _, raw := range levels {
+		effort := strings.ToLower(strings.TrimSpace(raw))
+		if effort == "" || effort == "off" || seen[effort] {
+			continue
+		}
+		seen[effort] = true
+		out = append(out, map[string]string{
+			"effort":      effort,
+			"description": codexReasoningDescription(effort),
+		})
+	}
+	return out
+}
+
+func codexReasoningDescription(effort string) string {
+	switch effort {
+	case "minimal":
+		return "Minimal reasoning effort"
+	case "low":
+		return "Fast responses with lighter reasoning"
+	case "medium":
+		return "Balanced reasoning effort"
+	case "high":
+		return "Extended reasoning effort"
+	case "xhigh":
+		return "Extra high reasoning effort"
+	case "max":
+		return "Maximum reasoning effort"
+	default:
+		return effort + " reasoning effort"
+	}
+}
+
+func codexDefaultReasoningLevel(levels []string) string {
+	valid := make(map[string]bool, len(levels))
+	first := ""
+	for _, raw := range levels {
+		effort := strings.ToLower(strings.TrimSpace(raw))
+		if effort == "" || effort == "off" {
+			continue
+		}
+		if first == "" {
+			first = effort
+		}
+		valid[effort] = true
+	}
+	for _, preferred := range []string{"high", "medium", "low", "xhigh", "max", "minimal"} {
+		if valid[preferred] {
+			return preferred
+		}
+	}
+	return first
+}
+
+func codexInputModalities(input []string) []string {
+	out := make([]string, 0, len(input))
+	seen := make(map[string]bool, len(input))
+	for _, raw := range input {
+		modality := strings.ToLower(strings.TrimSpace(raw))
+		switch modality {
+		case "text", "image", "audio":
+			if !seen[modality] {
+				seen[modality] = true
+				out = append(out, modality)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return []string{"text"}
+	}
+	return out
 }
 
 func writeCodexCatalog(path string, data []byte) error {
@@ -36,64 +321,14 @@ func writeCodexCatalog(path string, data []byte) error {
 	return replaceFile(path, data, mode)
 }
 
-// syncCodexCatalogFile filters the full Codex model catalog down to enabled
-// public model ids. When no catalog exists, it is a no-op.
-func syncCodexCatalogFile(path string, enabledIDs []string) (int, error) {
-	if path == "" {
+// syncCodexCatalogFile writes a Codex-native model catalog for the enabled
+// gateway models, reusing the instruction template from an existing catalog.
+func syncCodexCatalogFile(path string, models []*registry.Model) (int, error) {
+	if path == "" || len(models) == 0 {
 		return 0, nil
 	}
-	if _, err := os.Stat(path); err != nil {
-		if os.IsNotExist(err) {
-			return 0, nil
-		}
-		return 0, err
-	}
-	templatePath := codexCatalogTemplatePath(path)
-	if _, err := os.Stat(templatePath); err != nil {
-		if !os.IsNotExist(err) {
-			return 0, err
-		}
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return 0, err
-		}
-		if err := writeCodexCatalog(templatePath, raw); err != nil {
-			return 0, err
-		}
-	}
-	raw, err := os.ReadFile(templatePath)
-	if err != nil {
-		return 0, err
-	}
-	var doc map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return 0, fmt.Errorf("decode codex model catalog: %w", err)
-	}
-	var models []json.RawMessage
-	if err := json.Unmarshal(doc["models"], &models); err != nil {
-		return 0, fmt.Errorf("decode codex model catalog models: %w", err)
-	}
-	allowed := make(map[string]bool, len(enabledIDs))
-	for _, id := range enabledIDs {
-		allowed[id] = true
-	}
-	kept := make([]json.RawMessage, 0, len(allowed))
-	seen := make(map[string]bool, len(allowed))
-	for _, m := range models {
-		var meta codexCatalogModel
-		if err := json.Unmarshal(m, &meta); err != nil {
-			return 0, fmt.Errorf("decode codex model catalog entry: %w", err)
-		}
-		if allowed[meta.Slug] && !seen[meta.Slug] {
-			kept = append(kept, m)
-			seen[meta.Slug] = true
-		}
-	}
-	modelsJSON, err := json.Marshal(kept)
-	if err != nil {
-		return 0, err
-	}
-	doc["models"] = modelsJSON
+	template := readCodexCatalogTemplate(path)
+	doc := buildCodexCatalog(models, template)
 	out, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return 0, err
@@ -105,15 +340,21 @@ func syncCodexCatalogFile(path string, enabledIDs []string) (int, error) {
 			return 0, err
 		}
 	}
-	return len(kept), nil
+	return len(models), nil
 }
 
 func (a *App) syncCodexCatalogLocked() {
-	ids := make([]string, 0)
-	for _, m := range a.reg.Models() {
-		ids = append(ids, m.PublicID())
+	path, active, err := resolveCodexCatalogTarget(codexHome())
+	if err != nil {
+		a.codexCatalogErr = err.Error()
+		return
 	}
-	n, err := syncCodexCatalogFile(codexCatalogPath(), ids)
+	if !active {
+		a.codexCatalogCount = 0
+		a.codexCatalogErr = ""
+		return
+	}
+	n, err := syncCodexCatalogFile(path, a.reg.Models())
 	if err != nil {
 		a.codexCatalogErr = err.Error()
 		return
