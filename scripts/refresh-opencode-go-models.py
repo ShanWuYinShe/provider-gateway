@@ -3,7 +3,8 @@
 
 背景：OpenCode Go 的模型目录没有可公开拉取的完整元数据端点（上下文窗口、
 最大输出等），当前目录数据来源于 pi-ai 内置目录 opencode-go.json
-（生成时版本 pi-ai@1.9.0）。上游新增/下线模型时按以下流程刷新：
+（当前快照 pi-ai@1.10.0，同时提取 thinkingLevelMap 推导支持的思考等级）。
+上游新增/下线模型时按以下流程刷新：
 
 1. 准备新版 pi-ai 的 opencode-go.json（本机安装 pi-ai 的包内目录文件）；
 2. 先校验当前生成文件是否一致：python3 scripts/refresh-opencode-go-models.py --source <path> --check
@@ -52,12 +53,42 @@ def load_entries(data):
     if isinstance(data, dict):
         if isinstance(data.get("models"), list):
             return data["models"]
-        return [v for v in data.values() if isinstance(v, dict)]
+        # pi-ai 1.10 的数据按 api 分组：{api: {key: entry}}；同时兼容直接的 entry 列表。
+        out = []
+        for v in data.values():
+            if not isinstance(v, dict):
+                continue
+            if "id" in v:
+                out.append(v)
+            else:
+                out.extend(x for x in v.values() if isinstance(x, dict))
+        return out
     raise SystemExit("source JSON 顶层必须是数组或对象")
 
 
 def go_str(value):
     return json.dumps(str(value), ensure_ascii=False)
+
+
+# 非 off 的可选思考等级与 pi-ai 的 supported thinking levels 判定一致：
+# 缺席的低档位默认支持；null 表示不支持；xhigh/max 只有显式映射为字符串时才支持。
+THINKING_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"]
+
+
+def reasoning_levels(entry):
+    if not entry.get("reasoning", False):
+        return []
+    level_map = entry.get("thinkingLevelMap")
+    if not isinstance(level_map, dict):
+        level_map = {}
+    out = []
+    for level in THINKING_LEVELS:
+        if level in level_map:
+            if level_map[level] is not None:
+                out.append(level)
+        elif level not in ("xhigh", "max"):
+            out.append(level)
+    return out
 
 
 def normalize(entry):
@@ -85,6 +116,7 @@ def normalize(entry):
         "max_tokens": int(entry.get("maxTokens") or entry.get("max_tokens") or entry.get("maxOutputTokens") or 0),
         "input": [str(x) for x in inputs],
         "reasoning": bool(entry.get("reasoning", False)),
+        "reasoning_levels": reasoning_levels(entry),
     }
 
 
@@ -92,11 +124,9 @@ def generate(models, source_label):
     lines = [
         "package providers",
         "",
-        "// 本文件由 scripts/refresh-opencode-go-models.py 根据 pi-ai 内置目录生成",
-        f"// （来源：{source_label}；提取 id/api/contextWindow/maxTokens/input/reasoning）。",
+        f"// 本文件由 {source_label} 内置目录 opencode-go.json 生成（脚本提取 id/api/baseUrl/contextWindow/maxTokens/input/reasoning/reasoningLevels）。",
         "// google-generative-ai 原生模型改走网关 openai 入口（官方文档：每个文本模型也可经其他 API 调用，网关负责转换）。",
-        "// typesafe-system-one 分类模型与图片/embedding 模型不在聊天目录内，未收录。",
-        "// 重新生成：python3 scripts/refresh-opencode-go-models.py --source <opencode-go.json 路径>",
+        "// typesafe-system-one 分类模型与图片模型不在聊天目录内，未收录。",
         "",
         'import "providergateway/internal/registry"',
         "",
@@ -107,7 +137,7 @@ def generate(models, source_label):
     for m in models:
         inputs = ", ".join(go_str(x) for x in m["input"])
         reasoning = "true" if m["reasoning"] else "false"
-        lines.append(
+        entry = (
             "\t\t{Provider: providerName, ID: "
             + go_str(m["id"])
             + ", Format: "
@@ -122,8 +152,12 @@ def generate(models, source_label):
             + inputs
             + "}, Reasoning: "
             + reasoning
-            + "},"
         )
+        if m["reasoning_levels"]:
+            levels = ", ".join(go_str(x) for x in m["reasoning_levels"])
+            entry += ", ReasoningLevels: []string{" + levels + "}"
+        entry += "},"
+        lines.append(entry)
     lines.append("\t}")
     lines.append("}")
     lines.append("")
@@ -166,6 +200,7 @@ def main():
             raise SystemExit(f"重复模型 id: {model['id']}")
         seen.add(model["id"])
         models.append(model)
+    models.sort(key=lambda m: m["id"])
     if not models:
         raise SystemExit("没有可生成的模型，拒绝写出空目录")
 
@@ -175,7 +210,7 @@ def main():
         current = output.read_text(encoding="utf-8") if output.exists() else ""
         if current and args.source_label == parser.get_default("source_label"):
             # 未显式传 --source-label 时，复用现有文件头部的来源标注再比对，避免仅标注不同误报。
-            matched = re.search(r"（来源：(.+?)；提取", current)
+            matched = re.search(r"本文件由 (.+?) 内置目录", current)
             if matched and matched.group(1) != args.source_label:
                 text = gofmt(generate(models, matched.group(1)))
         if current != text:

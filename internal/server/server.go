@@ -120,9 +120,26 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	}
 	data := make([]any, 0, len(models))
 	for _, m := range models {
-		data = append(data, map[string]any{"id": m.PublicID(), "object": "model", "created": 1700000000, "owned_by": m.Provider})
+		data = append(data, modelObject(m))
 	}
 	writeJSON(w, 200, map[string]any{"object": "list", "data": data})
+}
+
+// modelObject 是 OpenAI 兼容 /v1/models 的模型条目；supported_reasoning_levels
+// 列出该模型可声明的思考等级（不含 off；无思考能力时为 []）。
+func modelObject(m *registry.Model) map[string]any {
+	levels := m.ReasoningLevels
+	if levels == nil {
+		levels = []string{}
+	}
+	return map[string]any{
+		"id":                         m.PublicID(),
+		"object":                     "model",
+		"created":                    1700000000,
+		"owned_by":                   m.Provider,
+		"reasoning":                  m.Reasoning,
+		"supported_reasoning_levels": levels,
+	}
 }
 
 func (s *Server) handleModel(w http.ResponseWriter, r *http.Request) {
@@ -136,7 +153,7 @@ func (s *Server) handleModel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"id": m.PublicID(), "type": "model", "display_name": m.PublicID(), "created_at": "2024-01-01T00:00:00Z"})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"id": m.PublicID(), "object": "model", "created": 1700000000, "owned_by": m.Provider})
+	writeJSON(w, 200, modelObject(m))
 }
 
 func (s *Server) handleCompletion(inbound registry.Format) http.HandlerFunc {

@@ -461,6 +461,59 @@ func TestDirectForwardWhenUpstreamSupportsInbound(t *testing.T) {
 	fake.mu.Unlock()
 }
 
+func TestModelsEndpointIncludesReasoningLevels(t *testing.T) {
+	gw, _ := setupServer(t, "")
+	resp, err := http.Get(gw.URL + "/v1/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var doc struct {
+		Data []map[string]any `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, m := range doc.Data {
+		if m["id"] != "deepseek/deepseek-flash" {
+			continue
+		}
+		found = true
+		if m["reasoning"] != true {
+			t.Fatalf("reasoning = %v, want true", m["reasoning"])
+		}
+		levels, ok := m["supported_reasoning_levels"].([]any)
+		if !ok || len(levels) != 3 || levels[0] != "low" || levels[1] != "high" || levels[2] != "max" {
+			t.Fatalf("supported_reasoning_levels = %#v, want [low high max]", m["supported_reasoning_levels"])
+		}
+	}
+	if !found {
+		t.Fatal("deepseek/deepseek-flash missing from /v1/models")
+	}
+
+	single, err := http.Get(gw.URL + "/v1/models/deepseek/deepseek-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer single.Body.Close()
+	var one map[string]any
+	if err := json.NewDecoder(single.Body).Decode(&one); err != nil {
+		t.Fatal(err)
+	}
+	if levels, ok := one["supported_reasoning_levels"].([]any); !ok || len(levels) != 3 {
+		t.Fatalf("single model supported_reasoning_levels = %#v", one["supported_reasoning_levels"])
+	}
+
+	obj := modelObject(&registry.Model{Provider: "acme", ID: "plain"})
+	if levels, ok := obj["supported_reasoning_levels"].([]string); !ok || len(levels) != 0 {
+		t.Fatalf("non-reasoning model levels = %#v, want empty slice", obj["supported_reasoning_levels"])
+	}
+	if obj["reasoning"] != false {
+		t.Fatalf("non-reasoning model reasoning = %v", obj["reasoning"])
+	}
+}
+
 func TestPassthroughModelNameRewritten(t *testing.T) {
 	gw, _ := setupServer(t, "", nil)
 	code, body := doPost(t, gw.URL+"/v1/chat/completions", `{"model":"deepseek/deepseek-flash","messages":[{"role":"user","content":"hi"}]}`, nil)
