@@ -9,6 +9,9 @@ const MODEL_PAGE = 60;
 let activeProvider = "";
 let onlyEnabled = false;
 let endpointEditingName = null;
+let activeView = "providers";
+const exportPaths = {};
+const exportResults = {};
 try {
   activeProvider = localStorage.getItem("providerGateway.activeProvider") || "";
   onlyEnabled = localStorage.getItem("providerGateway.onlyEnabled") === "1";
@@ -23,7 +26,8 @@ const ICON_PATHS = {
   alert: '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
   info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
   layers: '<path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/>',
-  check: '<path d="M20 6 9 17l-5-5"/>'
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  download: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>'
 };
 function icon(name, size) {
   const path = ICON_PATHS[name] || "";
@@ -237,7 +241,7 @@ function providerCard(p) {
 function providerTab(p, index) {
   const all = p.models || [];
   const enabled = enabledCountOf(p);
-  const selected = p.name === activeProvider;
+  const selected = p.name === activeProvider && activeView === "providers";
   const type = providerTypeLabel(p);
   const label = p.name + "，" + (p.enabled ? "已启用" : "已停用") + "，已启用 " + enabled + " / 共 " + all.length + " 个模型";
   return '<button type="button" role="tab" id="provider-tab-' + index + '" class="provider-tab' + (selected ? ' is-active' : '') + (p.enabled ? '' : ' is-off') + '" aria-selected="' + (selected ? 'true' : 'false') + '" aria-controls="providerPanel" tabindex="' + (selected ? '0' : '-1') + '" data-action="select-provider" data-provider="' + esc(p.name) + '" aria-label="' + esc(label) + '" title="' + esc(label) + '">' +
@@ -249,6 +253,7 @@ function providerTab(p, index) {
 function selectProvider(name) {
   const st = stateCache;
   if (!st || !(st.providers || []).some((p) => p.name === name)) return;
+  activeView = "providers";
   activeProvider = name;
   searchText = providerSearchText[name] || "";
   const searchInput = document.getElementById("searchInput");
@@ -285,9 +290,94 @@ function updateFilterActions(p) {
     '<button class="btn btn-small" data-action="enable-filtered" data-provider="' + esc(p.name) + '" aria-label="启用 ' + esc(p.name) + ' 的 ' + matches.length + ' 个筛选结果" title="只新增启用当前搜索匹配的模型，不影响其它已启用模型"' + (allMatchedEnabled ? " disabled" : "") + '>启用筛选结果</button>' +
     '<button class="btn btn-small" data-action="only-filtered" data-provider="' + esc(p.name) + '" aria-label="只启用 ' + esc(p.name) + ' 的 ' + matches.length + ' 个筛选结果，停用该渠道其它模型" title="停用该渠道其它模型，只保留当前搜索匹配的模型"' + (onlyDisabled ? " disabled" : "") + '>只启用筛选结果</button>';
 }
+function fmtBytes(n) {
+  if (!n) return "0 B";
+  if (n >= 1048576) return (n / 1048576).toFixed(2) + " MB";
+  if (n >= 1024) return (n / 1024).toFixed(1) + " KB";
+  return n + " B";
+}
+function harnessCard(h) {
+  const id = h.id;
+  const pathValue = Object.prototype.hasOwnProperty.call(exportPaths, id) ? exportPaths[id] : (h.defaultPath || "");
+  const result = exportResults[id];
+  const count = h.modelCount || 0;
+  const disabled = count === 0;
+  const resultHtml = result
+    ? '<div class="export-result ' + (result.ok ? 'is-ok' : 'is-error') + '" role="' + (result.ok ? 'status' : 'alert') + '">' + icon(result.ok ? 'check' : 'alert', 14) + '<span>' + esc(result.msg) + '</span></div>'
+    : '';
+  return '<article class="card harness-card" data-harness="' + esc(id) + '" aria-labelledby="harness-title-' + esc(id) + '">' +
+    '<div class="harness-card-head">' +
+      '<div class="harness-icon" aria-hidden="true">' + icon("download", 18) + '</div>' +
+      '<div class="harness-identity">' +
+        '<div class="harness-title-row">' +
+          '<h2 id="harness-title-' + esc(id) + '">' + esc(h.name || id) + '</h2>' +
+          '<span class="chip chip-info">' + esc(h.format || '') + '</span>' +
+          '<span class="chip ' + (count ? 'chip-accent' : 'chip-muted') + '">已启用 ' + count + ' 个模型</span>' +
+        '</div>' +
+        '<div class="harness-file">' + esc(h.fileName || '') + '</div>' +
+      '</div>' +
+    '</div>' +
+    '<div class="harness-body">' +
+      '<p class="harness-desc">' + esc(h.description || '') + '</p>' +
+      '<label class="harness-field" for="harness-path-' + esc(id) + '"><span>导出路径</span>' +
+        '<input id="harness-path-' + esc(id) + '" type="text" spellcheck="false" autocomplete="off" data-harness-path="' + esc(id) + '" value="' + esc(pathValue) + '" placeholder="' + esc(h.defaultPath || '') + '" />' +
+      '</label>' +
+      '<p class="harness-hint">' + icon("info", 13) + '<span>' + esc(h.hint || '') + '</span></p>' +
+      '<div class="harness-actions">' +
+        '<button type="button" class="btn btn-primary" data-action="export-harness" data-harness="' + esc(id) + '"' + (disabled ? ' disabled' : '') + '>' + icon("download", 14) + '<span>' + (disabled ? '没有已启用的模型' : '导出文件') + '</span></button>' +
+      '</div>' +
+      '<div class="export-result-slot" aria-live="polite">' + resultHtml + '</div>' +
+    '</div>' +
+  '</article>';
+}
+function renderHarnesses(st) {
+  const harnesses = st.harnesses || [];
+  const count = st.enabledCount || 0;
+  const summary = document.getElementById("exportEnabledSummary");
+  if (summary) summary.textContent = "已启用 " + count + " 个模型";
+  const sidebarCount = document.getElementById("exportEnabledCount");
+  if (sidebarCount) sidebarCount.textContent = String(count);
+  const cards = document.getElementById("harnessCards");
+  if (!cards) return;
+  if (!harnesses.length) {
+    cards.innerHTML = '<div class="empty empty-card"><div class="empty-icon">' + icon("download", 18) + '</div><div class="empty-title">暂无可导出的 harness</div><div class="empty-sub">后端注册导出器后会显示在这里。</div></div>';
+    return;
+  }
+  cards.innerHTML = harnesses.map(harnessCard).join("");
+}
+function applyViewVisibility() {
+  const isExports = activeView === "exports";
+  const providersEl = document.getElementById("providersEl");
+  const exportsEl = document.getElementById("harnessExports");
+  if (providersEl) providersEl.classList.toggle("hidden", isExports);
+  if (exportsEl) exportsEl.classList.toggle("hidden", !isExports);
+  const btn = document.getElementById("btnOpenExports");
+  if (btn) {
+    btn.classList.toggle("is-active", isExports);
+    if (isExports) btn.setAttribute("aria-current", "page");
+    else btn.removeAttribute("aria-current");
+  }
+}
+async function exportHarness(id, button) {
+  const card = button.closest(".harness-card");
+  const input = card ? card.querySelector("[data-harness-path]") : null;
+  const path = input ? input.value.trim() : "";
+  if (input) exportPaths[id] = input.value;
+  if (button) button.disabled = true;
+  try {
+    const res = await api().ExportHarness(id, path);
+    exportPaths[id] = res.path || path;
+    exportResults[id] = { ok: true, msg: "已导出 " + res.modelCount + " 个模型（" + fmtBytes(res.bytes) + "）→ " + res.path };
+  } catch (e) {
+    exportResults[id] = { ok: false, msg: "导出失败: " + (e && e.message ? e.message : e) };
+  }
+  await refresh();
+}
 function render(st) {
   if (!st) return;
   const providers = st.providers || [];
+  applyViewVisibility();
+  renderHarnesses(st);
   document.getElementById("statsText").textContent = providers.length + " 个渠道 · 已启用 " + st.enabledCount + " / " + st.totalCount + " 个模型";
   const providerCountText = document.getElementById("providerCountText");
   if (providerCountText) providerCountText.textContent = "共 " + providers.length + " 个";
@@ -453,6 +543,7 @@ async function submitEndpointForm(ev) {
     if (editing) await api().UpdateCustomEndpoint(editing, input);
     else await api().AddCustomEndpoint(name, input);
     closeEndpointDialog();
+    activeView = "providers";
     activeProvider = editing || name;
     try { localStorage.setItem("providerGateway.activeProvider", activeProvider); } catch (e) {}
     providerSearchText[activeProvider] = "";
@@ -589,6 +680,31 @@ function bindEvents() {
   bindEndpointDialog();
   const root = document.getElementById("providersEl");
   const tabsEl = document.getElementById("providerTabs");
+  const btnExports = document.getElementById("btnOpenExports");
+  if (btnExports) btnExports.addEventListener("click", () => {
+    activeView = "exports";
+    render(stateCache);
+    const section = document.getElementById("harnessExports");
+    if (section) section.scrollTop = 0;
+  });
+  const harnessRoot = document.getElementById("harnessExports");
+  if (harnessRoot) {
+    harnessRoot.addEventListener("input", (ev) => {
+      const el = ev.target.closest("[data-harness-path]");
+      if (!el) return;
+      const id = el.getAttribute("data-harness-path");
+      exportPaths[id] = el.value;
+      delete exportResults[id];
+      const card = el.closest(".harness-card");
+      const slot = card ? card.querySelector(".export-result-slot") : null;
+      if (slot) slot.innerHTML = "";
+    });
+    harnessRoot.addEventListener("click", (ev) => {
+      const el = ev.target.closest("[data-action]");
+      if (!el) return;
+      if (el.getAttribute("data-action") === "export-harness") exportHarness(el.getAttribute("data-harness"), el);
+    });
+  }
   root.addEventListener("change", (ev) => {
     const el = ev.target;
     const action = el.getAttribute("data-action");
@@ -654,7 +770,7 @@ function bindEvents() {
   setInterval(() => {
     const active = document.activeElement;
     if (active && active.tagName === "INPUT" && (active.type === "text" || active.type === "password")) return;
-    if (active && active.closest && active.closest("#providersEl")) return;
+    if (active && active.closest && (active.closest("#providersEl") || active.closest("#harnessExports"))) return;
     const dialog = document.getElementById("endpointDialog");
     if (dialog && dialog.open) return;
     refresh();

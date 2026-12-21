@@ -38,6 +38,10 @@ func (a *App) shutdown(ctx context.Context) {
 
 func (a *App) GetState() desktopapp.State { return a.core.GetState() }
 
+func (a *App) ExportHarness(id, path string) (desktopapp.HarnessExportResult, error) {
+	return a.core.ExportHarness(id, path)
+}
+
 func (a *App) SetListen(addr string) error { return a.core.SetListen(addr) }
 
 func (a *App) SetGatewayAPIKey(key string) error { return a.core.SetGatewayAPIKey(key) }

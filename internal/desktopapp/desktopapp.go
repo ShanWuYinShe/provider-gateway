@@ -122,18 +122,19 @@ func canonicalProtocolNames(in []string) []string {
 }
 
 type State struct {
-	Listen            string         `json:"listen"`
-	DisplayBase       string         `json:"displayBase"`
-	ApiBase           string         `json:"apiBase"`
-	GatewayKeySet     bool           `json:"gatewayKeySet"`
-	Running           bool           `json:"running"`
-	ServeErr          string         `json:"serveErr"`
-	ConfigPath        string         `json:"configPath"`
-	EnabledCount      int            `json:"enabledCount"`
-	TotalCount        int            `json:"totalCount"`
-	CodexCatalogCount int            `json:"codexCatalogCount"`
-	CodexCatalogErr   string         `json:"codexCatalogErr,omitempty"`
-	Providers         []ProviderView `json:"providers"`
+	Listen            string              `json:"listen"`
+	DisplayBase       string              `json:"displayBase"`
+	ApiBase           string              `json:"apiBase"`
+	GatewayKeySet     bool                `json:"gatewayKeySet"`
+	Running           bool                `json:"running"`
+	ServeErr          string              `json:"serveErr"`
+	ConfigPath        string              `json:"configPath"`
+	EnabledCount      int                 `json:"enabledCount"`
+	TotalCount        int                 `json:"totalCount"`
+	CodexCatalogCount int                 `json:"codexCatalogCount"`
+	CodexCatalogErr   string              `json:"codexCatalogErr,omitempty"`
+	Harnesses         []HarnessExportView `json:"harnesses"`
+	Providers         []ProviderView      `json:"providers"`
 }
 
 func providerOrder(names []string) []string {
@@ -221,6 +222,7 @@ func (a *App) GetState() State {
 		}
 		st.Providers = append(st.Providers, pv)
 	}
+	st.Harnesses = a.harnessExportViewsLocked()
 	return st
 }
 
