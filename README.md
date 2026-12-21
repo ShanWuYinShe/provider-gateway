@@ -290,6 +290,19 @@ Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原
 
 模型列表过长时，在桌面 App 的模型工具栏中搜索（空格分隔多个关键字）、勾选「只显示已启用」筛出当前渠道已启用的模型，再点「启用筛选结果」或「只启用筛选结果」批量处理搜索匹配结果。
 
+### Harness 导出（桌面 App）
+
+左侧栏的「Harness 导出」入口打开专门页面，按当前**已启用**的模型为不同 harness 生成文件。每张卡片显示格式、启用模型数、可编辑的导出路径与说明；点击「导出文件」后写入目标路径，并在卡片内显示模型数、文件大小与结果路径。只有已启用的模型会被导出。后续新增 harness 只需在后端导出器注册表 `harnessExporters` 中追加实现，页面会自动生成对应卡片。
+
+- **Codex**：导出原生 `models.json`（`{ "models": [ModelInfo...] }`）。默认路径取 Codex 的 `model_catalog_json` 配置，未配置时为 `$CODEX_HOME/models.json`（默认 `~/.codex/models.json`）；若目标文件已有指令模板会复用。Codex 在启动时读取该目录，导出后需要重启 Codex。桌面 App 同时保留模型启停后的自动同步（见上）。
+- **DeepSeek Harness (DSH)**：导出 pi-ai provider 补丁 YAML，注册自定义路由 `provider-gateway`（`api: openai-completions`，`baseURL` 为当前统一 API 地址）。模型 id 使用网关全名 `provider/model`，包含上下文窗口、输出上限、输入模态与 `reasoningEfforts`（省略 `off` 与不支持的档位）。默认路径为 `$DSH_HOME/provider-gateway.patch.yml`（默认 `~/.dsh/provider-gateway.patch.yml`）。用以下方式加载：
+
+  ```bash
+  dsh --profile web --patch ~/.dsh/provider-gateway.patch.yml
+  ```
+
+  也可把导出文件中的 `- insert` 条目并入 `$DSH_HOME/cordis.patch.yml` 或 profile 的 `cordis.patch.yml`。网关设置了 `apiKey` 时导出内容带 `apiKeyEnv: PROVIDER_GATEWAY_API_KEY`（不包含密钥本身），在 DSH 侧为该 provider 提供对应凭据/环境变量。通过 `--patch` 加载时 DSH 在启动阶段读取，模型变化后重新导出并重启 DSH；修改 profile 目录中的补丁时 DSH 在下次请求读取变更。
+
 ### 其他 OpenAI 兼容客户端（Cline / Continue / Aider / SDK）
 
 - base URL：`http://127.0.0.1:11435/v1`
@@ -323,7 +336,7 @@ Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原
 
 ## 桌面版（Wails）
 
-`desktop/` 下是 Wails v2 桌面应用（与命令行版共用同一套核心：配置、注册表、三家适配、翻译与 HTTP 服务）。左侧栏是渠道导航与网关设置：每个渠道显示启用状态与「已启用/总数」计数，底部有醒目的「添加自定义端点」入口，网关监听地址、网关密钥与启停按钮也在此处或顶部状态栏；右侧是渠道卡片与模型工作区：模型工具栏提供独立搜索（空格分词 AND 匹配）与「只显示已启用」筛选开关，可逐个勾选模型，也可对搜索匹配结果「启用筛选结果」或「只启用筛选结果」，渠道卡片支持整渠道启停、编辑/删除自定义端点、修改上游密钥、刷新 WorkBuddy 目录并检查桌面登录态；每个模型行可一键复制模型名（填到 harness 的 model 配置即可，顶部显示并支持复制统一 API URL）。所有改动自动写入配置文件（默认 `~/.provider-gateway/config.json`，与命令行版 `-config` 可指同一文件）。
+`desktop/` 下是 Wails v2 桌面应用（与命令行版共用同一套核心：配置、注册表、三家适配、翻译与 HTTP 服务）。左侧栏是渠道导航、Harness 导出入口与网关设置：每个渠道显示启用状态与「已启用/总数」计数，底部有醒目的「添加自定义端点」入口，网关监听地址、网关密钥与启停按钮也在此处或顶部状态栏；右侧是渠道卡片、模型工作区与专门的 Harness 导出页：模型工具栏提供独立搜索（空格分词 AND 匹配）与「只显示已启用」筛选开关，可逐个勾选模型，也可对搜索匹配结果「启用筛选结果」或「只启用筛选结果」，渠道卡片支持整渠道启停、编辑/删除自定义端点、修改上游密钥、刷新 WorkBuddy 目录并检查桌面登录态；每个模型行可一键复制模型名（填到 harness 的 model 配置即可，顶部显示并支持复制统一 API URL）；Harness 导出页按启用模型生成 Codex `models.json` 与 DSH YAML 补丁。所有改动自动写入配置文件（默认 `~/.provider-gateway/config.json`，与命令行版 `-config` 可指同一文件）。
 
 关闭主窗口时应用只隐藏到系统托盘（Windows 通知区域、macOS 菜单栏、Linux StatusNotifierItem / AppIndicator 区域），网关继续在后台运行；托盘菜单提供「显示主窗口」「启动网关」「停止网关」与「退出」，只有「退出」（或系统应用菜单的退出）会真正停止网关并结束进程。Linux 托盘通过 D-Bus StatusNotifierItem 实现（`fyne.io/systray`，无需编译期安装 `libayatana-appindicator`），桌面环境需提供 StatusNotifierItem 宿主（KDE Plasma 自带；Ubuntu/GNOME 需启用 AppIndicator 扩展等）。
 

@@ -115,6 +115,52 @@ export namespace desktopapp {
 		    return a;
 		}
 	}
+	export class HarnessExportResult {
+	    id: string;
+	    name: string;
+	    path: string;
+	    modelCount: number;
+	    bytes: number;
+
+	    static createFrom(source: any = {}) {
+	        return new HarnessExportResult(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.path = source["path"];
+	        this.modelCount = source["modelCount"];
+	        this.bytes = source["bytes"];
+	    }
+	}
+	export class HarnessExportView {
+	    id: string;
+	    name: string;
+	    description: string;
+	    format: string;
+	    fileName: string;
+	    defaultPath: string;
+	    hint: string;
+	    modelCount: number;
+
+	    static createFrom(source: any = {}) {
+	        return new HarnessExportView(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.description = source["description"];
+	        this.format = source["format"];
+	        this.fileName = source["fileName"];
+	        this.defaultPath = source["defaultPath"];
+	        this.hint = source["hint"];
+	        this.modelCount = source["modelCount"];
+	    }
+	}
 	export class ModelView {
 	    id: string;
 	    publicId: string;
@@ -197,6 +243,7 @@ export namespace desktopapp {
 	    totalCount: number;
 	    codexCatalogCount: number;
 	    codexCatalogErr?: string;
+	    harnesses: HarnessExportView[];
 	    providers: ProviderView[];
 
 	    static createFrom(source: any = {}) {
@@ -216,6 +263,7 @@ export namespace desktopapp {
 	        this.totalCount = source["totalCount"];
 	        this.codexCatalogCount = source["codexCatalogCount"];
 	        this.codexCatalogErr = source["codexCatalogErr"];
+	        this.harnesses = this.convertValues(source["harnesses"], HarnessExportView);
 	        this.providers = this.convertValues(source["providers"], ProviderView);
 	    }
 
@@ -239,4 +287,3 @@ export namespace desktopapp {
 	}
 
 }
-

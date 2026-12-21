@@ -238,7 +238,19 @@ func ensureCodexInstructions(entry map[string]any) {
 }
 
 func codexReasoningLevels(levels []string) []map[string]string {
-	out := make([]map[string]string, 0, len(levels))
+	normalized := normalizedReasoningLevels(levels)
+	out := make([]map[string]string, 0, len(normalized))
+	for _, effort := range normalized {
+		out = append(out, map[string]string{
+			"effort":      effort,
+			"description": codexReasoningDescription(effort),
+		})
+	}
+	return out
+}
+
+func normalizedReasoningLevels(levels []string) []string {
+	out := make([]string, 0, len(levels))
 	seen := make(map[string]bool, len(levels))
 	for _, raw := range levels {
 		effort := strings.ToLower(strings.TrimSpace(raw))
@@ -246,10 +258,7 @@ func codexReasoningLevels(levels []string) []map[string]string {
 			continue
 		}
 		seen[effort] = true
-		out = append(out, map[string]string{
-			"effort":      effort,
-			"description": codexReasoningDescription(effort),
-		})
+		out = append(out, effort)
 	}
 	return out
 }
@@ -274,16 +283,12 @@ func codexReasoningDescription(effort string) string {
 }
 
 func codexDefaultReasoningLevel(levels []string) string {
-	valid := make(map[string]bool, len(levels))
-	first := ""
-	for _, raw := range levels {
-		effort := strings.ToLower(strings.TrimSpace(raw))
-		if effort == "" || effort == "off" {
-			continue
-		}
-		if first == "" {
-			first = effort
-		}
+	normalized := normalizedReasoningLevels(levels)
+	if len(normalized) == 0 {
+		return ""
+	}
+	valid := make(map[string]bool, len(normalized))
+	for _, effort := range normalized {
 		valid[effort] = true
 	}
 	for _, preferred := range []string{"high", "medium", "low", "xhigh", "max", "minimal"} {
@@ -291,7 +296,7 @@ func codexDefaultReasoningLevel(levels []string) string {
 			return preferred
 		}
 	}
-	return first
+	return normalized[0]
 }
 
 func codexInputModalities(input []string) []string {
@@ -321,19 +326,29 @@ func writeCodexCatalog(path string, data []byte) error {
 	return replaceFile(path, data, mode)
 }
 
+func renderCodexCatalog(models []*registry.Model, templatePath string) ([]byte, error) {
+	if len(models) == 0 {
+		return nil, fmt.Errorf("没有已启用的模型可导出")
+	}
+	template := readCodexCatalogTemplate(templatePath)
+	doc := buildCodexCatalog(models, template)
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(out, '\n'), nil
+}
+
 // syncCodexCatalogFile writes a Codex-native model catalog for the enabled
 // gateway models, reusing the instruction template from an existing catalog.
 func syncCodexCatalogFile(path string, models []*registry.Model) (int, error) {
 	if path == "" || len(models) == 0 {
 		return 0, nil
 	}
-	template := readCodexCatalogTemplate(path)
-	doc := buildCodexCatalog(models, template)
-	out, err := json.MarshalIndent(doc, "", "  ")
+	out, err := renderCodexCatalog(models, path)
 	if err != nil {
 		return 0, err
 	}
-	out = append(out, '\n')
 	old, _ := os.ReadFile(path)
 	if !bytes.Equal(old, out) {
 		if err := writeCodexCatalog(path, out); err != nil {

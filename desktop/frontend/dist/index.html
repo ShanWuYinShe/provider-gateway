@@ -36,6 +36,20 @@
       </button>
     </div>
 
+    <div class="sidebar-block export-block">
+      <div class="section-head"><span class="section-title">导出</span></div>
+      <button id="btnOpenExports" type="button" class="sidebar-nav-btn" aria-label="打开 Harness 模型文件导出">
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        </span>
+        <span class="add-text">
+          <span class="add-title">Harness 导出</span>
+          <span class="add-sub">Codex · DSH 模型文件</span>
+        </span>
+        <span id="exportEnabledCount" class="nav-count" title="当前已启用模型数">0</span>
+      </button>
+    </div>
+
     <div class="sidebar-block settings-block">
       <div class="section-head"><span class="section-title">网关设置</span></div>
       <div class="setting-row">
@@ -102,6 +116,16 @@
       </div>
       <div id="providerPanel" class="provider-panel" role="tabpanel"></div>
     </main>
+    <section id="harnessExports" class="harness-exports hidden" aria-labelledby="harnessExportsTitle">
+      <header class="export-hero">
+        <div class="export-hero-text">
+          <h1 id="harnessExportsTitle">Harness 导出</h1>
+          <p class="export-lead">按当前<b>已启用</b>的模型生成不同 harness 需要的文件。在渠道页调整模型启用状态后重新导出即可；后续接入的 harness 会自动出现在这里。</p>
+        </div>
+        <span class="chip chip-accent" id="exportEnabledSummary" role="status">已启用 0 个模型</span>
+      </header>
+      <div id="harnessCards" class="harness-grid" aria-live="polite"></div>
+    </section>
   </div>
 </div>
 
