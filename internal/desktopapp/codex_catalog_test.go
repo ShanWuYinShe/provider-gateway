@@ -182,8 +182,8 @@ func TestCodexCatalogGeneratesNativeModelsJSON(t *testing.T) {
 	if strings.Join(flash.InputModalities, ",") != strings.Join(expectedInput, ",") {
 		t.Fatalf("deepseek-flash input modalities = %v, want %v", flash.InputModalities, expectedInput)
 	}
-	if flash.DisplayName != "deepseek-flash" {
-		t.Fatalf("display_name = %q, want bare model id", flash.DisplayName)
+	if flash.DisplayName != "deepseek/deepseek-flash" {
+		t.Fatalf("display_name = %q, want provider/model", flash.DisplayName)
 	}
 	expFormat := `"experimental"`
 	expSummary := `"none"`

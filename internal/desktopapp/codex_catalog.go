@@ -214,7 +214,7 @@ func buildCodexModelInfo(m *registry.Model, priority int, template map[string]an
 		}
 	}
 	entry["slug"] = m.PublicID()
-	entry["display_name"] = m.ID
+	entry["display_name"] = m.PublicID()
 	entry["description"] = fmt.Sprintf("%s via Provider Gateway", m.ID)
 	entry["supported_reasoning_levels"] = codexReasoningLevels(m.ReasoningLevels)
 	if def := codexDefaultReasoningLevel(m.ReasoningLevels); def != "" {
