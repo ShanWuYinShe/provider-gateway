@@ -37,7 +37,7 @@ func TestHarnessExportViews(t *testing.T) {
 	if !ok {
 		t.Fatal("missing codex harness")
 	}
-	if codex.Name != "Codex" || codex.Format != "JSON" || codex.DefaultPath != filepath.Join(codexHome, "models.json") {
+	if codex.Name != "Codex" || codex.Format != "JSON" || codex.DefaultPath != filepath.Join(codexHome, defaultCodexCatalogFileName) || codex.FileName != defaultCodexCatalogFileName {
 		t.Fatalf("codex harness view = %+v", codex)
 	}
 	if codex.ModelCount != st.EnabledCount {
@@ -112,12 +112,15 @@ func TestExportHarnessCodexEnabledOnlyAndTemplate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantDefault := filepath.Join(os.Getenv("CODEX_HOME"), "models.json")
+	wantDefault := filepath.Join(os.Getenv("CODEX_HOME"), defaultCodexCatalogFileName)
 	if res.Path != wantDefault || res.ModelCount != len(app.Registry().Models()) {
 		t.Fatalf("default export = %+v, want path %s", res, wantDefault)
 	}
 	if _, err := os.Stat(wantDefault); err != nil {
 		t.Fatalf("default export file missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(os.Getenv("CODEX_HOME"), "models.json")); !os.IsNotExist(err) {
+		t.Fatalf("default export must not create Codex models.json: %v", err)
 	}
 }
 

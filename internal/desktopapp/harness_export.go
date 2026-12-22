@@ -157,10 +157,10 @@ func codexHarnessExporter() harnessExporter {
 	return harnessExporter{
 		id:          "codex",
 		name:        "Codex",
-		description: "Codex 自定义 provider 的原生模型目录（{\"models\": [ModelInfo...]}），可把 Codex 的 model_catalog_json 指向此文件。",
+		description: "Codex 自定义 provider 的原生模型目录（{\"models\": [ModelInfo...]}），生成独立的 provider-gateway-models.json，不会覆盖 Codex 原始 models.json。",
 		format:      "JSON",
-		fileName:    "models.json",
-		hint:        "仅包含当前启用的网关模型。Codex 在启动时读取 model_catalog_json 指向的目录，更新后需要重启 Codex；若目标路径已有目录，会复用其中第一条模型的指令模板。",
+		fileName:    defaultCodexCatalogFileName,
+		hint:        "仅包含当前启用的网关模型。默认写入独立的 " + defaultCodexCatalogFileName + "，并在 ~/.codex/config.toml 配置 model_catalog_json = \"" + defaultCodexCatalogFileName + "\" 让 Codex 加载；Codex 启动时读取该目录，更新后需要重启 Codex；若目标路径已有目录，会复用其中第一条模型的指令模板。",
 		defaultPath: func(a *App) string {
 			home := codexHome()
 			if home == "" {
@@ -170,7 +170,7 @@ func codexHarnessExporter() harnessExporter {
 			if err == nil && path != "" {
 				return path
 			}
-			return filepath.Join(home, "models.json")
+			return filepath.Join(home, defaultCodexCatalogFileName)
 		},
 		render: func(a *App, target string) ([]byte, error) {
 			templatePath := target
