@@ -40,6 +40,9 @@ func TestHarnessExportViews(t *testing.T) {
 	if codex.Name != "Codex" || codex.Format != "JSON" || codex.DefaultPath != filepath.Join(codexHome, defaultCodexCatalogFileName) || codex.FileName != defaultCodexCatalogFileName {
 		t.Fatalf("codex harness view = %+v", codex)
 	}
+	if !strings.Contains(codex.Hint, "~/.codex/"+defaultCodexCatalogFileName) {
+		t.Fatalf("codex hint should show a config.toml-compatible path, got %q", codex.Hint)
+	}
 	if codex.ModelCount != st.EnabledCount {
 		t.Fatalf("codex model count = %d, enabled = %d", codex.ModelCount, st.EnabledCount)
 	}
@@ -121,6 +124,33 @@ func TestExportHarnessCodexEnabledOnlyAndTemplate(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(os.Getenv("CODEX_HOME"), "models.json")); !os.IsNotExist(err) {
 		t.Fatalf("default export must not create Codex models.json: %v", err)
+	}
+}
+
+func TestExportHarnessCodexDoesNotBorrowTemplateFromConfiguredCatalog(t *testing.T) {
+	app, codexHome, _ := setupHarnessTestApp(t)
+	configured := filepath.Join(codexHome, "configured-models.json")
+	configToml := "model_catalog_json = \"" + configured + "\"\n"
+	if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte(configToml), 0644); err != nil {
+		t.Fatal(err)
+	}
+	template := []byte(`{"models":[{"slug":"configured","base_instructions":"SHOULD NOT BE BORROWED"}]}`)
+	if err := os.WriteFile(configured, template, 0644); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "fresh-models.json")
+	if _, err := app.ExportHarness("codex", target); err != nil {
+		t.Fatal(err)
+	}
+	_, rawModels := readCodexTestModels(t, target)
+	if len(rawModels) > 0 {
+		want := `"SHOULD NOT BE BORROWED"`
+		if got := string(rawModels[0]["base_instructions"]); got == want {
+			t.Fatalf("export borrowed template from configured catalog instead of target")
+		}
+	}
+	if got, err := os.ReadFile(configured); err != nil || !strings.Contains(string(got), "SHOULD NOT BE BORROWED") {
+		t.Fatalf("configured catalog changed: %q, %v", got, err)
 	}
 }
 
