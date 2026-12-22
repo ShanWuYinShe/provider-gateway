@@ -296,6 +296,32 @@ function fmtBytes(n) {
   if (n >= 1024) return (n / 1024).toFixed(1) + " KB";
   return n + " B";
 }
+function harnessCodexGuide(path) {
+  const raw = (path || "").trim();
+  const home = (stateCache && stateCache.configPath ? stateCache.configPath : "").split("/").slice(0, -2).join("/");
+  // Codex 支持展开 ~，默认路径展示短写法；自定义路径保持原样以免复制后指向错误文件。
+  const catalog = !raw || (home && raw === home + "/.codex/provider-gateway-models.json")
+    ? "~/.codex/provider-gateway-models.json"
+    : raw;
+  const snippet = [
+    'model_provider = "provider-gateway"',
+    'model_catalog_json = "' + catalog + '"',
+    'model = "opencode-go/gpt-5.6-luna"',
+    '',
+    '[model_providers.provider-gateway]',
+    'name = "Provider Gateway"',
+    'base_url = "http://127.0.0.1:11435/v1"',
+    'wire_api = "responses"',
+    'http_headers = { Authorization = "Bearer <网关 key>" }',
+  ].join("\n");
+  return '<div class="harness-config-guide">' +
+    '<div class="harness-config-head"><span>Codex 配置（~/.codex/config.toml）</span>' +
+      '<button type="button" class="btn btn-small btn-ghost" data-action="copy-text" data-copy="' + esc(snippet) + '" title="复制配置">' + icon("copy", 13) + '<span>复制</span></button>' +
+    '</div>' +
+    '<pre class="harness-config-code"><code>' + esc(snippet) + '</code></pre>' +
+    '<p class="harness-config-note">把 &lt;网关 key&gt; 换成网关密钥（网关设置中可查看），重启 Codex 即可在模型列表中选择导出的模型。</p>' +
+  '</div>';
+}
 function harnessCard(h) {
   const id = h.id;
   const pathValue = Object.prototype.hasOwnProperty.call(exportPaths, id) ? exportPaths[id] : (h.defaultPath || "");
@@ -305,6 +331,7 @@ function harnessCard(h) {
   const resultHtml = result
     ? '<div class="export-result ' + (result.ok ? 'is-ok' : 'is-error') + '" role="' + (result.ok ? 'status' : 'alert') + '">' + icon(result.ok ? 'check' : 'alert', 14) + '<span>' + esc(result.msg) + '</span></div>'
     : '';
+  const configGuide = id === "codex" ? harnessCodexGuide(pathValue) : '';
   return '<article class="card harness-card" data-harness="' + esc(id) + '" aria-labelledby="harness-title-' + esc(id) + '">' +
     '<div class="harness-card-head">' +
       '<div class="harness-icon" aria-hidden="true">' + icon("download", 18) + '</div>' +
@@ -322,11 +349,14 @@ function harnessCard(h) {
       '<label class="harness-field" for="harness-path-' + esc(id) + '"><span>导出路径</span>' +
         '<input id="harness-path-' + esc(id) + '" type="text" spellcheck="false" autocomplete="off" data-harness-path="' + esc(id) + '" value="' + esc(pathValue) + '" placeholder="' + esc(h.defaultPath || '') + '" />' +
       '</label>' +
+      configGuide +
       '<p class="harness-hint">' + icon("info", 13) + '<span>' + esc(h.hint || '') + '</span></p>' +
-      '<div class="harness-actions">' +
-        '<button type="button" class="btn btn-primary" data-action="export-harness" data-harness="' + esc(id) + '"' + (disabled ? ' disabled' : '') + '>' + icon("download", 14) + '<span>' + (disabled ? '没有已启用的模型' : '导出文件') + '</span></button>' +
+      '<div class="harness-footer">' +
+        '<div class="harness-actions">' +
+          '<button type="button" class="btn btn-primary" data-action="export-harness" data-harness="' + esc(id) + '"' + (disabled ? ' disabled' : '') + '>' + icon("download", 14) + '<span>' + (disabled ? '没有已启用的模型' : '导出文件') + '</span></button>' +
+        '</div>' +
+        '<div class="export-result-slot" aria-live="polite">' + resultHtml + '</div>' +
       '</div>' +
-      '<div class="export-result-slot" aria-live="polite">' + resultHtml + '</div>' +
     '</div>' +
   '</article>';
 }
@@ -703,6 +733,7 @@ function bindEvents() {
       const el = ev.target.closest("[data-action]");
       if (!el) return;
       if (el.getAttribute("data-action") === "export-harness") exportHarness(el.getAttribute("data-harness"), el);
+      if (el.getAttribute("data-action") === "copy-text") copyText(el.getAttribute("data-copy"), el);
     });
   }
   root.addEventListener("change", (ev) => {

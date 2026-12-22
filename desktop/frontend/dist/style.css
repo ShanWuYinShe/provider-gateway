@@ -439,14 +439,15 @@ svg { flex: 0 0 auto; }
 .export-hero .chip { margin-top: 6px; flex: 0 0 auto; }
 .harness-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 17px; align-items: stretch; }
 .harness-card { overflow: hidden; display: flex; flex-direction: column; }
-.harness-card-head { display: flex; align-items: flex-start; gap: 12px; padding: 18px 20px 16px; border-bottom: 1px solid var(--line); }
+.harness-card-head { display: flex; align-items: center; gap: 12px; padding: 18px 20px 16px; border-bottom: 1px solid var(--line); min-height: 96px; }
 .harness-icon { width: 38px; height: 38px; border-radius: 9px; flex: 0 0 auto; display: grid; place-items: center; color: var(--accent-strong); background: var(--accent-soft); border: 1px solid rgba(218,119,86,.18); }
-.harness-identity { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.harness-title-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-.harness-title-row h2 { margin: 0; font-family: var(--serif); font-size: 17px; font-weight: 500; letter-spacing: 0; }
+.harness-identity { min-width: 0; display: flex; flex-direction: column; gap: 4px; flex: 1 1 auto; }
+.harness-title-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; }
+.harness-title-row h2 { margin: 0; font-family: var(--serif); font-size: 17px; font-weight: 500; letter-spacing: 0; white-space: nowrap; }
+.harness-title-row .chip { flex: 0 0 auto; }
 .harness-file { color: var(--ink-4); font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; }
 .harness-body { padding: 16px 20px 18px; display: flex; flex-direction: column; gap: 12px; flex: 1 1 auto; }
-.harness-desc { margin: 0; color: var(--ink-2); font-size: 13px; line-height: 1.65; }
+.harness-desc { margin: 0; color: var(--ink-2); font-size: 13px; line-height: 1.65; min-height: 86px; }
 .harness-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .harness-field > span { color: var(--ink-3); font-size: 11.5px; font-weight: 600; }
 .harness-field input {
@@ -455,8 +456,13 @@ svg { flex: 0 0 auto; }
   transition: border-color .15s ease, box-shadow .15s ease;
 }
 .harness-field input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.harness-hint { margin: 0 0 auto; display: flex; align-items: flex-start; gap: 7px; color: var(--ink-4); font-size: 11.5px; line-height: 1.6; }
+.harness-config-guide { border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2, #f7f5ef); overflow: hidden; }
+.harness-config-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); color: var(--ink-3); font-size: 11.5px; font-weight: 600; }
+.harness-config-code { margin: 0; padding: 10px 12px; font-family: var(--mono); font-size: 11px; line-height: 1.6; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.harness-config-note { margin: 0; padding: 0 12px 10px; color: var(--ink-4); font-size: 11px; line-height: 1.55; }
+.harness-hint { margin: 0; display: flex; align-items: flex-start; gap: 7px; color: var(--ink-4); font-size: 11.5px; line-height: 1.6; }
 .harness-hint svg { margin-top: 2px; color: var(--ink-4); }
+.harness-footer { margin-top: auto; display: flex; flex-direction: column; gap: 10px; }
 .harness-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 4px; }
 .export-result-slot { display: flex; flex-direction: column; }
 .export-result { display: flex; align-items: flex-start; gap: 8px; padding: 9px 11px; border-radius: var(--radius-sm); font-size: 12px; line-height: 1.65; word-break: break-word; }
