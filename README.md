@@ -431,6 +431,7 @@ go test ./internal/providers/...
 - 生成 `SHA256SUMS.txt`，创建 GitHub Release（自动生成 release notes），附带以上全部文件。
 - tag 名含 `-` 时自动标为 prerelease（如 `v0.3.0-rc.1`）；同名 release 已存在时重跑会 `gh release upload --clobber` 更新资产。
 - `release` job 会校验 tag 指向的提交是 `main` 的祖先；不在 main 上的 tag 不会发布。
+- 版本号完全由 tag 派生：CLI `--version` 与产物文件名由 `GITHUB_REF_NAME` 注入，桌面 App 打包前会将 `desktop/wails.json` 的 `info.productVersion` 临时设为 tag 去掉 `v` 前缀的值（不修改仓库文件）。
 - macOS App 由 Wails `Self-signing` 做 ad-hoc 签名，**没有 Apple Developer ID / notarization**；首次打开若被 Gatekeeper 拦，需右键打开，或 `xattr -cr '/Applications/Provider Gateway.app'`（见上面的本地构建说明）。
 
 发布命令：
@@ -438,7 +439,7 @@ go test ./internal/providers/...
 ```bash
 git switch main
 git pull --ff-only
-# 可选：如版本号变化，先更新 desktop/wails.json 的 info.productVersion 并合并
+# 无需修改版本文件：CLI、桌面 App 版本与产物名均由 tag 派生
 git tag -a v0.4.0 -m 'Provider Gateway v0.4.0'
 git push origin v0.4.0
 gh run list --workflow Release --limit 3
