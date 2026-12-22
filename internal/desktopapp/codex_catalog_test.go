@@ -124,8 +124,13 @@ func TestCodexCatalogGeneratesNativeModelsJSON(t *testing.T) {
 	}
 	required := []string{
 		"slug", "display_name", "supported_reasoning_levels", "shell_type",
-		"visibility", "supported_in_api", "priority", "support_verbosity",
+		"visibility", "supported_in_api", "priority", "support_verbosity", "default_verbosity",
 		"truncation_policy", "supports_parallel_tool_calls", "experimental_supported_tools",
+		"reasoning_summary_format", "default_reasoning_summary", "supports_reasoning_summaries",
+		"supports_reasoning_summary_parameter", "supports_search_tool", "supports_image_detail_original",
+		"web_search_tool_type", "effective_context_window_percent", "comp_hash",
+		"minimal_client_version", "multi_agent_version", "use_responses_lite",
+		"include_skills_usage_instructions", "include_apps_usage_instructions", "include_plugin_usage_instructions",
 	}
 	for i, raw := range rawModels {
 		for _, key := range required {
@@ -167,11 +172,33 @@ func TestCodexCatalogGeneratesNativeModelsJSON(t *testing.T) {
 	if got, want := strings.Join(efforts, ","), "low,high,max"; got != want {
 		t.Fatalf("deepseek-flash reasoning levels = %q, want %q", got, want)
 	}
+	if flash.SupportedReasoningLevels[1].Description != "Greater reasoning depth for complex problems" ||
+		flash.SupportedReasoningLevels[2].Description != "Maximum reasoning depth for the hardest problems" {
+		t.Fatalf("reasoning descriptions not aligned with native catalog: %#v", flash.SupportedReasoningLevels)
+	}
 	if flash.ContextWindow != expectedContext || flash.ContextWindow <= 0 || flash.MaxContextWindow != flash.ContextWindow {
 		t.Fatalf("deepseek-flash context = %d/%d, want %d", flash.ContextWindow, flash.MaxContextWindow, expectedContext)
 	}
 	if strings.Join(flash.InputModalities, ",") != strings.Join(expectedInput, ",") {
 		t.Fatalf("deepseek-flash input modalities = %v, want %v", flash.InputModalities, expectedInput)
+	}
+	if flash.DisplayName != "deepseek-flash" {
+		t.Fatalf("display_name = %q, want bare model id", flash.DisplayName)
+	}
+	expFormat := `"experimental"`
+	expSummary := `"none"`
+	expHash := `"3000"`
+	expMulti := `"v2"`
+	expPct := `95`
+	expTrue := `true`
+	if string(rawModels[0]["reasoning_summary_format"]) != expFormat || string(rawModels[0]["default_reasoning_summary"]) != expSummary {
+		t.Fatalf("reasoning summary defaults = %s / %s", rawModels[0]["reasoning_summary_format"], rawModels[0]["default_reasoning_summary"])
+	}
+	if string(rawModels[0]["effective_context_window_percent"]) != expPct || string(rawModels[0]["comp_hash"]) != expHash {
+		t.Fatalf("native context defaults = %s / %s", rawModels[0]["effective_context_window_percent"], rawModels[0]["comp_hash"])
+	}
+	if string(rawModels[0]["multi_agent_version"]) != expMulti || string(rawModels[0]["supports_image_detail_original"]) != expTrue {
+		t.Fatalf("native agent/image defaults = %s / %s", rawModels[0]["multi_agent_version"], rawModels[0]["supports_image_detail_original"])
 	}
 	if flash.ShellType == "" || flash.Visibility != "list" || !flash.SupportedInAPI || flash.Priority <= 0 {
 		t.Fatalf("deepseek-flash basic fields = %+v", flash)
