@@ -289,7 +289,7 @@ export ANTHROPIC_MODEL=workbuddy/glm-5.3-flash
 ```toml
 model = "opencode-go/gpt-5.6-luna"
 model_provider = "provider-gateway"
-model_catalog_json = "~/.codex/models.json"
+model_catalog_json = "~/.codex/provider-gateway-models.json"
 
 [model_providers.provider-gateway]
 name = "Provider Gateway"
@@ -304,9 +304,9 @@ env_key = "PROVIDER_GATEWAY_API_KEY"
 http_headers = { Authorization = "Bearer <网关 key>" }
 ```
 
-Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原生目录（`{ "models": [ModelInfo...] }`，见上面的 `~/.codex/models.json`），不是网关的 OpenAI 形 `/v1/models` 响应。桌面 App 会按网关当前启用的模型自动生成/更新该目录：
+Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原生目录（`{ "models": [ModelInfo...] }`，见上面的 `~/.codex/provider-gateway-models.json`），不是网关的 OpenAI 形 `/v1/models` 响应。网关使用独立的 `provider-gateway-models.json`，**不会改写 Codex / ChatGPT 自带的原始 `models.json`**。桌面 App 会按网关当前启用的模型自动生成/更新该目录：
 
-- 目标路径取 `$CODEX_HOME/config.toml`（默认 `~/.codex/config.toml`）里的 `model_catalog_json`（支持 `~` 展开）；未配置时若 `$CODEX_HOME/models.json` 已存在也会更新；未配置且该文件不存在时不写入。
+- 目标路径取 `$CODEX_HOME/config.toml`（默认 `~/.codex/config.toml`）里的 `model_catalog_json`（支持 `~` 展开）；未配置时使用独立的 `$CODEX_HOME/provider-gateway-models.json`（默认 `~/.codex/provider-gateway-models.json`），仅当该独立文件已存在时才自动更新。原始 `$CODEX_HOME/models.json` 永远不会被写入。
 - 每个条目的 `slug` 是网关模型全名 `provider/model`，并写入上下文窗口、输入模态、`supported_reasoning_levels`（不含 `off`）、`default_reasoning_level` 等 Codex `ModelInfo` 字段；不支持推理的模型等级为空数组。`ultra` 与 `persistent` 会写入对应描述，只有模型目录明确声明了它们时才会出现。
 - 已有目录中第一条带指令模板的模型用于保留 `model_messages` / `base_instructions`；没有既有模板时使用内置简短提示。目录内容会替换为网关启用模型，不保留旧条目；启用模型为空时保留上一次目录不写入（Codex 要求至少一个模型）。
 - 模型启用状态变化后自动重写；Codex 在启动时读取 `model_catalog_json`，需要重启 Codex 才会加载新目录。
@@ -318,7 +318,7 @@ Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原
 
 左侧栏的「Harness 导出」入口打开专门页面，按当前**已启用**的模型为不同 harness 生成文件。每张卡片显示格式、启用模型数、可编辑的导出路径与说明；点击「导出文件」后写入目标路径，并在卡片内显示模型数、文件大小与结果路径。只有已启用的模型会被导出。后续新增 harness 只需在后端导出器注册表 `harnessExporters` 中追加实现，页面会自动生成对应卡片。
 
-- **Codex**：导出原生 `models.json`（`{ "models": [ModelInfo...] }`）。默认路径取 Codex 的 `model_catalog_json` 配置，未配置时为 `$CODEX_HOME/models.json`（默认 `~/.codex/models.json`）；若目标文件已有指令模板会复用。Codex 在启动时读取该目录，导出后需要重启 Codex。桌面 App 同时保留模型启停后的自动同步（见上）。
+- **Codex**：导出原生模型目录（`{ "models": [ModelInfo...] }`）。默认写入独立的 `$CODEX_HOME/provider-gateway-models.json`（默认 `~/.codex/provider-gateway-models.json`），若 `model_catalog_json` 显式指向别处则取该配置路径；**不会覆盖 Codex 原始 `models.json`**。若目标文件已有指令模板会复用。导出后需在 `~/.codex/config.toml` 配置 `model_catalog_json = "~/.codex/provider-gateway-models.json"` 并重启 Codex 才会加载。桌面 App 同时保留模型启停后的自动同步（见上）。
 - **DeepSeek Harness (DSH)**：导出 pi-ai provider 补丁 YAML，注册自定义路由 `provider-gateway`（`api: openai-completions`，`baseURL` 为当前统一 API 地址）。模型 id 使用网关全名 `provider/model`，包含上下文窗口、输出上限、输入模态与 `reasoningEfforts`（省略 `off` 与不支持的档位）。默认路径为 `$DSH_HOME/provider-gateway.patch.yml`（默认 `~/.dsh/provider-gateway.patch.yml`）。用以下方式加载：
 
   ```bash

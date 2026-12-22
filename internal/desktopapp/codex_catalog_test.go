@@ -229,7 +229,13 @@ func TestCodexCatalogGeneratesNativeModelsJSON(t *testing.T) {
 
 func TestCodexCatalogPreservesExistingTemplateAndDefaultPath(t *testing.T) {
 	codexHome, cfgPath := setupCodexHome(t)
-	catalogPath := filepath.Join(codexHome, "models.json")
+	// Codex 原始 models.json 存在时也必须保持原样，网关只写独立文件。
+	originalPath := filepath.Join(codexHome, "models.json")
+	original := []byte("{\"models\":[{\"slug\":\"codex-original\"}]}\n")
+	if err := os.WriteFile(originalPath, original, 0644); err != nil {
+		t.Fatal(err)
+	}
+	catalogPath := filepath.Join(codexHome, defaultCodexCatalogFileName)
 	legacy := map[string]any{
 		"models": []any{
 			map[string]any{
@@ -280,6 +286,9 @@ func TestCodexCatalogPreservesExistingTemplateAndDefaultPath(t *testing.T) {
 		if m.ModelMessages == nil || m.ModelMessages.InstructionsTemplate != "LEGACY TEMPLATE PROMPT" {
 			t.Fatalf("model %s lost template instructions: %+v", m.Slug, m.ModelMessages)
 		}
+		if got, err := os.ReadFile(originalPath); err != nil || !bytes.Equal(got, original) {
+			t.Fatalf("Codex original models.json was modified: %q, %v", got, err)
+		}
 		if m.ShellType != "unified_exec" {
 			t.Fatalf("model %s shell_type = %q, want template unified_exec", m.Slug, m.ShellType)
 		}
@@ -309,8 +318,11 @@ func TestCodexCatalogInactiveWithoutConfigOrFile(t *testing.T) {
 	if st.CodexCatalogCount != 0 || st.CodexCatalogErr != "" {
 		t.Fatalf("inactive catalog state = count %d err %q", st.CodexCatalogCount, st.CodexCatalogErr)
 	}
+	if _, err := os.Stat(filepath.Join(codexHome, defaultCodexCatalogFileName)); !os.IsNotExist(err) {
+		t.Fatalf("gateway catalog should not be created without config: %v", err)
+	}
 	if _, err := os.Stat(filepath.Join(codexHome, "models.json")); !os.IsNotExist(err) {
-		t.Fatalf("models.json should not be created without config or existing file: %v", err)
+		t.Fatalf("Codex models.json should not be created: %v", err)
 	}
 }
 

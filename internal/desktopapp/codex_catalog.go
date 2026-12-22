@@ -15,6 +15,10 @@ import (
 
 const defaultCodexBaseInstructions = "You are Codex, a coding agent working with the user in their workspace. Inspect relevant files before editing, make the requested changes with the available tools, verify your work, and keep the final response concise."
 
+// defaultCodexCatalogFileName 是网关专用的模型目录文件名，避免覆盖 Codex
+// 自带的 models.json（以及 Codex Desktop / ChatGPT 的原始模型目录）。
+const defaultCodexCatalogFileName = "provider-gateway-models.json"
+
 func codexHome() string {
 	if home := os.Getenv("CODEX_HOME"); home != "" {
 		return home
@@ -27,8 +31,9 @@ func codexHome() string {
 }
 
 // resolveCodexCatalogTarget finds the Codex catalog path and reports whether
-// integration is active. It is active when config.toml sets model_catalog_json
-// or when the default $CODEX_HOME/models.json file already exists.
+// integration is active. It is active when config.toml explicitly sets
+// model_catalog_json, or when the dedicated gateway catalog file already exists.
+// Codex's own models.json is never overwritten.
 func resolveCodexCatalogTarget(home string) (string, bool, error) {
 	if home == "" {
 		return "", false, nil
@@ -40,7 +45,7 @@ func resolveCodexCatalogTarget(home string) (string, bool, error) {
 	if configured {
 		return resolveCodexConfigPath(home, raw), true, nil
 	}
-	path := filepath.Join(home, "models.json")
+	path := filepath.Join(home, defaultCodexCatalogFileName)
 	if _, err := os.Stat(path); err == nil {
 		return path, true, nil
 	} else if !os.IsNotExist(err) {
