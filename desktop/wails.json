@@ -13,7 +13,7 @@
   "info": {
     "companyName": "provider-gateway",
     "productName": "Provider Gateway",
-    "productVersion": "0.7.0",
+    "productVersion": "0.6.0",
     "copyright": "",
     "comments": "Unified local gateway for DeepSeek / OpenCode Go / WorkBuddy"
   }
