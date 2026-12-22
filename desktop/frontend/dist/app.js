@@ -11,6 +11,7 @@ let onlyEnabled = false;
 let endpointEditingName = null;
 let activeView = "providers";
 const exportPaths = {};
+let activeHarness = "codex";
 const exportResults = {};
 try {
   activeProvider = localStorage.getItem("providerGateway.activeProvider") || "";
@@ -367,13 +368,24 @@ function renderHarnesses(st) {
   if (summary) summary.textContent = "已启用 " + count + " 个模型";
   const sidebarCount = document.getElementById("exportEnabledCount");
   if (sidebarCount) sidebarCount.textContent = String(count);
+  const tabs = document.getElementById("harnessTabs");
   const cards = document.getElementById("harnessCards");
   if (!cards) return;
   if (!harnesses.length) {
+    if (tabs) tabs.innerHTML = "";
     cards.innerHTML = '<div class="empty empty-card"><div class="empty-icon">' + icon("download", 18) + '</div><div class="empty-title">暂无可导出的 harness</div><div class="empty-sub">后端注册导出器后会显示在这里。</div></div>';
     return;
   }
-  cards.innerHTML = harnesses.map(harnessCard).join("");
+  if (!harnesses.some((h) => h.id === activeHarness)) activeHarness = harnesses[0].id;
+  if (tabs) {
+    tabs.innerHTML = harnesses.map((h) =>
+      '<button type="button" class="harness-tab' + (h.id === activeHarness ? ' is-active' : '') + '" role="tab" ' +
+      'aria-selected="' + (h.id === activeHarness ? 'true' : 'false') + '" data-action="harness-tab" data-harness="' + esc(h.id) + '">' +
+      esc(h.name || h.id) + '</button>'
+    ).join("");
+  }
+  const current = harnesses.find((h) => h.id === activeHarness) || harnesses[0];
+  cards.innerHTML = harnessCard(current);
 }
 function applyViewVisibility() {
   const isExports = activeView === "exports";
@@ -732,6 +744,11 @@ function bindEvents() {
     harnessRoot.addEventListener("click", (ev) => {
       const el = ev.target.closest("[data-action]");
       if (!el) return;
+      if (el.getAttribute("data-action") === "harness-tab") {
+        activeHarness = el.getAttribute("data-harness");
+        renderHarnesses(stateCache);
+        return;
+      }
       if (el.getAttribute("data-action") === "export-harness") exportHarness(el.getAttribute("data-harness"), el);
       if (el.getAttribute("data-action") === "copy-text") copyText(el.getAttribute("data-copy"), el);
     });
