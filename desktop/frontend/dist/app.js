@@ -314,6 +314,9 @@ function harnessCodexGuide(path) {
     'base_url = "http://127.0.0.1:11435/v1"',
     'wire_api = "responses"',
     'http_headers = { Authorization = "Bearer <网关 key>" }',
+    '',
+    '[desktop]',
+    'enabled-reasoning-efforts = ["low", "medium", "high", "xhigh", "ultra", "max"]',
   ].join("\n");
   return '<div class="harness-config-guide">' +
     '<div class="harness-config-head"><span>Codex 配置（~/.codex/config.toml）</span>' +
