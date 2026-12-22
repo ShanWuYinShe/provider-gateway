@@ -461,6 +461,29 @@ func TestDirectForwardWhenUpstreamSupportsInbound(t *testing.T) {
 	fake.mu.Unlock()
 }
 
+func TestResponsesPersistentModePassthrough(t *testing.T) {
+	gw, fake := setupMatrixServer(t)
+	body := `{"model":"acme/r-model","background":true,"input":"keep working","tools":[{"type":"clock"}],"reasoning":{"experimental":{"persistent":{"deadline":"24h"}}}}`
+	code, resp := doPost(t, gw.URL+"/v1/responses", body, nil)
+	if code != 200 || !strings.Contains(resp, "from-responses") {
+		t.Fatalf("persistent passthrough code=%d body=%s", code, resp)
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if fake.lastBody["background"] != true {
+		t.Fatalf("background = %v, want true", fake.lastBody["background"])
+	}
+	reasoning, _ := fake.lastBody["reasoning"].(map[string]any)
+	exp, _ := reasoning["experimental"].(map[string]any)
+	persistent, _ := exp["persistent"].(map[string]any)
+	if persistent["deadline"] != "24h" {
+		t.Fatalf("persistent deadline = %v", persistent["deadline"])
+	}
+	if _, ok := reasoning["effort"]; ok {
+		t.Fatalf("persistent request must not add reasoning.effort: %v", reasoning)
+	}
+}
+
 func TestModelsEndpointIncludesReasoningLevels(t *testing.T) {
 	gw, _ := setupServer(t, "")
 	resp, err := http.Get(gw.URL + "/v1/models")

@@ -26,7 +26,7 @@ func discoveryServer(t *testing.T, status int) *httptest.Server {
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"data":[
 			{"id":"test/static","context_length":555,"architecture":{"modality":"text->text"}},
-			{"id":"test/new-one","context_length":2000,"architecture":{"modality":"text+image->text","input_modalities":["text","image"]},"supported_parameters":["reasoning","tools"],"top_provider":{"context_length":2000,"max_completion_tokens":777}},
+			{"id":"test/new-one","context_length":2000,"architecture":{"modality":"text+image->text","input_modalities":["text","image"]},"supported_parameters":["reasoning","tools"],"supported_reasoning_levels":["low","max","persistent"],"top_provider":{"context_length":2000,"max_completion_tokens":777}},
 			{"id":"","context_length":10}
 		]}`)
 	}))
@@ -76,7 +76,7 @@ func TestGenericStaticCatalogAndDiscovery(t *testing.T) {
 	if nm.Format != registry.FormatOpenAI || nm.BaseURL != up.URL || nm.ContextWindow != 2000 || nm.MaxTokens != 777 {
 		t.Fatalf("discovered model wrong: %+v", nm)
 	}
-	if len(nm.Input) != 2 || nm.Input[1] != "image" || !nm.Reasoning {
+	if len(nm.Input) != 2 || nm.Input[1] != "image" || !nm.Reasoning || strings.Join(nm.ReasoningLevels, ",") != "low,max,persistent" {
 		t.Fatalf("discovered modalities/reasoning wrong: %+v", nm)
 	}
 	if _, ok := nm.BaseFor(registry.FormatAnthropic); ok {
@@ -131,5 +131,13 @@ func TestGenericEntryDefaults(t *testing.T) {
 	}
 	if !strings.HasSuffix(strings.TrimRight(m2.BaseURL, "/"), "/v2") {
 		t.Fatalf("base trim wrong: %q", m2.BaseURL)
+	}
+	m3 := genericEntryModel("genx", "https://example.com/v1", config.ModelCatalogEntry{
+		ID: "gpt-test", Format: "responses",
+		ReasoningLevels: []string{" Low ", "high", "persistent", "low"},
+	})
+	if m3.Format != registry.FormatResponses || !m3.Reasoning ||
+		strings.Join(m3.ReasoningLevels, ",") != "low,high,persistent" {
+		t.Fatalf("reasoningLevels defaults/normalization wrong: %+v", m3)
 	}
 }

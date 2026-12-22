@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"providergateway/internal/registry"
 )
 
 type codexTestModel struct {
@@ -379,10 +381,29 @@ func TestCodexCatalogModelMappingHelpers(t *testing.T) {
 	if codexDefaultReasoningLevel(nil) != "" {
 		t.Fatalf("default for empty levels should be empty")
 	}
+	rich := codexReasoningLevels([]string{"low", "high", "max", "ultra", "persistent"})
+	if len(rich) != 5 || rich[3]["description"] != "Maximum reasoning with automatic task delegation" ||
+		rich[4]["description"] != "Keep working on long-running tasks" {
+		t.Fatalf("ultra/persistent descriptions = %#v", rich)
+	}
 	if got := strings.Join(codexInputModalities(nil), ","); got != "text" {
 		t.Fatalf("nil modalities = %q, want text", got)
 	}
 	if got := strings.Join(codexInputModalities([]string{"text", "image", "text", "bogus"}), ","); got != "text,image" {
 		t.Fatalf("modalities = %q, want text,image", got)
+	}
+}
+
+func TestCodexCatalogModelInfoIncludesPersistent(t *testing.T) {
+	m := &registry.Model{
+		Provider: "openai", ID: "gpt-6.3-astra", ContextWindow: 272000,
+		Input: []string{"text"}, Reasoning: true,
+		ReasoningLevels: []string{"low", "medium", "high", "xhigh", "max", "ultra", "persistent"},
+	}
+	info := buildCodexModelInfo(m, 1, nil)
+	levels, ok := info["supported_reasoning_levels"].([]map[string]string)
+	if !ok || len(levels) != 7 || levels[6]["effort"] != "persistent" ||
+		levels[6]["description"] != "Keep working on long-running tasks" {
+		t.Fatalf("persistent model info = %#v", info["supported_reasoning_levels"])
 	}
 }

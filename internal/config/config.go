@@ -36,14 +36,37 @@ type ProviderConfig struct {
 
 // ModelCatalogEntry 是通用 OpenAI 兼容渠道的静态目录条目，空字段取默认值：
 // Format 缺省 openai，BaseURL 缺省渠道基址，Input 缺省 ["text"]。
+// ReasoningLevels 非空时自动视为支持推理；合法值见 knownReasoningLevels。
 type ModelCatalogEntry struct {
-	ID            string   `json:"id"`
-	Format        string   `json:"format,omitempty"` // openai / anthropic / responses
-	BaseURL       string   `json:"baseUrl,omitempty"`
-	ContextWindow int      `json:"contextWindow,omitempty"`
-	MaxTokens     int      `json:"maxTokens,omitempty"`
-	Input         []string `json:"input,omitempty"`
-	Reasoning     bool     `json:"reasoning,omitempty"`
+	ID              string   `json:"id"`
+	Format          string   `json:"format,omitempty"` // openai / anthropic / responses
+	BaseURL         string   `json:"baseUrl,omitempty"`
+	ContextWindow   int      `json:"contextWindow,omitempty"`
+	MaxTokens       int      `json:"maxTokens,omitempty"`
+	Input           []string `json:"input,omitempty"`
+	Reasoning       bool     `json:"reasoning,omitempty"`
+	ReasoningLevels []string `json:"reasoningLevels,omitempty"`
+}
+
+var knownReasoningLevels = map[string]bool{
+	"minimal": true, "low": true, "medium": true, "high": true,
+	"xhigh": true, "max": true, "ultra": true, "persistent": true,
+}
+
+// NormalizeReasoningLevels 去空白、转小写、去重，并丢弃未知或空等级。
+// 输出保留调用方给出的顺序。
+func NormalizeReasoningLevels(levels []string) []string {
+	out := make([]string, 0, len(levels))
+	seen := make(map[string]bool, len(levels))
+	for _, raw := range levels {
+		level := strings.ToLower(strings.TrimSpace(raw))
+		if !knownReasoningLevels[level] || seen[level] {
+			continue
+		}
+		seen[level] = true
+		out = append(out, level)
+	}
+	return out
 }
 
 // QuotaFormat 描述如何从 custom 额度响应 JSON 里取值。每个字段值是一个
@@ -163,6 +186,12 @@ func (c *Config) Validate() error {
 			case "", "openai", "anthropic", "responses":
 			default:
 				return fmt.Errorf("provider %q: catalog %q unknown format %q", name, e.ID, e.Format)
+			}
+			for _, rawLevel := range e.ReasoningLevels {
+				level := strings.ToLower(strings.TrimSpace(rawLevel))
+				if !knownReasoningLevels[level] {
+					return fmt.Errorf("provider %q: catalog %q unknown reasoning level %q", name, e.ID, rawLevel)
+				}
 			}
 			if e.BaseURL != "" {
 				u, err := url.Parse(e.BaseURL)

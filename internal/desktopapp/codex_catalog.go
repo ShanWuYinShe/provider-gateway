@@ -277,6 +277,10 @@ func codexReasoningDescription(effort string) string {
 		return "Extra high reasoning effort"
 	case "max":
 		return "Maximum reasoning effort"
+	case "ultra":
+		return "Maximum reasoning with automatic task delegation"
+	case "persistent":
+		return "Keep working on long-running tasks"
 	default:
 		return effort + " reasoning effort"
 	}

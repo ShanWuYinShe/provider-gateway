@@ -187,7 +187,7 @@ func TestRenderDSHExportEdges(t *testing.T) {
 		{
 			Provider: "acme", ID: "plain", ContextWindow: 0, MaxTokens: 8192,
 			Input:           []string{"image", "audio", "text", "image"},
-			ReasoningLevels: []string{"low", "off", "bogus", "max", "low"},
+			ReasoningLevels: []string{"low", "off", "bogus", "max", "ultra", "persistent", "low"},
 		},
 		{
 			Provider: "acme", ID: "vision", Format: registry.FormatOpenAI,
@@ -214,7 +214,8 @@ func TestRenderDSHExportEdges(t *testing.T) {
 			t.Fatalf("render missing %q:\n%s", want, text)
 		}
 	}
-	if strings.Contains(text, "bogus") || strings.Contains(text, "\"audio\"") || strings.Contains(text, "\"off\"") {
+	if strings.Contains(text, "bogus") || strings.Contains(text, "\"audio\"") ||
+		strings.Contains(text, "\"off\"") || strings.Contains(text, "\"ultra\"") || strings.Contains(text, "\"persistent\"") {
 		t.Fatalf("render kept unsupported values:\n%s", text)
 	}
 	if strings.Contains(text, "contextWindow: 0") {
