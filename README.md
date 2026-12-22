@@ -296,6 +296,9 @@ name = "Provider Gateway"
 base_url = "http://127.0.0.1:11435/v1"
 wire_api = "responses"
 env_key = "PROVIDER_GATEWAY_API_KEY"
+
+[desktop]
+enabled-reasoning-efforts = ["low", "medium", "high", "xhigh", "ultra", "max"]
 ```
 
 `env_key` 与下面的 `http_headers` 二选一即可。若网关设置了 `apiKey`，也可以不用环境变量，直接在 provider 配置里写：
