@@ -30,6 +30,30 @@
       "catalog": [
         { "id": "meta/muse-ember-1.1:free" }
       ]
+    },
+    "openai": {
+      "type": "custom",
+      "apiKeyEnv": "OPENAI_API_KEY",
+      "baseUrl": "https://api.openai.com/v1",
+      "protocols": ["responses"],
+      "enabled": false,
+      "models": ["gpt-6.3-astra"],
+      "catalog": [
+        {
+          "id": "gpt-6.3-astra",
+          "format": "responses",
+          "reasoning": true,
+          "reasoningLevels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra",
+            "persistent"
+          ]
+        }
+      ]
     }
   },
   "aliases": {

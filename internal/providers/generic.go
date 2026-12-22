@@ -110,15 +110,17 @@ func genericEntryModel(providerName, providerBase string, e config.ModelCatalogE
 	if len(input) == 0 {
 		input = []string{"text"}
 	}
+	levels := config.NormalizeReasoningLevels(e.ReasoningLevels)
 	return registry.Model{
-		Provider:      providerName,
-		ID:            e.ID,
-		Format:        format,
-		BaseURL:       strings.TrimRight(base, "/"),
-		ContextWindow: e.ContextWindow,
-		MaxTokens:     e.MaxTokens,
-		Input:         input,
-		Reasoning:     e.Reasoning,
+		Provider:        providerName,
+		ID:              e.ID,
+		Format:          format,
+		BaseURL:         strings.TrimRight(base, "/"),
+		ContextWindow:   e.ContextWindow,
+		MaxTokens:       e.MaxTokens,
+		Input:           input,
+		Reasoning:       e.Reasoning || len(levels) > 0,
+		ReasoningLevels: levels,
 	}
 }
 
@@ -246,7 +248,11 @@ type discoveredModelsDoc struct {
 			Input []string `json:"input"`
 		} `json:"modalities"`
 		SupportedParameters []string `json:"supported_parameters"`
-		TopProvider         struct {
+		// supported_reasoning_levels 是 Provider Gateway 的 OpenAI 形扩展；
+		// reasoning_levels 兼容部分第三方目录字段。
+		SupportedReasoningLevels []string `json:"supported_reasoning_levels"`
+		ReasoningLevels          []string `json:"reasoning_levels"`
+		TopProvider              struct {
 			ContextLength       int `json:"context_length"`
 			MaxCompletionTokens int `json:"max_completion_tokens"`
 		} `json:"top_provider"`
@@ -338,21 +344,26 @@ func (p *genericProvider) fetchDiscovery(ctx context.Context) ([]registry.Model,
 		if hasImage {
 			input = []string{"text", "image"}
 		}
-		reasoning := false
+		levels := config.NormalizeReasoningLevels(d.SupportedReasoningLevels)
+		if len(levels) == 0 {
+			levels = config.NormalizeReasoningLevels(d.ReasoningLevels)
+		}
+		reasoning := len(levels) > 0
 		for _, param := range d.SupportedParameters {
 			if param == "reasoning" || param == "reasoning_effort" {
 				reasoning = true
 			}
 		}
 		m := registry.Model{
-			Provider:      p.name,
-			ID:            d.ID,
-			Format:        registry.FormatOpenAI,
-			BaseURL:       p.baseURL,
-			ContextWindow: ctxWin,
-			MaxTokens:     maxTok,
-			Input:         input,
-			Reasoning:     reasoning,
+			Provider:        p.name,
+			ID:              d.ID,
+			Format:          registry.FormatOpenAI,
+			BaseURL:         p.baseURL,
+			ContextWindow:   ctxWin,
+			MaxTokens:       maxTok,
+			Input:           input,
+			Reasoning:       reasoning,
+			ReasoningLevels: levels,
 		}
 		if p.providerType == "custom" && len(p.protocols) > 0 {
 			m.Format = p.protocols[0]

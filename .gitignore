@@ -10,5 +10,6 @@ coverage.out
 
 .DS_Store
 .agents/worktrees/
+.worktrees/
 
 .workwork/

@@ -24,7 +24,7 @@
 
 所有模型共用同一个 API URL，网关只做中转与协议转换：请求体里的 `model` 填 `provider/model` 全名（或无歧义的裸名）即路由到对应渠道。harness 只需配置一次 base URL（`http://127.0.0.1:11435/v1`），切换模型改请求里的 `model` 字段即可。
 
-OpenAI 形的模型列表与单模型响应额外带 `reasoning`（是否支持思考）和 `supported_reasoning_levels`（支持的思考等级数组，如 `["low", "high", "max"]`，按 minimal/low/medium/high/xhigh/max 排序且不含 off；不支持思考或未知时为空数组 `[]`）。DeepSeek 与 OpenCode Go 按 pi-ai 目录的 `reasoning` / `thinkingLevelMap` 计算，WorkBuddy 国内/国际按目录的 `reasoning.supportedEfforts`（缺失时回退默认档位）填充；自定义与通用 OpenAI 兼容渠道暂不推断等级。
+OpenAI 形的模型列表与单模型响应额外带 `reasoning`（是否支持思考）和 `supported_reasoning_levels`（支持的思考等级数组，如 `["low", "high", "max"]`，保留来源顺序且不含 off；不支持思考或未知时为空数组 `[]`）。DeepSeek 与 OpenCode Go 按 pi-ai 目录的 `reasoning` / `thinkingLevelMap` 计算，WorkBuddy 国内/国际按目录的 `reasoning.supportedEfforts`（缺失时回退默认档位）填充；自定义与通用 OpenAI 兼容渠道可在 `catalog[].reasoningLevels` 显式声明等级（包括 `ultra` / `persistent`），自动发现响应里的 `supported_reasoning_levels` 也会被采用，未提供时为空。
 
 三种入站格式任意组合都能调任意模型：同格式时请求原样透传（只改写 `model` 与鉴权头，最大限度保留 `reasoning_content`、缓存标记、签名思考块等上游细节）；跨格式时网关做请求/响应/流式事件翻译。
 
@@ -141,7 +141,7 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 | `providers.<name>.apiKeyEnv` | 上游密钥的环境变量名（`apiKey` 字段可直接填值或 `${ENV}` 展开） |
 | `providers.<name>.enabled` | 是否启用该渠道（不启用则其模型不可见、也不会去读凭据） |
 | `providers.<name>.models` | 仅激活列表内的模型 id（裸 id）；缺省/`null`=全部激活，`[]`=全部停用。桌面版里逐个勾选即写这个字段 |
-| `providers.<name>.catalog` | `openai-compatible` / `custom`：静态模型目录条目（`id` 必填，`format`/`baseUrl`/`contextWindow`/`maxTokens`/`input`/`reasoning` 可选，缺省为 OpenAI 格式、渠道基址、纯文本）。条目元数据优先于自动发现；`openai-compatible` 启动自动拉 `{baseUrl}/models` 补齐发现目录，之后每 30 分钟刷新，失败保留现有目录。桌面版对该类渠道显示「刷新目录」按钮 |
+| `providers.<name>.catalog` | `openai-compatible` / `custom`：静态模型目录条目（`id` 必填，`format`/`baseUrl`/`contextWindow`/`maxTokens`/`input`/`reasoning`/`reasoningLevels` 可选，缺省为 OpenAI 格式、渠道基址、纯文本）。`reasoningLevels` 可写 `minimal` / `low` / `medium` / `high` / `xhigh` / `max` / `ultra` / `persistent`，非空时自动视为支持推理。条目元数据优先于自动发现；`openai-compatible` 启动自动拉 `{baseUrl}/models` 补齐发现目录，之后每 30 分钟刷新，失败保留现有目录。桌面版对该类渠道显示「刷新目录」按钮 |
 | `providers.<name>.protocols` | 仅 `custom`：受支持协议，取值 `openai` / `anthropic` / `responses`（至少一个）；发现与静态目录的模型都继承该协议集。顺序无关，主协议固定按 OpenAI → Anthropic → Responses 优先 |
 | `providers.<name>.protocolUrls` | 仅 `custom`：按协议覆盖 base URL，例如 `{"anthropic":"https://api.example.com/anthropic"}`；未设的协议用 `baseUrl`。值是 base，不是完整端点（网关会拼固定路径） |
 | `providers.<name>.modelsUrl` | 仅 `custom`：模型列表 GET URL；缺省 `{baseUrl}/models`。响应解析 `{data:[{id,...}]}`（OpenAI / Anthropic 模型列表同形） |
@@ -162,6 +162,29 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
   "baseUrl": "https://openrouter.ai/api/v1",
   "enabled": true,
   "catalog": [{ "id": "meta/muse-ember-1.1:free" }]
+}
+```
+
+接入 OpenAI GPT Responses API 时，使用 `custom` + `responses` 协议，并在静态目录中声明该模型实际支持的等级。例如 GPT-6.3 Astra 支持 `persistent`（Codex 会以 Persistent mode 展示，并在 Responses 请求中使用 `reasoning.experimental.persistent`；网关同协议直通，不改写该字段）：
+
+```json
+"openai": {
+  "type": "custom",
+  "apiKeyEnv": "OPENAI_API_KEY",
+  "baseUrl": "https://api.openai.com/v1",
+  "protocols": ["responses"],
+  "enabled": true,
+  "models": ["gpt-6.3-astra"],
+  "catalog": [
+    {
+      "id": "gpt-6.3-astra",
+      "format": "responses",
+      "reasoning": true,
+      "reasoningLevels": [
+        "low", "medium", "high", "xhigh", "max", "ultra", "persistent"
+      ]
+    }
+  ]
 }
 ```
 
@@ -284,9 +307,10 @@ http_headers = { Authorization = "Bearer <网关 key>" }
 Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原生目录（`{ "models": [ModelInfo...] }`，见上面的 `~/.codex/models.json`），不是网关的 OpenAI 形 `/v1/models` 响应。桌面 App 会按网关当前启用的模型自动生成/更新该目录：
 
 - 目标路径取 `$CODEX_HOME/config.toml`（默认 `~/.codex/config.toml`）里的 `model_catalog_json`（支持 `~` 展开）；未配置时若 `$CODEX_HOME/models.json` 已存在也会更新；未配置且该文件不存在时不写入。
-- 每个条目的 `slug` 是网关模型全名 `provider/model`，并写入上下文窗口、输入模态、`supported_reasoning_levels`（不含 `off`）、`default_reasoning_level` 等 Codex `ModelInfo` 字段；不支持推理的模型等级为空数组。
+- 每个条目的 `slug` 是网关模型全名 `provider/model`，并写入上下文窗口、输入模态、`supported_reasoning_levels`（不含 `off`）、`default_reasoning_level` 等 Codex `ModelInfo` 字段；不支持推理的模型等级为空数组。`ultra` 与 `persistent` 会写入对应描述，只有模型目录明确声明了它们时才会出现。
 - 已有目录中第一条带指令模板的模型用于保留 `model_messages` / `base_instructions`；没有既有模板时使用内置简短提示。目录内容会替换为网关启用模型，不保留旧条目；启用模型为空时保留上一次目录不写入（Codex 要求至少一个模型）。
 - 模型启用状态变化后自动重写；Codex 在启动时读取 `model_catalog_json`，需要重启 Codex 才会加载新目录。
+- 如果 Codex Desktop 默认隐藏 `max` 或 Persistent mode，可在 `~/.codex/config.toml` 的 `[desktop]` 中设置 `enabled-reasoning-efforts = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]`（`persistent` 在 General 设置里显示为 Persistent mode 开关，且仍要求模型目录声明支持它）。
 
 模型列表过长时，在桌面 App 的模型工具栏中搜索（空格分隔多个关键字）、勾选「只显示已启用」筛出当前渠道已启用的模型，再点「启用筛选结果」或「只启用筛选结果」批量处理搜索匹配结果。
 
