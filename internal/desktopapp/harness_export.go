@@ -160,7 +160,7 @@ func codexHarnessExporter() harnessExporter {
 		description: "Codex 自定义 provider 的原生模型目录（{\"models\": [ModelInfo...]}），生成独立的 provider-gateway-models.json，不会覆盖 Codex 原始 models.json。",
 		format:      "JSON",
 		fileName:    defaultCodexCatalogFileName,
-		hint:        "仅包含当前启用的网关模型。默认写入独立的 " + defaultCodexCatalogFileName + "，并在 ~/.codex/config.toml 配置 model_catalog_json = \"" + defaultCodexCatalogFileName + "\" 让 Codex 加载；Codex 启动时读取该目录，更新后需要重启 Codex；若目标路径已有目录，会复用其中第一条模型的指令模板。",
+		hint:        "仅包含当前启用的网关模型。默认写入独立的 " + defaultCodexCatalogFileName + "，并在 ~/.codex/config.toml 配置 model_catalog_json = \"~/.codex/" + defaultCodexCatalogFileName + "\" 让 Codex 加载；Codex 启动时读取该目录，更新后需要重启 Codex；若目标路径已有目录，会复用其中第一条模型的指令模板。",
 		defaultPath: func(a *App) string {
 			home := codexHome()
 			if home == "" {
@@ -173,15 +173,8 @@ func codexHarnessExporter() harnessExporter {
 			return filepath.Join(home, defaultCodexCatalogFileName)
 		},
 		render: func(a *App, target string) ([]byte, error) {
-			templatePath := target
-			if _, err := os.Stat(templatePath); err != nil {
-				if home := codexHome(); home != "" {
-					if path, _, err := resolveCodexCatalogTarget(home); err == nil && path != "" {
-						templatePath = path
-					}
-				}
-			}
-			return renderCodexCatalog(a.reg.Models(), templatePath)
+			// 仅从目标文件复用指令模板，避免误读 Codex 原始 models.json。
+			return renderCodexCatalog(a.reg.Models(), target)
 		},
 	}
 }
