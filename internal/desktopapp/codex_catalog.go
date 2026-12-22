@@ -15,6 +15,14 @@ import (
 
 const defaultCodexBaseInstructions = "You are Codex, a coding agent working with the user in their workspace. Inspect relevant files before editing, make the requested changes with the available tools, verify your work, and keep the final response concise."
 
+// Codex 原生 ModelInfo 的稳定默认值，字段与本机 Codex CLI 内置目录保持一致。
+const (
+	defaultCodexMinimalClientVersion = "0.164.0"
+	defaultCodexCompHash             = "3000"
+	defaultCodexEffectiveContextPct  = 95
+	defaultCodexTruncationLimit      = 10000
+)
+
 // defaultCodexCatalogFileName 是网关专用的模型目录文件名，避免覆盖 Codex
 // 自带的 models.json（以及 Codex Desktop / ChatGPT 的原始模型目录）。
 const defaultCodexCatalogFileName = "provider-gateway-models.json"
@@ -184,15 +192,29 @@ func buildCodexModelInfo(m *registry.Model, priority int, template map[string]an
 		"default_reasoning_level", "supported_reasoning_levels",
 		"priority", "visibility", "supported_in_api",
 		"context_window", "max_context_window", "auto_compact_token_limit", "comp_hash",
+		"effective_context_window_percent", "minimal_client_version",
 		"input_modalities", "support_verbosity", "default_verbosity",
 		"additional_speed_tiers", "service_tiers", "default_service_tier",
 		"available_access_programs", "model_specialty", "model_etag",
 		"availability_nux", "upgrade",
+		"reasoning_summary_format", "default_reasoning_summary",
+		"supports_reasoning_summaries", "supports_reasoning_summary_parameter",
+		"supports_search_tool", "supports_image_detail_original",
+		"web_search_tool_type", "multi_agent_version", "use_responses_lite",
+		"include_skills_usage_instructions", "include_apps_usage_instructions", "include_plugin_usage_instructions",
 	} {
 		delete(entry, k)
 	}
+	modalities := codexInputModalities(m.Input)
+	hasImage := false
+	for _, mod := range modalities {
+		if mod == "image" {
+			hasImage = true
+			break
+		}
+	}
 	entry["slug"] = m.PublicID()
-	entry["display_name"] = m.PublicID()
+	entry["display_name"] = m.ID
 	entry["description"] = fmt.Sprintf("%s via Provider Gateway", m.ID)
 	entry["supported_reasoning_levels"] = codexReasoningLevels(m.ReasoningLevels)
 	if def := codexDefaultReasoningLevel(m.ReasoningLevels); def != "" {
@@ -202,16 +224,32 @@ func buildCodexModelInfo(m *registry.Model, priority int, template map[string]an
 	entry["visibility"] = "list"
 	entry["supported_in_api"] = true
 	entry["support_verbosity"] = false
+	entry["default_verbosity"] = "low"
+	entry["reasoning_summary_format"] = "experimental"
+	entry["default_reasoning_summary"] = "none"
+	entry["supports_reasoning_summaries"] = true
+	entry["supports_reasoning_summary_parameter"] = true
+	entry["web_search_tool_type"] = "text"
+	entry["supports_search_tool"] = false
+	entry["supports_image_detail_original"] = hasImage
+	entry["multi_agent_version"] = "v2"
+	entry["use_responses_lite"] = false
+	entry["include_skills_usage_instructions"] = false
+	entry["include_apps_usage_instructions"] = false
+	entry["include_plugin_usage_instructions"] = false
+	entry["minimal_client_version"] = defaultCodexMinimalClientVersion
+	entry["comp_hash"] = defaultCodexCompHash
+	entry["effective_context_window_percent"] = defaultCodexEffectiveContextPct
 	if m.ContextWindow > 0 {
 		entry["context_window"] = m.ContextWindow
 		entry["max_context_window"] = m.ContextWindow
 	}
-	entry["input_modalities"] = codexInputModalities(m.Input)
+	entry["input_modalities"] = modalities
 	if _, ok := entry["shell_type"]; !ok {
 		entry["shell_type"] = "shell_command"
 	}
 	if _, ok := entry["truncation_policy"]; !ok {
-		entry["truncation_policy"] = map[string]any{"mode": "tokens", "limit": 10000}
+		entry["truncation_policy"] = map[string]any{"mode": "tokens", "limit": defaultCodexTruncationLimit}
 	}
 	if _, ok := entry["supports_parallel_tool_calls"]; !ok {
 		entry["supports_parallel_tool_calls"] = true
@@ -221,6 +259,15 @@ func buildCodexModelInfo(m *registry.Model, priority int, template map[string]an
 	}
 	if _, ok := entry["apply_patch_tool_type"]; !ok {
 		entry["apply_patch_tool_type"] = "freeform"
+	}
+	if _, ok := entry["auto_review_model_override"]; !ok {
+		entry["auto_review_model_override"] = nil
+	}
+	if _, ok := entry["node_repl_disabled"]; !ok {
+		entry["node_repl_disabled"] = false
+	}
+	if _, ok := entry["node_repl_auto_review_required"]; !ok {
+		entry["node_repl_auto_review_required"] = false
 	}
 	ensureCodexInstructions(entry)
 	return entry
@@ -275,13 +322,13 @@ func codexReasoningDescription(effort string) string {
 	case "low":
 		return "Fast responses with lighter reasoning"
 	case "medium":
-		return "Balanced reasoning effort"
+		return "Balances speed and reasoning depth for everyday tasks"
 	case "high":
-		return "Extended reasoning effort"
+		return "Greater reasoning depth for complex problems"
 	case "xhigh":
-		return "Extra high reasoning effort"
+		return "Extra high reasoning depth for complex problems"
 	case "max":
-		return "Maximum reasoning effort"
+		return "Maximum reasoning depth for the hardest problems"
 	case "ultra":
 		return "Maximum reasoning with automatic task delegation"
 	case "persistent":
