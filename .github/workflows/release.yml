@@ -109,6 +109,12 @@ jobs:
           wails_version="$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)"
           go install "github.com/wailsapp/wails/v2/cmd/wails@${wails_version}"
           echo "$(go env GOPATH)/bin" >> "${GITHUB_PATH}"
+      - name: Inject version from tag
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          sed -i.bak -E "s/(\"productVersion\": \")[^"]*(\")/\1${version}\2/" wails.json
+          rm -f wails.json.bak
+          grep 'productVersion' wails.json
       - name: Build desktop app
         run: wails build -platform ${{ matrix.platform }} -clean -m -nosyncgomod
       - name: Package macOS app
