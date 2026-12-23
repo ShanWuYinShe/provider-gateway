@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,28 +39,87 @@ func codexHome() string {
 	return filepath.Join(home, ".codex")
 }
 
-// resolveCodexCatalogTarget finds the Codex catalog path and reports whether
-// integration is active. It is active when config.toml explicitly sets
-// model_catalog_json, or when the dedicated gateway catalog file already exists.
-// Codex's own models.json is never overwritten.
-func resolveCodexCatalogTarget(home string) (string, bool, error) {
+// codexCatalogInfo 描述当前 Codex 模型目录配置的解析结果。
+// Codex 原始 models.json 永远不作为网关写入目标；默认使用独立的
+// provider-gateway-models.json，仅当 config.toml 显式指向其它自定义文件时跟随。
+type codexCatalogInfo struct {
+	ConfigPath  string
+	DefaultPath string
+	TargetPath  string
+	Custom      bool
+	Active      bool
+}
+
+func codexCatalogTarget(home string) (codexCatalogInfo, error) {
 	if home == "" {
-		return "", false, nil
+		return codexCatalogInfo{}, nil
+	}
+	info := codexCatalogInfo{
+		ConfigPath:  filepath.Join(home, "config.toml"),
+		DefaultPath: filepath.Join(home, defaultCodexCatalogFileName),
+		TargetPath:  filepath.Join(home, defaultCodexCatalogFileName),
 	}
 	raw, configured, err := readCodexCatalogSetting(home)
 	if err != nil {
-		return "", false, err
+		return info, err
 	}
 	if configured {
-		return resolveCodexConfigPath(home, raw), true, nil
+		resolved := resolveCodexConfigPath(home, raw)
+		if !isCodexOriginalModelsPath(home, resolved) {
+			info.TargetPath = resolved
+			info.Custom = true
+			info.Active = true
+			return info, nil
+		}
 	}
-	path := filepath.Join(home, defaultCodexCatalogFileName)
-	if _, err := os.Stat(path); err == nil {
-		return path, true, nil
+	if _, err := os.Stat(info.TargetPath); err == nil {
+		info.Active = true
 	} else if !os.IsNotExist(err) {
-		return "", false, err
+		return info, err
 	}
-	return path, false, nil
+	return info, nil
+}
+
+func sameCodexPath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	ca := filepath.Clean(a)
+	cb := filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(ca, cb)
+	}
+	return ca == cb
+}
+
+func isCodexOriginalModelsPath(home, path string) bool {
+	return sameCodexPath(path, filepath.Join(home, "models.json"))
+}
+
+// codexTOMLPath 将路径格式化为 TOML 字符串字面量。路径无单引号时使用字面量
+// 单引号字符串，Windows 反斜杠无需转义，页面展示和复制都保持一致。
+func codexTOMLPath(path string) string {
+	if path != "" && !strings.ContainsAny(path, "'\r\n") {
+		return "'" + path + "'"
+	}
+	return strconv.Quote(path)
+}
+
+func codexCatalogHint(info codexCatalogInfo) string {
+	if info.TargetPath == "" {
+		return "仅包含当前启用的网关模型。Codex 启动时读取 model_catalog_json 指向的目录，更新后需要重启 Codex；若目标文件已有模型目录，会复用其中第一条模型的指令模板。"
+	}
+	dedicated := info.DefaultPath
+	configPath := info.ConfigPath
+	dedicatedLit := codexTOMLPath(dedicated)
+	if info.Custom {
+		return "仅包含当前启用的网关模型。当前 " + configPath + " 的 model_catalog_json 指向 " + info.TargetPath +
+			"，默认导出到该路径；如需改用独立文件，可将其改为 " + dedicatedLit +
+			"。Codex 启动时读取该目录，更新后需要重启 Codex；若目标文件已有模型目录，会复用其中第一条模型的指令模板。"
+	}
+	return "仅包含当前启用的网关模型。默认写入独立的 " + defaultCodexCatalogFileName + "（" + dedicated + "），并在 " +
+		configPath + " 配置 model_catalog_json = " + dedicatedLit +
+		" 让 Codex 加载；Codex 启动时读取该目录，更新后需要重启 Codex；若目标文件已有模型目录，会复用其中第一条模型的指令模板。"
 }
 
 func readCodexCatalogSetting(home string) (string, bool, error) {
@@ -415,17 +475,17 @@ func syncCodexCatalogFile(path string, models []*registry.Model) (int, error) {
 }
 
 func (a *App) syncCodexCatalogLocked() {
-	path, active, err := resolveCodexCatalogTarget(codexHome())
+	info, err := codexCatalogTarget(codexHome())
 	if err != nil {
 		a.codexCatalogErr = err.Error()
 		return
 	}
-	if !active {
+	if !info.Active || info.TargetPath == "" {
 		a.codexCatalogCount = 0
 		a.codexCatalogErr = ""
 		return
 	}
-	n, err := syncCodexCatalogFile(path, a.reg.Models())
+	n, err := syncCodexCatalogFile(info.TargetPath, a.reg.Models())
 	if err != nil {
 		a.codexCatalogErr = err.Error()
 		return

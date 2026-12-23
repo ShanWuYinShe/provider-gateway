@@ -353,6 +353,70 @@ func TestCodexCatalogInactiveWithoutConfigOrFile(t *testing.T) {
 	}
 }
 
+func TestCodexCatalogIgnoresOriginalModelsTarget(t *testing.T) {
+	codexHome, cfgPath := setupCodexHome(t)
+	originalPath := filepath.Join(codexHome, "models.json")
+	original := []byte("{\"models\":[{\"slug\":\"codex-original\"}]}\n")
+	if err := os.WriteFile(originalPath, original, 0644); err != nil {
+		t.Fatal(err)
+	}
+	configToml := "model_catalog_json = " + codexTOMLPath(originalPath) + "\n"
+	if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte(configToml), 0644); err != nil {
+		t.Fatal(err)
+	}
+	app, err := New(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := app.GetState()
+	if st.CodexCatalogCount != 0 {
+		t.Fatalf("original models.json target must stay inactive, got count %d", st.CodexCatalogCount)
+	}
+	if got, err := os.ReadFile(originalPath); err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("original Codex models.json was modified: %q, %v", got, err)
+	}
+
+	var codex HarnessExportView
+	for _, h := range st.Harnesses {
+		if h.ID == "codex" {
+			codex = h
+		}
+	}
+	dedicated := filepath.Join(codexHome, defaultCodexCatalogFileName)
+	if codex.DefaultPath != dedicated || codex.FileName != defaultCodexCatalogFileName {
+		t.Fatalf("codex view should default to dedicated catalog: %+v", codex)
+	}
+	if codex.ConfigPath != filepath.Join(codexHome, "config.toml") {
+		t.Fatalf("codex config path = %q", codex.ConfigPath)
+	}
+	if !strings.Contains(codex.Hint, dedicated) || strings.Contains(codex.Hint, originalPath) {
+		t.Fatalf("codex hint should use the dedicated catalog path, got %q", codex.Hint)
+	}
+
+	res, err := app.ExportHarness("codex", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Path != dedicated {
+		t.Fatalf("default export path = %q, want %q", res.Path, dedicated)
+	}
+	if got, err := os.ReadFile(originalPath); err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("original models.json changed after export: %q, %v", got, err)
+	}
+
+	// 独立文件存在后，自动同步也只写独立文件，仍不触碰原始 models.json。
+	app2, err := New(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := app2.GetState().CodexCatalogCount; got != st.EnabledCount {
+		t.Fatalf("dedicated catalog sync count = %d, want %d", got, st.EnabledCount)
+	}
+	if got, err := os.ReadFile(originalPath); err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("original models.json changed after auto-sync: %q, %v", got, err)
+	}
+}
+
 func TestReadCodexCatalogSettingAndPathResolution(t *testing.T) {
 	home := t.TempDir()
 	cases := []struct {
@@ -430,6 +494,38 @@ func TestCodexCatalogModelMappingHelpers(t *testing.T) {
 	}
 	if got := strings.Join(codexInputModalities([]string{"text", "image", "text", "bogus"}), ","); got != "text,image" {
 		t.Fatalf("modalities = %q, want text,image", got)
+	}
+}
+
+func TestCodexCatalogPathsUseProvidedOSStyle(t *testing.T) {
+	info := codexCatalogInfo{
+		ConfigPath:  `C:\Users\liyou\.codex\config.toml`,
+		DefaultPath: `C:\Users\liyou\.codex\provider-gateway-models.json`,
+		TargetPath:  `C:\Users\liyou\.codex\provider-gateway-models.json`,
+	}
+	hint := codexCatalogHint(info)
+	for _, want := range []string{
+		info.ConfigPath,
+		info.DefaultPath,
+		"model_catalog_json = '" + info.DefaultPath + "'",
+	} {
+		if !strings.Contains(hint, want) {
+			t.Fatalf("windows hint missing %q: %s", want, hint)
+		}
+	}
+	if strings.Contains(hint, "~/.codex") {
+		t.Fatalf("windows hint should not mix unix-style path: %s", hint)
+	}
+
+	custom := info
+	custom.TargetPath = `D:\Codex\custom-models.json`
+	custom.Custom = true
+	customHint := codexCatalogHint(custom)
+	if !strings.Contains(customHint, custom.TargetPath) || !strings.Contains(customHint, custom.DefaultPath) {
+		t.Fatalf("custom windows hint should use provided paths verbatim: %s", customHint)
+	}
+	if strings.Contains(customHint, "~/.codex") {
+		t.Fatalf("custom windows hint should not mix unix-style path: %s", customHint)
 	}
 }
 

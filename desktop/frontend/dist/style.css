@@ -369,13 +369,31 @@ svg { flex: 0 0 auto; }
 
 .key-row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; padding: 12px 20px; border-bottom: 1px solid var(--line); }
 .key-row-label { color: var(--ink-3); font-size: 12px; flex: 0 0 auto; }
+.key-status {
+  display: inline-flex; align-items: center; flex: 0 0 auto; padding: 2px 7px;
+  border-radius: 5px; border: 1px solid var(--line); background: var(--surface-2);
+  color: var(--ink-4); font-size: 11px; font-weight: 600; line-height: 1.6; white-space: nowrap;
+}
+.key-status.is-set { color: var(--success); border-color: rgba(63,125,90,.3); background: var(--success-soft); }
+.key-status.is-unset { color: var(--ink-4); }
+.key-input-wrap { position: relative; display: flex; align-items: center; flex: 1 1 220px; min-width: 150px; }
 .key-row input {
-  flex: 1 1 220px; min-width: 150px; height: 33px; padding: 0 10px;
+  width: 100%; min-width: 0; height: 33px; padding: 0 10px;
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--ink);
   font-size: 13px; outline: none; transition: border-color .15s ease, box-shadow .15s ease;
 }
+.key-input-wrap.has-toggle input { padding-right: 36px; }
 .key-row input::placeholder { color: var(--ink-4); }
 .key-row input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.key-reveal {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  width: 27px; height: 27px; padding: 0; display: grid; place-items: center;
+  border: none; border-radius: 5px; background: transparent; color: var(--ink-4); cursor: pointer;
+  transition: color .15s ease, background .15s ease;
+}
+.key-reveal:hover { color: var(--ink-2); background: var(--hover); }
+.key-reveal:focus-visible { outline: 2px solid rgba(218,119,86,.45); outline-offset: 1px; }
+.key-reveal.is-visible { color: var(--accent-strong); }
 
 .notice {
   display: flex; align-items: flex-start; gap: 9px; margin: 13px 20px 0; padding: 10px 12px;

@@ -74,14 +74,16 @@ type ModelView struct {
 }
 
 type ProviderView struct {
-	Name        string        `json:"name"`
-	Type        string        `json:"type"`
-	Enabled     bool          `json:"enabled"`
-	KeyEnvs     []string      `json:"keyEnvs"`
-	IsWorkBuddy bool          `json:"isWorkBuddy"`
-	CatalogErr  string        `json:"catalogErr"`
-	Models      []ModelView   `json:"models"`
-	Endpoint    *EndpointView `json:"endpoint,omitempty"`
+	Name          string        `json:"name"`
+	Type          string        `json:"type"`
+	Enabled       bool          `json:"enabled"`
+	KeyEnvs       []string      `json:"keyEnvs"`
+	APIKeySet     bool          `json:"apiKeySet"`
+	APIKeyFromEnv string        `json:"apiKeyFromEnv,omitempty"`
+	IsWorkBuddy   bool          `json:"isWorkBuddy"`
+	CatalogErr    string        `json:"catalogErr"`
+	Models        []ModelView   `json:"models"`
+	Endpoint      *EndpointView `json:"endpoint,omitempty"`
 }
 
 // EndpointView 是自定义端点编辑表单需要的配置（不含任何密钥）。
@@ -185,11 +187,16 @@ func (a *App) GetState() State {
 	for _, name := range names {
 		rt := a.runtimes[name]
 		pc := a.cfg.Providers[name]
-		pv := ProviderView{Name: name, Type: rt.Type, Enabled: pc.IsEnabled(), KeyEnvs: rt.KeyEnvs, IsWorkBuddy: rt.Type == "workbuddy", CatalogErr: a.catalogErrs[name]}
+		apiKeySet, apiKeyFromEnv := rt.APIKeyStatus()
+		pv := ProviderView{
+			Name: name, Type: rt.Type, Enabled: pc.IsEnabled(), KeyEnvs: rt.KeyEnvs,
+			APIKeySet: apiKeySet, APIKeyFromEnv: apiKeyFromEnv,
+			IsWorkBuddy: rt.Type == "workbuddy", CatalogErr: a.catalogErrs[name],
+		}
 		if rt.Type == "custom" {
 			ep := &EndpointView{
 				BaseURL: pc.BaseURL, Protocols: canonicalProtocolNames(pc.Protocols),
-				ModelsURL: pc.ModelsURL, QuotaURL: pc.QuotaURL, QuotaFormat: pc.QuotaFormat, APIKeySet: rt.APIKeyValue() != "",
+				ModelsURL: pc.ModelsURL, QuotaURL: pc.QuotaURL, QuotaFormat: pc.QuotaFormat, APIKeySet: apiKeySet,
 			}
 			if len(pc.ProtocolURLs) > 0 {
 				ep.ProtocolURLs = map[string]string{}
@@ -296,7 +303,7 @@ func (a *App) SetGatewayAPIKey(key string) error {
 }
 
 // SetProviderAPIKey 保存某渠道的上游 API 密钥到配置（明文落盘 0600；留空=清除）。
-// 密钥不经 GetState 回显，前端只显示已配置的环境变量名。
+// 密钥不经 GetState 回显，仅暴露是否已配置及环境变量来源。
 func (a *App) SetProviderAPIKey(name string, key string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -311,6 +318,18 @@ func (a *App) SetProviderAPIKey(name string, key string) error {
 	}
 	a.syncProviderLocked(name)
 	return nil
+}
+
+// GetProviderAPIKey 返回某渠道当前生效的上游 API 密钥，仅用于桌面端
+// “显示/隐藏密码”切换，不随 GetState 周期轮询下发。
+func (a *App) GetProviderAPIKey(name string) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	rt, ok := a.runtimes[name]
+	if !ok {
+		return "", fmt.Errorf("unknown provider %q", name)
+	}
+	return rt.APIKeyValue(), nil
 }
 
 func (a *App) SetProviderEnabled(name string, enabled bool) error {

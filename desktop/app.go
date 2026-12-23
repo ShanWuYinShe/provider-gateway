@@ -50,6 +50,10 @@ func (a *App) SetProviderAPIKey(provider, key string) error {
 	return a.core.SetProviderAPIKey(provider, key)
 }
 
+func (a *App) GetProviderAPIKey(provider string) (string, error) {
+	return a.core.GetProviderAPIKey(provider)
+}
+
 func (a *App) AddCustomEndpoint(name string, in desktopapp.CustomEndpointInput) error {
 	return a.core.AddCustomEndpoint(name, in)
 }

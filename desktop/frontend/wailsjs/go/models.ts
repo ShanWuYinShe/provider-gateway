@@ -144,6 +144,7 @@ export namespace desktopapp {
 	    defaultPath: string;
 	    hint: string;
 	    modelCount: number;
+	    configPath?: string;
 
 	    static createFrom(source: any = {}) {
 	        return new HarnessExportView(source);
@@ -159,6 +160,7 @@ export namespace desktopapp {
 	        this.defaultPath = source["defaultPath"];
 	        this.hint = source["hint"];
 	        this.modelCount = source["modelCount"];
+	        this.configPath = source["configPath"];
 	    }
 	}
 	export class ModelView {
@@ -192,6 +194,8 @@ export namespace desktopapp {
 	    type: string;
 	    enabled: boolean;
 	    keyEnvs: string[];
+	    apiKeySet: boolean;
+	    apiKeyFromEnv?: string;
 	    isWorkBuddy: boolean;
 	    catalogErr: string;
 	    models: ModelView[];
@@ -207,6 +211,8 @@ export namespace desktopapp {
 	        this.type = source["type"];
 	        this.enabled = source["enabled"];
 	        this.keyEnvs = source["keyEnvs"];
+	        this.apiKeySet = source["apiKeySet"];
+	        this.apiKeyFromEnv = source["apiKeyFromEnv"];
 	        this.isWorkBuddy = source["isWorkBuddy"];
 	        this.catalogErr = source["catalogErr"];
 	        this.models = this.convertValues(source["models"], ModelView);

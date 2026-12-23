@@ -22,6 +22,10 @@ export function ExportHarness(arg1, arg2) {
   return window['go']['main']['App']['ExportHarness'](arg1, arg2);
 }
 
+export function GetProviderAPIKey(arg1) {
+  return window['go']['main']['App']['GetProviderAPIKey'](arg1);
+}
+
 export function GetState() {
   return window['go']['main']['App']['GetState']();
 }
