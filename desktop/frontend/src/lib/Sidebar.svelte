@@ -63,6 +63,10 @@
   function quotaOkCount() {
     return (ui.state?.providers || []).filter((p) => p.quota && p.quota.status === 'ok').length;
   }
+  function requestCount() {
+    const n = ui.state?.monitoring?.totalRequests || 0;
+    return n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'k' : String(n);
+  }
   function footerText() {
     const st = ui.state;
     if (!st) return '';
@@ -158,6 +162,14 @@
           <span class="add-sub">各 Provider 剩余额度</span>
         </span>
         <span id="quotaOkCount" class="nav-count hidden" title="当前额度正常的渠道数">{quotaOkCount()}</span>
+      </button>
+      <button id="btnOpenMonitor" type="button" class="sidebar-nav-btn" class:is-active={ui.activeView === 'monitor'} aria-current={ui.activeView === 'monitor' ? 'page' : undefined} aria-label="打开 Provider 调用监控" onclick={() => setView('monitor')}>
+        <span class="nav-icon" aria-hidden="true"><Icon name="activity" size={16} /></span>
+        <span class="add-text">
+          <span class="add-title">调用监控</span>
+          <span class="add-sub">缓存命中 · 最近请求</span>
+        </span>
+        <span class="nav-count" title="累计已观测请求数">{requestCount()}</span>
       </button>
       <button id="btnOpenExports" type="button" class="sidebar-nav-btn" class:is-active={ui.activeView === 'exports'} aria-current={ui.activeView === 'exports' ? 'page' : undefined} aria-label="打开 Harness 模型文件导出" onclick={() => setView('exports')}>
         <span class="nav-icon" aria-hidden="true"><Icon name="download" size={16} /></span>

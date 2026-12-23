@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"providergateway/internal/config"
+	"providergateway/internal/monitor"
 	"providergateway/internal/providers"
 	"providergateway/internal/registry"
 	"providergateway/internal/server"
@@ -36,6 +37,7 @@ type App struct {
 	quotaUpdatedAt    string
 	quotaInflight     bool
 	quotaDone         chan struct{}
+	monitor           *monitor.Store
 }
 
 func DefaultConfigPath() string {
@@ -61,7 +63,11 @@ func New(cfgPath string) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	app := &App{cfg: cfg, cfgPath: cfgPath, reg: reg, runtimes: runtimes, catalogErrs: map[string]string{}, quotas: map[string]QuotaView{}}
+	app := &App{
+		cfg: cfg, cfgPath: cfgPath, reg: reg, runtimes: runtimes,
+		catalogErrs: map[string]string{}, quotas: map[string]QuotaView{},
+		monitor: monitor.New(monitor.DefaultRecentLimit),
+	}
 	app.syncCodexCatalogLocked()
 	app.refreshQuotasLocked()
 	return app, nil
@@ -144,21 +150,23 @@ func canonicalProtocolNames(in []string) []string {
 }
 
 type State struct {
-	Listen            string              `json:"listen"`
-	DisplayBase       string              `json:"displayBase"`
-	ApiBase           string              `json:"apiBase"`
-	GatewayKeySet     bool                `json:"gatewayKeySet"`
-	Running           bool                `json:"running"`
-	ServeErr          string              `json:"serveErr"`
-	ConfigPath        string              `json:"configPath"`
-	EnabledCount      int                 `json:"enabledCount"`
-	TotalCount        int                 `json:"totalCount"`
-	CodexCatalogCount int                 `json:"codexCatalogCount"`
-	CodexCatalogErr   string              `json:"codexCatalogErr,omitempty"`
-	Harnesses         []HarnessExportView `json:"harnesses"`
-	Providers         []ProviderView      `json:"providers"`
-	Presets           []PresetView        `json:"presets"`
-	QuotaUpdatedAt    string              `json:"quotaUpdatedAt,omitempty"`
+	Listen                      string              `json:"listen"`
+	DisplayBase                 string              `json:"displayBase"`
+	ApiBase                     string              `json:"apiBase"`
+	GatewayKeySet               bool                `json:"gatewayKeySet"`
+	Running                     bool                `json:"running"`
+	ServeErr                    string              `json:"serveErr"`
+	ConfigPath                  string              `json:"configPath"`
+	EnabledCount                int                 `json:"enabledCount"`
+	TotalCount                  int                 `json:"totalCount"`
+	CodexCatalogCount           int                 `json:"codexCatalogCount"`
+	CodexCatalogErr             string              `json:"codexCatalogErr,omitempty"`
+	Harnesses                   []HarnessExportView `json:"harnesses"`
+	Providers                   []ProviderView      `json:"providers"`
+	Presets                     []PresetView        `json:"presets"`
+	QuotaUpdatedAt              string              `json:"quotaUpdatedAt,omitempty"`
+	QuotaRefreshIntervalSeconds int                 `json:"quotaRefreshIntervalSeconds"`
+	Monitoring                  monitor.Snapshot    `json:"monitoring"`
 }
 
 // PresetView 描述一个可以一键启用的内置 provider。
@@ -274,6 +282,8 @@ func (a *App) GetState() State {
 	}
 	st.Harnesses = a.harnessExportViewsLocked()
 	st.QuotaUpdatedAt = a.quotaUpdatedAt
+	st.QuotaRefreshIntervalSeconds = int(quotaAutoRefreshInterval / time.Second)
+	st.Monitoring = a.monitor.Snapshot()
 	for _, presetName := range config.BuiltinPresetNames() {
 		preset := config.BuiltinPresets[presetName]
 		pc, added := a.cfg.Providers[presetName]
@@ -336,7 +346,7 @@ func (a *App) SetListen(addr string) error {
 		a.cfg.Listen = oldAddr
 		return err
 	}
-	srv := &http.Server{Addr: addr, Handler: server.New(a.cfg, a.reg, a.runtimes).Handler(), ReadHeaderTimeout: 30 * time.Second}
+	srv := &http.Server{Addr: addr, Handler: server.NewWithMonitor(a.cfg, a.reg, a.runtimes, a.monitor).Handler(), ReadHeaderTimeout: 30 * time.Second}
 	a.httpServer = srv
 	a.serveErr = nil
 	if oldSrv != nil {
@@ -540,7 +550,7 @@ func (a *App) startGatewayLocked() error {
 	if a.running {
 		return fmt.Errorf("gateway already running on %s", a.cfg.Listen)
 	}
-	srv := &http.Server{Addr: a.cfg.Listen, Handler: server.New(a.cfg, a.reg, a.runtimes).Handler(), ReadHeaderTimeout: 30 * time.Second}
+	srv := &http.Server{Addr: a.cfg.Listen, Handler: server.NewWithMonitor(a.cfg, a.reg, a.runtimes, a.monitor).Handler(), ReadHeaderTimeout: 30 * time.Second}
 	a.httpServer = srv
 	a.running = true
 	a.serveErr = nil

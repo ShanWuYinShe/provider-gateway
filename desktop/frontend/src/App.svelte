@@ -5,6 +5,7 @@
   import Sidebar from './lib/Sidebar.svelte';
   import ProvidersView from './lib/ProvidersView.svelte';
   import QuotaView from './lib/QuotaView.svelte';
+  import MonitoringView from './lib/MonitoringView.svelte';
   import HarnessView from './lib/HarnessView.svelte';
   import EndpointDialog from './lib/EndpointDialog.svelte';
   import Icon from './lib/Icon.svelte';
@@ -63,6 +64,9 @@
     </main>
     {#if ui.activeView === 'quotas'}
       <QuotaView />
+    {/if}
+    {#if ui.activeView === 'monitor'}
+      <MonitoringView />
     {/if}
     {#if ui.activeView === 'exports'}
       <HarnessView />

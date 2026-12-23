@@ -11,7 +11,7 @@ function writeLocal(key, value) {
 
 export const ui = $state({
   state: null,
-  activeView: ['providers', 'quotas', 'exports'].includes(readLocal('providerGateway.activeView', 'providers')) ? readLocal('providerGateway.activeView', 'providers') : 'providers',
+  activeView: ['providers', 'quotas', 'monitor', 'exports'].includes(readLocal('providerGateway.activeView', 'providers')) ? readLocal('providerGateway.activeView', 'providers') : 'providers',
   activeProvider: readLocal('providerGateway.activeProvider', ''),
   onlyEnabled: readLocal('providerGateway.onlyEnabled', '0') === '1',
   searchText: '',
@@ -36,7 +36,7 @@ export const MODEL_PAGE_SIZE = MODEL_PAGE;
 
 export async function refresh() {
   try { ui.state = await api().GetState(); } catch { return; }
-  if (ui.activeView !== 'providers' && ui.activeView !== 'quotas' && ui.activeView !== 'exports') setView('providers');
+  if (!['providers', 'quotas', 'monitor', 'exports'].includes(ui.activeView)) setView('providers');
   const providers = ui.state?.providers || [];
   if (providers.length && !providers.some((p) => p.name === ui.activeProvider)) {
     ui.activeProvider = providers[0].name;

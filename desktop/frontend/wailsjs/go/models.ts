@@ -334,6 +334,8 @@ export namespace desktopapp {
 	    providers: ProviderView[];
 	    presets: PresetView[];
 	    quotaUpdatedAt?: string;
+	    quotaRefreshIntervalSeconds: number;
+	    monitoring: monitor.Snapshot;
 	
 	    static createFrom(source: any = {}) {
 	        return new State(source);
@@ -356,6 +358,157 @@ export namespace desktopapp {
 	        this.providers = this.convertValues(source["providers"], ProviderView);
 	        this.presets = this.convertValues(source["presets"], PresetView);
 	        this.quotaUpdatedAt = source["quotaUpdatedAt"];
+	        this.quotaRefreshIntervalSeconds = source["quotaRefreshIntervalSeconds"];
+	        this.monitoring = this.convertValues(source["monitoring"], monitor.Snapshot);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
+export namespace monitor {
+	
+	export class ClientMetric {
+	    client: string;
+	    requests: number;
+	    successful: number;
+	    errors: number;
+	    successRate: number;
+	    inputTokens: number;
+	    outputTokens: number;
+	    cachedTokens: number;
+	    cacheHitRate?: number;
+	    lastSeenAt?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ClientMetric(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.client = source["client"];
+	        this.requests = source["requests"];
+	        this.successful = source["successful"];
+	        this.errors = source["errors"];
+	        this.successRate = source["successRate"];
+	        this.inputTokens = source["inputTokens"];
+	        this.outputTokens = source["outputTokens"];
+	        this.cachedTokens = source["cachedTokens"];
+	        this.cacheHitRate = source["cacheHitRate"];
+	        this.lastSeenAt = source["lastSeenAt"];
+	    }
+	}
+	export class ProviderMetric {
+	    provider: string;
+	    requests: number;
+	    successful: number;
+	    errors: number;
+	    successRate: number;
+	    inputTokens: number;
+	    outputTokens: number;
+	    cachedTokens: number;
+	    cacheHitRate?: number;
+	    avgDurationMs: number;
+	    lastStatus: number;
+	    lastRequestAt?: string;
+	    lastError?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProviderMetric(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.provider = source["provider"];
+	        this.requests = source["requests"];
+	        this.successful = source["successful"];
+	        this.errors = source["errors"];
+	        this.successRate = source["successRate"];
+	        this.inputTokens = source["inputTokens"];
+	        this.outputTokens = source["outputTokens"];
+	        this.cachedTokens = source["cachedTokens"];
+	        this.cacheHitRate = source["cacheHitRate"];
+	        this.avgDurationMs = source["avgDurationMs"];
+	        this.lastStatus = source["lastStatus"];
+	        this.lastRequestAt = source["lastRequestAt"];
+	        this.lastError = source["lastError"];
+	    }
+	}
+	export class RequestRecord {
+	    id: number;
+	    startedAt: string;
+	    provider?: string;
+	    model?: string;
+	    client: string;
+	    protocol: string;
+	    stream: boolean;
+	    status: number;
+	    durationMs: number;
+	    inputTokens: number;
+	    outputTokens: number;
+	    cachedTokens: number;
+	    cacheHitRate?: number;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RequestRecord(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.startedAt = source["startedAt"];
+	        this.provider = source["provider"];
+	        this.model = source["model"];
+	        this.client = source["client"];
+	        this.protocol = source["protocol"];
+	        this.stream = source["stream"];
+	        this.status = source["status"];
+	        this.durationMs = source["durationMs"];
+	        this.inputTokens = source["inputTokens"];
+	        this.outputTokens = source["outputTokens"];
+	        this.cachedTokens = source["cachedTokens"];
+	        this.cacheHitRate = source["cacheHitRate"];
+	        this.error = source["error"];
+	    }
+	}
+	export class Snapshot {
+	    recentLimit: number;
+	    totalRequests: number;
+	    startedAt: string;
+	    providers: ProviderMetric[];
+	    clients: ClientMetric[];
+	    recent: RequestRecord[];
+	
+	    static createFrom(source: any = {}) {
+	        return new Snapshot(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.recentLimit = source["recentLimit"];
+	        this.totalRequests = source["totalRequests"];
+	        this.startedAt = source["startedAt"];
+	        this.providers = this.convertValues(source["providers"], ProviderMetric);
+	        this.clients = this.convertValues(source["clients"], ClientMetric);
+	        this.recent = this.convertValues(source["recent"], RequestRecord);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
