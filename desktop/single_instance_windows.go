@@ -13,11 +13,13 @@ const (
 )
 
 var (
-	kernel32        = syscall.NewLazyDLL("kernel32.dll")
-	procCreateMutex = kernel32.NewProc("CreateMutexW")
-	procFindWindow  = user32.NewProc("FindWindowW")
-	procShowWindow  = user32.NewProc("ShowWindow")
-	procIsIconic    = user32.NewProc("IsIconic")
+	user32                  = syscall.NewLazyDLL("user32.dll")
+	procSetForegroundWindow = user32.NewProc("SetForegroundWindow")
+	procFindWindow          = user32.NewProc("FindWindowW")
+	procShowWindow          = user32.NewProc("ShowWindow")
+	procIsIconic            = user32.NewProc("IsIconic")
+	kernel32                = syscall.NewLazyDLL("kernel32.dll")
+	procCreateMutex         = kernel32.NewProc("CreateMutexW")
 )
 
 // acquireSingleInstance 使用命名 Mutex 保证同一用户会话只运行一个桌面实例。

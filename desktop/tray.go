@@ -7,23 +7,14 @@ import (
 	"fyne.io/systray"
 )
 
-// trayMenuItem 是托盘菜单项的平台无关描述，供 Windows 自绘菜单使用。
-type trayMenuItem struct {
-	id        uint32
-	title     string
-	separator bool
-	disabled  bool
-}
-
-// trayController 管理系统托盘：左键双击显示/隐藏主窗口，右键打开菜单。
+// trayController 管理系统托盘：左键单击显示主窗口，右键打开菜单。
 // 关闭窗口时由 Wails 的 HideWindowOnClose 隐藏而非退出，网关在后台继续运行。
 type trayController struct {
 	app *App
 
-	menuMu    sync.Mutex
-	mStart    *systray.MenuItem
-	mStop     *systray.MenuItem
-	menuItems []trayMenuItem
+	menuMu sync.Mutex
+	mStart *systray.MenuItem
+	mStop  *systray.MenuItem
 }
 
 // startTray 在 wails.Run() 之前由主线程调用。
@@ -45,7 +36,6 @@ func (t *trayController) onReady() {
 	}
 	systray.SetTooltip("Provider Gateway - 本地 AI 网关")
 
-	// Windows 自绘菜单需要稳定 ID；菜单项按固定顺序创建，ID 从 1 起递增。
 	mShow := systray.AddMenuItem("显示主窗口", "打开 Provider Gateway 界面")
 	mStart := systray.AddMenuItem("启动网关", "启动本地 API 网关")
 	mStop := systray.AddMenuItem("停止网关", "停止本地 API 网关")
@@ -54,13 +44,6 @@ func (t *trayController) onReady() {
 
 	t.menuMu.Lock()
 	t.mStart, t.mStop = mStart, mStop
-	t.menuItems = []trayMenuItem{
-		{id: 1, title: "显示主窗口"},
-		{id: 2, title: "启动网关"},
-		{id: 3, title: "停止网关"},
-		{separator: true},
-		{id: 5, title: "退出"},
-	}
 	t.menuMu.Unlock()
 	t.syncGatewayState()
 	t.startTrayClickHandler()
@@ -96,28 +79,6 @@ func (t *trayController) syncGatewayState() {
 	} else {
 		t.mStart.Enable()
 		t.mStop.Disable()
-	}
-	for i := range t.menuItems {
-		if t.menuItems[i].id == 2 {
-			t.menuItems[i].disabled = !running
-		}
-		if t.menuItems[i].id == 3 {
-			t.menuItems[i].disabled = running
-		}
-	}
-}
-
-// dispatchTrayMenu 处理 Windows 自绘托盘菜单的命令 ID。
-func (t *trayController) dispatchTrayMenu(id uint32) {
-	switch id {
-	case 1:
-		t.showWindow()
-	case 2:
-		_ = t.app.StartGateway()
-	case 3:
-		_ = t.app.StopGateway()
-	case 5:
-		t.quitApp()
 	}
 }
 
