@@ -145,6 +145,25 @@ func (rt *Runtime) URLForFormat(m *registry.Model, format registry.Format) strin
 // ForceStream 表示该渠道上游强制流式（客户端要非流式时由网关聚合）。
 func (rt *Runtime) ForceStream() bool { return rt.wb != nil }
 
+// RefreshCredentialAfterUnauthorized 在 WorkBuddy 上游明确拒绝 accessToken（401）后
+// 强制单飞刷新一次；返回 false 表示该渠道不参与 401 刷新（非 WorkBuddy）。
+func (rt *Runtime) RefreshCredentialAfterUnauthorized(_ string) bool {
+	return rt.wb != nil
+}
+
+// PrepareUpstreamAfterUnauthorized 在 WorkBuddy 401 后强制刷新凭据并重建上游请求头，
+// 失败时返回明确需要重新登录的错误；非 WorkBuddy 渠道不应调用。
+func (rt *Runtime) PrepareUpstreamAfterUnauthorized(req *http.Request, m *registry.Model, format registry.Format, inbound http.Header, sessionID string, body map[string]any, staleAuthorization string) error {
+	if rt.wb == nil {
+		return fmt.Errorf("upstream 401 unauthorized")
+	}
+	stale := strings.TrimPrefix(staleAuthorization, "Bearer ")
+	if _, err := rt.wb.refreshAfterUnauthorized(stale); err != nil {
+		return err
+	}
+	return rt.ApplyAuth(req, m, format, inbound, sessionID, body)
+}
+
 // PrepareBody 对即将发往上游的请求体做渠道整形（workbuddy 专用，其余渠道原样）。
 func (rt *Runtime) PrepareBody(body map[string]any) error {
 	if rt.wb != nil {

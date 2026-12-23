@@ -513,60 +513,77 @@ func (rt *Runtime) queryWorkBuddyQuota(ctx context.Context, r QuotaResult) Quota
 	if cred == nil {
 		return quotaFailed(r, fmt.Errorf("workbuddy credential unavailable"))
 	}
-	now := time.Now()
-	payload := struct {
-		PageNumber               int    `json:"PageNumber"`
-		PageSize                 int    `json:"PageSize"`
-		ProductCode              string `json:"ProductCode"`
-		Status                   []int  `json:"Status"`
-		PackageEndTimeRangeBegin string `json:"PackageEndTimeRangeBegin"`
-		PackageEndTimeRangeEnd   string `json:"PackageEndTimeRangeEnd"`
-	}{
-		PageNumber: 1, PageSize: 100, ProductCode: "p_tcaca", Status: []int{0, 3},
-		PackageEndTimeRangeBegin: now.Format("2006-01-02 15:04:05"),
-		PackageEndTimeRangeEnd:   now.Add(365 * 101 * 24 * time.Hour).Format("2006-01-02 15:04:05"),
+	doQuery := func(c *wbCredential, access string) (QuotaResult, []byte, int) {
+		now := time.Now()
+		payload := struct {
+			PageNumber               int    `json:"PageNumber"`
+			PageSize                 int    `json:"PageSize"`
+			ProductCode              string `json:"ProductCode"`
+			Status                   []int  `json:"Status"`
+			PackageEndTimeRangeBegin string `json:"PackageEndTimeRangeBegin"`
+			PackageEndTimeRangeEnd   string `json:"PackageEndTimeRangeEnd"`
+		}{
+			PageNumber: 1, PageSize: 100, ProductCode: "p_tcaca", Status: []int{0, 3},
+			PackageEndTimeRangeBegin: now.Format("2006-01-02 15:04:05"),
+			PackageEndTimeRangeEnd:   now.Add(365 * 101 * 24 * time.Hour).Format("2006-01-02 15:04:05"),
+		}
+		body, _ := json.Marshal(payload)
+		base := rt.wb.billingBaseFor(c)
+		if rt.wb.quotaBaseOverride != "" {
+			base = rt.wb.quotaBaseOverride
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/v2/billing/meter/get-user-resource", bytes.NewReader(body))
+		if err != nil {
+			return quotaFailed(r, fmt.Errorf("workbuddy billing: %w", err)), nil, 0
+		}
+		for k, v := range rt.wb.commonHeaders(c) {
+			req.Header.Set(k, v)
+		}
+		req.Header.Set("Authorization", "Bearer "+access)
+		if c.UID != "" {
+			req.Header.Set("X-User-Id", c.UID)
+		}
+		if c.EnterpriseID != "" {
+			req.Header.Set("X-Enterprise-Id", c.EnterpriseID)
+			req.Header.Set("X-Tenant-Id", c.EnterpriseID)
+		}
+		if c.Domain != "" {
+			req.Header.Set("X-Domain", c.Domain)
+		}
+		resp, err := upstream.Client.Do(req)
+		if err != nil {
+			return quotaFailed(r, fmt.Errorf("workbuddy billing: %w", err)), nil, 0
+		}
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if err != nil {
+			return quotaFailed(r, fmt.Errorf("workbuddy billing: %w", err)), nil, 0
+		}
+		return r, raw, resp.StatusCode
 	}
-	body, _ := json.Marshal(payload)
-	base := rt.wb.billingBaseFor(cred)
-	if rt.wb.quotaBaseOverride != "" {
-		base = rt.wb.quotaBaseOverride
+	res, raw, status := doQuery(cred, token)
+	if status == 0 {
+		return res
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/v2/billing/meter/get-user-resource", bytes.NewReader(body))
-	if err != nil {
-		return quotaFailed(r, fmt.Errorf("workbuddy billing: %w", err))
-	}
-	for k, v := range rt.wb.commonHeaders(cred) {
-		req.Header.Set(k, v)
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	if cred.UID != "" {
-		req.Header.Set("X-User-Id", cred.UID)
-	}
-	if cred.EnterpriseID != "" {
-		req.Header.Set("X-Enterprise-Id", cred.EnterpriseID)
-		req.Header.Set("X-Tenant-Id", cred.EnterpriseID)
-	}
-	if cred.Domain != "" {
-		req.Header.Set("X-Domain", cred.Domain)
-	}
-	resp, err := upstream.Client.Do(req)
-	if err != nil {
-		return quotaFailed(r, fmt.Errorf("workbuddy billing: %w", err))
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return quotaFailed(r, fmt.Errorf("workbuddy billing: %w", err))
+	if status == http.StatusUnauthorized {
+		refreshed, rerr := rt.wb.refreshAfterUnauthorized(cred.AccessToken)
+		if rerr != nil {
+			return quotaFailed(r, rerr)
+		}
+		res, raw, status = doQuery(refreshed, refreshed.AccessToken)
+		if status == 0 {
+			return res
+		}
 	}
 	env, envErr := parseEnvelope(raw)
 	if envErr != nil {
-		if resp.StatusCode != http.StatusOK {
-			return quotaFailed(r, fmt.Errorf("workbuddy billing: HTTP %d: %s", resp.StatusCode, quotaBodyMessage(raw)))
+		if status != http.StatusOK {
+			return quotaFailed(r, fmt.Errorf("workbuddy billing: HTTP %d: %s", status, quotaBodyMessage(raw)))
 		}
 		return quotaFailed(r, fmt.Errorf("workbuddy billing: %w", envErr))
 	}
-	if resp.StatusCode != http.StatusOK || env.Code != 0 {
-		return quotaFailed(r, fmt.Errorf("workbuddy billing: HTTP %d: %s", resp.StatusCode, truncateStr(env.Msg, 240)))
+	if status != http.StatusOK || env.Code != 0 {
+		return quotaFailed(r, fmt.Errorf("workbuddy billing: HTTP %d: %s", status, truncateStr(env.Msg, 240)))
 	}
 	d := &WorkBuddyQuotaDetails{Accounts: []WorkBuddyQuotaAccount{}}
 	response := asStringMap(env.Data["Response"])

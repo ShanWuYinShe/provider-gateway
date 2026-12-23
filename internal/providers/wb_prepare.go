@@ -53,29 +53,29 @@ func (p *workBuddyProvider) applyHeaders(req *http.Request, sessionID string, bo
 	}
 	req.Header.Set("Accept", "text/event-stream")
 	if cred != nil {
-		if cred.UID != "" {
-			req.Header.Set("X-User-Id", cred.UID)
-		} else {
-			req.Header.Set("X-No-User-Id", "1")
-		}
-		if cred.EnterpriseID != "" {
-			req.Header.Set("X-Enterprise-Id", cred.EnterpriseID)
-		} else {
-			req.Header.Set("X-No-Enterprise-Id", "1")
-		}
-		if cred.Domain != "" {
-			req.Header.Set("X-Domain", cred.Domain)
-		} else {
-			req.Header.Set("X-No-Department-Info", "1")
+		for k, v := range p.identityHeaders(cred) {
+			req.Header.Set(k, v)
 		}
 		req.Header.Set("Authorization", "Bearer "+cred.AccessToken)
 	}
 	req.Header.Set("X-Product", "SaaS")
 	req.Header.Set("X-Agent-Type", "chat")
 	req.Header.Set("X-Agent-Intent", "craft")
-	req.Header.Set("X-IDE-Type", "cli")
-	req.Header.Set("X-IDE-Name", "cli")
-	req.Header.Set("X-IDE-Version", wbCLIVersion)
+	ideName := "cli"
+	ideVersion := wbCLIVersion
+	currentCn := cred != nil && cred.usesCnGateway()
+	if currentCn {
+		ideName = "WorkBuddy"
+		ideVersion = wbCNAppVersion
+	}
+	req.Header.Set("X-IDE-Type", ideName)
+	req.Header.Set("X-IDE-Name", ideName)
+	req.Header.Set("X-IDE-Version", ideVersion)
+	if currentCn {
+		req.Header.Set("X-Private-Data", "true")
+		req.Header.Set("X-Agent-Purpose", "conversation")
+		req.Header.Set("X-Codebuddy-Request", "1")
+	}
 	convID := ""
 	if body != nil {
 		if v, ok := body["conversation_id"].(string); ok && strings.TrimSpace(v) != "" {

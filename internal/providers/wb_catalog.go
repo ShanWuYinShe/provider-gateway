@@ -22,10 +22,14 @@ import (
 const (
 	wbCNChatBase                = "https://copilot.tencent.com"
 	wbCNBillingBase             = "https://www.codebuddy.cn"
+	wbCNGatewayBase             = "https://www.workbuddy.cn"
 	wbGlobalBase                = "https://www.workbuddy.ai"
 	wbCLIVersion                = "2.63.2"
 	wbClientUA                  = "CLI/2.63.2 CodeBuddy/2.63.2"
+	wbCNAppVersion              = "5.13.2"
+	wbCNClientUA                = "WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.185.0"
 	wbInternationalSystemPrompt = "You are a helpful assistant."
+	wbGatewayRefreshInterval    = 30 * time.Second
 )
 
 var wbEffortOrder = []string{"low", "medium", "high", "xhigh", "max"}
@@ -73,20 +77,21 @@ func wbReasoningLevels(reasoning bool, meta wbModelMeta) []string {
 // workBuddyProvider 负责 WorkBuddy 通道：桌面凭据、目录、渠道头与请求整形。
 // 协议细节对齐 dsh-any-connect 插件的 upstream-workbuddy 系列实现（见 README 出处）。
 type workBuddyProvider struct {
-	name        string
-	cfg         config.ProviderConfig
-	credMu      sync.Mutex
-	cred        *wbCredential
-	secretMu    sync.Mutex
-	secret      string
-	refreshMu   sync.Mutex
-	lastRefresh time.Time
-	catalogMu   sync.RWMutex
-	catalog     []registry.Model
-	meta        map[string]wbModelMeta
-	reg         *registry.Registry
-	enabledFn   func() bool
-	modelsFn    func() []string
+	name               string
+	cfg                config.ProviderConfig
+	credMu             sync.Mutex
+	cred               *wbCredential
+	secretMu           sync.Mutex
+	secret             string
+	refreshMu          sync.Mutex
+	lastRefresh        time.Time
+	lastRefreshFailure time.Time
+	catalogMu          sync.RWMutex
+	catalog            []registry.Model
+	meta               map[string]wbModelMeta
+	reg                *registry.Registry
+	enabledFn          func() bool
+	modelsFn           func() []string
 
 	// quotaBaseOverride 仅测试用：替换 billingBase，生产为空。
 	quotaBaseOverride string
@@ -302,7 +307,7 @@ func (p *workBuddyProvider) refreshCatalogOnce() (int, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	models, metas, err := p.fetchCatalog(ctx, cred)
+	models, metas, err := p.fetchCatalogWithRefresh(ctx, cred)
 	if err != nil {
 		return 0, fmt.Errorf("catalog refresh failed: %w (keeping %d models)", err, len(p.models()))
 	}
@@ -341,26 +346,24 @@ func (p *workBuddyProvider) appVersion() string {
 
 func (p *workBuddyProvider) fetchCatalog(ctx context.Context, cred *wbCredential) ([]registry.Model, map[string]wbModelMeta, error) {
 	international := cred.region() == "global"
+	currentCn := cred.usesCnGateway()
+	appDocument := international || currentCn
 	chatBase := p.chatBaseFor(cred)
 	path := "/console/enterprises/personal/models"
 	ua := wbClientUA
-	if international {
+	ua = p.clientUserAgent(cred)
+	if appDocument {
 		path = "/v3/config"
-		ua = "WorkBuddyAI/" + p.appVersion()
+		if international {
+			ua = "WorkBuddyAI/" + p.appVersion()
+		}
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, chatBase+path, nil)
 	if err != nil {
 		return nil, nil, err
 	}
-	httpReq.Header.Set("Authorization", "Bearer "+cred.AccessToken)
-	httpReq.Header.Set("Accept", "application/json")
-	origin := p.billingBaseFor(cred)
-	httpReq.Header.Set("Origin", origin)
-	httpReq.Header.Set("Referer", origin+"/")
-	httpReq.Header.Set("User-Agent", ua)
-	if international {
-		httpReq.Header.Set("X-Requested-With", "XMLHttpRequest")
-		httpReq.Header.Set("X-Product", "SaaS")
+	for k, v := range p.catalogHeaders(cred, ua) {
+		httpReq.Header.Set(k, v)
 	}
 	resp, err := upstream.Client.Do(httpReq)
 	if err != nil {
@@ -368,6 +371,9 @@ func (p *workBuddyProvider) fetchCatalog(ctx context.Context, cred *wbCredential
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if resp.StatusCode == 401 || isWbUnauthorized(nil, 0, data) {
+		return nil, nil, fmt.Errorf("catalog rejected (HTTP_%d): %s", resp.StatusCode, truncateStr(string(data), 160))
+	}
 	env, err := parseEnvelope(data)
 	if err != nil {
 		return nil, nil, err
@@ -406,7 +412,7 @@ func (p *workBuddyProvider) fetchCatalog(ctx context.Context, cred *wbCredential
 	byID := map[string]registry.Model{}
 	metas := map[string]wbModelMeta{}
 	for _, row := range rawRows {
-		m, meta, ok := parseWbModelRow(p.name, chatBase+"/v2", row, international)
+		m, meta, ok := parseWbModelRow(p.name, chatBase+"/v2", row, appDocument)
 		if ok {
 			byID[m.ID] = m
 			metas[m.ID] = meta
@@ -424,7 +430,7 @@ func (p *workBuddyProvider) fetchCatalog(ctx context.Context, cred *wbCredential
 	return out, metas, nil
 }
 
-func parseWbModelRow(provider, baseURL string, row map[string]any, international bool) (registry.Model, wbModelMeta, bool) {
+func parseWbModelRow(provider, baseURL string, row map[string]any, appDocument bool) (registry.Model, wbModelMeta, bool) {
 	id := strField(row, "id")
 	if id == "" || row["disabled"] == true {
 		return registry.Model{}, wbModelMeta{}, false
@@ -435,7 +441,7 @@ func parseWbModelRow(provider, baseURL string, row map[string]any, international
 		return registry.Model{}, wbModelMeta{}, false
 	}
 	ctxW := int(inputTok)
-	if international {
+	if appDocument {
 		preferred := 0.0
 		if cm := asStringMap(row["contextWindow"]); cm != nil {
 			if v, ok := numField(cm, "defaultLength"); ok && v > preferred {
@@ -443,7 +449,7 @@ func parseWbModelRow(provider, baseURL string, row map[string]any, international
 			}
 			if arr, ok := cm["supportedLengths"].([]any); ok {
 				for _, item := range arr {
-					if f, ok := item.(float64); ok && f > preferred {
+					if f, ok := numField(map[string]any{"v": item}, "v"); ok && f > preferred {
 						preferred = f
 					}
 				}
@@ -480,4 +486,17 @@ func parseWbModelRow(provider, baseURL string, row map[string]any, international
 	}
 	m := registry.Model{Provider: provider, ID: id, Format: registry.FormatOpenAI, BaseURL: baseURL, ContextWindow: ctxW, MaxTokens: int(outputTok), Input: input, Reasoning: reasoning, ReasoningLevels: wbReasoningLevels(reasoning, meta)}
 	return m, meta, true
+}
+
+// fetchCatalogWithRefresh 在目录请求返回 401 时按官方协议强制刷新并单飞重放一次。
+func (p *workBuddyProvider) fetchCatalogWithRefresh(ctx context.Context, cred *wbCredential) ([]registry.Model, map[string]wbModelMeta, error) {
+	models, metas, err := p.fetchCatalog(ctx, cred)
+	if err == nil || !isWbUnauthorized(err, 0, nil) {
+		return models, metas, err
+	}
+	refreshed, rerr := p.refreshAfterUnauthorized(cred.AccessToken)
+	if rerr != nil {
+		return nil, nil, rerr
+	}
+	return p.fetchCatalog(ctx, refreshed)
 }

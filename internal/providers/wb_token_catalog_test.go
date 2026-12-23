@@ -91,7 +91,7 @@ func TestDoRefreshUpdatesCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	cred := &wbCredential{AccessToken: "old", RefreshToken: "rt1", Domain: "codebuddy.cn"}
-	if err := p.doRefresh(cred); err != nil {
+	if err := p.doRefresh(cred, false); err != nil {
 		t.Fatal(err)
 	}
 	if gotRefresh != "rt1" {
@@ -116,7 +116,7 @@ func TestDoRefreshFailureKeepsToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	cred := &wbCredential{AccessToken: "old", RefreshToken: "rt1", Domain: "codebuddy.cn"}
-	if err := p.doRefresh(cred); err == nil || !strings.Contains(err.Error(), "refresh expired") {
+	if err := p.doRefresh(cred, false); err == nil || !strings.Contains(err.Error(), "refresh expired") {
 		t.Fatalf("refresh failure err = %v", err)
 	}
 	if cred.AccessToken != "old" {
