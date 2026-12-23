@@ -110,6 +110,14 @@ func (a *App) CheckCredential(provider string) (string, error) {
 	return a.core.CheckCredential(provider)
 }
 
+func (a *App) RefreshQuotas() (map[string]desktopapp.QuotaView, error) {
+	return a.core.RefreshQuotas()
+}
+
+func (a *App) AddBuiltinProvider(name string) error {
+	return a.core.AddBuiltinProvider(name)
+}
+
 func (a *App) CopyText(s string) error {
 	return runtime.ClipboardSetText(a.runtimeContext(), s)
 }

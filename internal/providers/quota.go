@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"providergateway/internal/config"
 	"providergateway/internal/registry"
 	"providergateway/internal/upstream"
 )
@@ -25,15 +26,16 @@ const (
 // QuotaResult is the provider-neutral shape returned by GET /v1/quota.
 // Details is provider-specific and documented in README.
 type QuotaResult struct {
-	Provider  string `json:"provider"`
-	Type      string `json:"type"`
-	Enabled   bool   `json:"enabled"`
-	Status    string `json:"status"`
-	Kind      string `json:"kind,omitempty"`
-	CheckedAt string `json:"checkedAt"`
-	Summary   string `json:"summary,omitempty"`
-	Error     string `json:"error,omitempty"`
-	Details   any    `json:"details,omitempty"`
+	Provider  string        `json:"provider"`
+	Type      string        `json:"type"`
+	Enabled   bool          `json:"enabled"`
+	Status    string        `json:"status"`
+	Kind      string        `json:"kind,omitempty"`
+	CheckedAt string        `json:"checkedAt"`
+	Summary   string        `json:"summary,omitempty"`
+	Error     string        `json:"error,omitempty"`
+	Details   any           `json:"details,omitempty"`
+	Metrics   []QuotaMetric `json:"metrics,omitempty"` // 归一化展示行，便于桌面端统一呈现
 }
 
 type DeepSeekQuotaDetails struct {
@@ -135,12 +137,14 @@ func quotaFailed(r QuotaResult, err error) QuotaResult {
 // as errors so GET /v1/quota can report every provider independently.
 func (rt *Runtime) QueryQuota(ctx context.Context) QuotaResult {
 	r := quotaResult(rt)
-	if rt.Type == "custom" {
-		if strings.TrimSpace(rt.Cfg.QuotaURL) == "" {
-			r.Status = QuotaStatusUnsupported
-			r.Error = "no quotaUrl configured for this custom provider"
-			return r
-		}
+	if rt.Type == "custom" && strings.TrimSpace(rt.Cfg.QuotaURL) == "" {
+		r.Status = QuotaStatusUnsupported
+		r.Error = "no quotaUrl configured for this custom provider"
+		return r
+	}
+	if strings.TrimSpace(rt.Cfg.QuotaURL) != "" {
+		// 内置预设提供 quotaUrl 时，用内置 quotaFormat 解析（用户显式配置优先）。
+		// 这样所有有公开额度接口的 provider 无需手写 custom 端点即可查额度。
 		return rt.queryCustomQuota(ctx, r)
 	}
 	switch rt.Type {
@@ -271,29 +275,35 @@ func (rt *Runtime) queryCustomQuota(ctx context.Context, r QuotaResult) QuotaRes
 	}
 	r.Status = QuotaStatusOK
 	r.Kind = "custom"
-	r.Summary = fmt.Sprintf("自定义额度端点返回 HTTP %d（详见 details.body）", resp.StatusCode)
+	if preset, ok := config.PresetForConfig(rt.Name, rt.Cfg); ok && preset.QuotaKind != "" {
+		r.Kind = preset.QuotaKind
+	}
+	r.Summary = fmt.Sprintf("额度端点返回 HTTP %d（详见 details.body）", resp.StatusCode)
 	if details.Body == nil && details.Raw == "" {
-		r.Summary = fmt.Sprintf("自定义额度端点返回 HTTP %d（空响应）", resp.StatusCode)
+		r.Summary = fmt.Sprintf("额度端点返回 HTTP %d（空响应）", resp.StatusCode)
 	}
 	r.Details = details
+	r.Metrics = quotaMetrics(r)
 	if rt.Cfg.QuotaFormat != nil {
 		if details.Body == nil {
 			r.Status = QuotaStatusError
-			r.Kind = "custom"
 			r.Error = "quotaFormat: response is not valid JSON"
 			return r
 		}
 		q, err := parseCustomQuota(details.Body, rt.Cfg.QuotaFormat)
 		if err != nil {
 			r.Status = QuotaStatusError
-			r.Kind = "custom"
 			r.Error = "quotaFormat: " + err.Error()
 			return r
 		}
 		details.Quota = q
+		r.Metrics = quotaMetrics(r)
 		r.Summary = summarizeCustomQuota(q)
 		if r.Summary == "" {
-			r.Summary = fmt.Sprintf("自定义额度端点返回 HTTP %d（已按 quotaFormat 解析）", resp.StatusCode)
+			r.Summary = summarizeQuotaMetrics(r.Metrics)
+		}
+		if r.Summary == "" {
+			r.Summary = fmt.Sprintf("额度端点返回 HTTP %d（已按 quotaFormat 解析）", resp.StatusCode)
 		}
 	}
 	return r
@@ -326,6 +336,7 @@ func (rt *Runtime) queryDeepSeekQuota(ctx context.Context, r QuotaResult) QuotaR
 	}
 	r.Kind = "balance"
 	r.Details = d
+	r.Metrics = quotaMetrics(r)
 	r.Summary = summarizeDeepSeek(d)
 	return r
 }
@@ -402,6 +413,7 @@ func (rt *Runtime) queryOpenCodeQuota(ctx context.Context, r QuotaResult) QuotaR
 	d := &OpenCodeQuotaDetails{Meters: meters}
 	r.Kind = "usage"
 	r.Details = d
+	r.Metrics = quotaMetrics(r)
 	r.Summary = summarizeOpenCode(d)
 	return r
 }
@@ -475,6 +487,7 @@ func (rt *Runtime) queryOpenRouterQuota(ctx context.Context, r QuotaResult) Quot
 	}
 	r.Kind = "credits"
 	r.Details = d
+	r.Metrics = quotaMetrics(r)
 	r.Summary = summarizeOpenRouter(d)
 	return r
 }
@@ -614,6 +627,7 @@ func (rt *Runtime) queryWorkBuddyQuota(ctx context.Context, r QuotaResult) Quota
 	}
 	r.Kind = "credits"
 	r.Details = d
+	r.Metrics = quotaMetrics(r)
 	r.Summary = summarizeWorkBuddy(d)
 	return r
 }

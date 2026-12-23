@@ -5,6 +5,7 @@
 - **DeepSeek 官方 API**（`DEEPSEEK_API_KEY`）：`deepseek-flash`、`deepseek-v4-pro`，OpenAI 兼容端点直连。
 - **OpenCode Go**（`OPENCODE_GO_API_KEY`，回退 `OPENCODE_API_KEY`）：31 个文本模型，按各模型原生 wire（Anthropic / OpenAI Chat / OpenAI Responses）直连；`gemini-4-argon` 走网关 OpenAI 入口（官方文档说明网关自带协议转换）。
 - **WorkBuddy 国内版 / 国际版**（`workbuddy` / `workbuddy-ai`）：复用本机 WorkBuddy 桌面 App 的登录态，自动读取桌面凭据、解密 `$wbEncrypted` 信封、刷新 token、拉取模型目录，聊天走官方 OpenAI 形 `/v2/chat/completions` 并补齐渠道校验头。
+- **内置 Provider 预设**（`openai` / `openrouter` / `anthropic` / `gemini`）：协议、目录、额度接口与 `quotaFormat` 均内置于程序代码，开启即生效，无需手写自定义端点；桌面版「额度总览」页可一键启用。
 - **自定义 API 端点**（`custom`）：有公开 API 的其它 provider 可在桌面版用「＋ 添加自定义端点」接入；声明 OpenAI Chat / Anthropic Messages / OpenAI Responses 中支持的协议、各协议 base URL、模型列表 URL 与额度 URL，并可用 `quotaFormat` 自定义任意额度 JSON 的字段路径解析。
 
 命令行核心纯 Go 标准库实现，零第三方依赖；桌面版（`desktop/`，独立 `go.mod`）额外依赖 Wails v2。
@@ -15,7 +16,7 @@
 | --- | --- |
 | `GET /v1/models` | 模型列表（`provider/model` 全名）。带 `anthropic-version` 头时返回 Anthropic 目录形 |
 | `GET /v1/models/{provider}/{model}` | 单个模型 |
-| `GET /v1/quota` | 各 provider 剩余额度（可 `?provider=` 只查一个；不传=全部），走网关鉴权 |
+| `GET /v1/quota` | 各 provider 剩余额度（可 `?provider=` 只查一个；不传=全部），走网关鉴权；每条含归一化 `metrics` 展示行 |
 | `POST /v1/chat/completions` | OpenAI Chat Completions（流式/非流式） |
 | `POST /v1/messages` | Anthropic Messages（流式/非流式），Claude Code 的 `ANTHROPIC_BASE_URL` 指到网关根即可 |
 | `POST /v1/messages/count_tokens` | Anthropic 计数端点（本地估算，Claude Code 等客户端的上下文预算兜底） |
@@ -50,7 +51,7 @@ curl -H 'Authorization: Bearer <网关key>' http://127.0.0.1:11435/v1/quota
 curl -H 'Authorization: Bearer <网关key>' 'http://127.0.0.1:11435/v1/quota?provider=opencode-go'
 ```
 
-响应是 `provider_quota.list`：顶层有 `generatedAt`、`count` 与 `providers`。每个 provider 条目有 `provider`、`type`、`enabled`、`status`（`ok` / `error` / `unsupported`）、`checkedAt`、`summary`（给人看的摘要）、可选 `error` 和 `details`。单个 provider 查询失败时 HTTP 仍为 200，只把该条标为 `error`，不会拖垮其它渠道；未知 provider 才是 404。每次 GET 都实时打上游，不缓存。
+响应是 `provider_quota.list`：顶层有 `generatedAt`、`count` 与 `providers`。每个 provider 条目有 `provider`、`type`、`enabled`、`status`（`ok` / `error` / `unsupported`）、`checkedAt`、`summary`（给人看的摘要）、可选 `error`、`details` 以及 `metrics`（`[{label, kind, text, percent?, resetsAt?, status?, detail?}]` 归一化余额/用量行，桌面端据此统一显示各渠道额度）。单个 provider 查询失败时 HTTP 仍为 200，只把该条标为 `error`，不会拖垮其它渠道；未知 provider 才是 404。每次 GET 都实时打上游，不缓存。
 
 ```json
 {
@@ -92,6 +93,9 @@ curl -H 'Authorization: Bearer <网关key>' 'http://127.0.0.1:11435/v1/quota?pro
 | `openrouter`（`openai-compatible`，名字为 `openrouter` 或 baseUrl 为 openrouter.ai） | `credits` | `isFreeTier`、`limit`、`limitRemaining`、`limitReset`、`usage`、`usageDaily`、`usageWeekly`、`usageMonthly`、`expiresAt`、`freeModelDailyRequests`、`credits{totalCredits,totalUsage,remaining}`；`/key` 成功而 `/credits` 失败时仍 `ok` 并带 `creditsError` |
 | `workbuddy` / `workbuddy-ai` | `credits` | `total`、`accounts[{packageName,remain,size}]`（按当前登录态聚合积分包）；来自 billing `get-user-resource` |
 | 其它 `openai-compatible` | — | `status: unsupported`，不伪造数据 |
+| 内置预设 `openai` | `balance` | `details.quota.total` 来自 `https://api.openai.com/v1/dashboard/billing/subscription` 的 `hard_limit_usd`，`resetsAt` 来自 `access_until`（内置 `quotaFormat`，无需配置） |
+| 内置预设 `anthropic` | `usage` | `https://api.anthropic.com/v1/usage` 的 `data.limit` / `data.usage` / `data.unlimited` / `data.reset_at`（内置 `quotaFormat`） |
+| 内置预设 `gemini` | `custom` | `https://generativelanguage.googleapis.com/v1beta/models` 的模型清单原样放 `details.body` |
 | `custom` 配了 `quotaUrl` | `custom` | `details: {httpStatus, body}`（2xx JSON 原文）或 `{httpStatus, raw}`（非 JSON 原文，截断到 4KB）。配了 `quotaFormat` 且解析成功时额外有 `quota`（见「自定义额度 JSON 解析」）并填 `summary`；未配 `quotaUrl` 为 `unsupported`；未配 `quotaFormat` 时不猜字段 |
 
 `workbuddy` 的积分计算沿用 WorkBuddy 额度包规则：可用量 = 当前周期剩余 + 未开始周期整包；`size` 包含未开始的周期。额度查询只读，不消耗推理额度。
@@ -128,6 +132,22 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
   "messages": [{"role": "user", "content": "hi"}]
 }'
 ```
+
+## 内置 Provider 预设
+
+以下 provider 的协议、模型目录、额度 URL 与 `quotaFormat` 全部内置于 `internal/config/presets.go`，配置文件里只需写 `{"type": "...", "enabled": true}`（或在桌面版「额度总览」页点「一键启用」），显式填写的字段会覆盖预设：
+
+| 名称 | 类型 | 用途 | 内置额度能力 |
+| --- | --- | --- | --- |
+| `deepseek` | `deepseek` | 官方三协议直转 | `GET /user/balance` 余额 |
+| `opencode-go` | `opencode-go` | 三协议网关 31 模型 | `GET /v1/usage` 用量窗口 |
+| `workbuddy` / `workbuddy-ai` | `workbuddy` | 桌面登录态 | billing 积分包 |
+| `openai` | `custom` | Responses 协议，`gpt-6.3-astra` 含 `persistent` 思考等级 | `GET /v1/dashboard/billing/subscription` 订阅额度 |
+| `openrouter` | `openai-compatible` | OpenRouter 模型与免费层 | `GET /key` + `GET /credits`（原生适配） |
+| `anthropic` | `custom` | Anthropic Messages | `GET /v1/usage` 用量（内置 `quotaFormat`） |
+| `gemini` | `custom` | Gemini OpenAI 兼容端点 | `GET /v1beta/models` 模型清单 |
+
+原有 `config.example.json` 中手写的 `openai` catalog / reasoningLevels / `openrouter` catalog 已全部收拢进预设；升级后无需修改已有配置。
 
 ## 配置
 
@@ -366,40 +386,29 @@ Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原
 
 ## 桌面版（Wails）
 
-`desktop/` 下是 Wails v2 桌面应用（与命令行版共用同一套核心：配置、注册表、三家适配、翻译与 HTTP 服务）。左侧栏是渠道导航、Harness 导出入口与网关设置：每个渠道显示启用状态与「已启用/总数」计数，底部有醒目的「添加自定义端点」入口，网关监听地址、网关密钥与启停按钮也在此处或顶部状态栏；右侧是渠道卡片、模型工作区与专门的 Harness 导出页：模型工具栏提供独立搜索（空格分词 AND 匹配）与「只显示已启用」筛选开关，可逐个勾选模型，也可对搜索匹配结果「启用筛选结果」或「只启用筛选结果」，渠道卡片支持整渠道启停、编辑/删除自定义端点、修改上游密钥（已配置的密钥默认以圆点掩码显示，可通过眼睛按钮切换查看真实内容，并标明是否来自环境变量）、刷新 WorkBuddy 目录并检查桌面登录态；每个模型行可一键复制模型名（填到 harness 的 model 配置即可，顶部显示并支持复制统一 API URL）；Harness 导出页按启用模型生成 Codex 模型目录 `provider-gateway-models.json` 与 DSH YAML 补丁。所有改动自动写入配置文件（默认 `~/.provider-gateway/config.json`，与命令行版 `-config` 可指同一文件）。
+`desktop/` 下是 Wails v2 桌面应用（与命令行版共用同一套核心：配置、注册表、三家适配、翻译与 HTTP 服务）。左侧栏是渠道导航、额度总览、Harness 导出入口与网关设置：每个渠道显示启用状态与「已启用/总数」计数，底部有醒目的「添加自定义端点」入口，网关监听地址、网关密钥与启停按钮也在此处或顶部状态栏；右侧是渠道卡片、模型工作区与专门的 Harness 导出页：模型工具栏提供独立搜索（空格分词 AND 匹配）与「只显示已启用」筛选开关，可逐个勾选模型，也可对搜索匹配结果「启用筛选结果」或「只启用筛选结果」，渠道卡片支持整渠道启停、编辑/删除自定义端点、修改上游密钥（已配置的密钥默认以圆点掩码显示，可通过眼睛按钮切换查看真实内容，并标明是否来自环境变量）、刷新 WorkBuddy 目录并检查桌面登录态；每个模型行可一键复制模型名（填到 harness 的 model 配置即可，顶部显示并支持复制统一 API URL）；Harness 导出页按启用模型生成 Codex 模型目录 `provider-gateway-models.json` 与 DSH YAML 补丁。所有改动自动写入配置文件（默认 `~/.provider-gateway/config.json`，与命令行版 `-config` 可指同一文件）。
+
+「额度总览」页集中展示每个 provider 的余额、用量百分比、重置时间与错误原因，自动刷新并支持手动「刷新额度」；未添加的内置 provider 在页首显示「一键启用」，点一下即按预设计入配置并补齐协议/目录/额度规则。渠道卡片顶部也显示额度状态徽标。
 
 关闭主窗口时应用只隐藏到系统托盘（Windows 通知区域、macOS 菜单栏、Linux StatusNotifierItem / AppIndicator 区域），网关继续在后台运行；托盘菜单提供「显示主窗口」「启动网关」「停止网关」与「退出」，只有「退出」（或系统应用菜单的退出）会真正停止网关并结束进程。Linux 托盘通过 D-Bus StatusNotifierItem 实现（`fyne.io/systray`，无需编译期安装 `libayatana-appindicator`），桌面环境需提供 StatusNotifierItem 宿主（KDE Plasma 自带；Ubuntu/GNOME 需启用 AppIndicator 扩展等）。
 
 配置保存优先写同目录唯一临时文件后原子替换；若目标 `config.json` 被编辑器以共享写方式占用（Windows 上常见 `Access is denied`）导致替换失败，会回退为保留原文件权限的原地覆盖写入。
 
-构建（前端为纯静态文件，无需 Node 构建步骤）：
+构建与开发统一使用根目录 `Makefile`（前端为纯静态文件，无需 Node 构建步骤；Wails 版本、平台参数、签名、打包与版本号注入均已封装）：
 
 ```bash
-# 一次性安装 Wails CLI（本机已装 v2.15.0 时可跳过）
-go install github.com/wailsapp/wails/v2/cmd/wails@latest
-
-cd desktop
-wails build
-# 若自签名因 resource fork 失败（sandbox 下常见），清理后手动签名：
-xattr -cr build/bin/provider-gateway.app
-codesign --force --deep --sign - build/bin/provider-gateway.app
-open build/bin/provider-gateway.app
+make              # 构建所有平台 CLI + 当前系统桌面 App，产物在 dist/
+make mac          # macOS universal 桌面 App（.app + .zip）
+make windows      # Windows amd64 桌面 App（.exe + .zip）
+make linux        # Linux amd64 桌面 App（.tar.gz）
+make cli          # 全部 6 组 CLI 归档
+make dist         # 全部平台 CLI + 三平台桌面 App
+make check        # gofmt + go vet + go test（含 desktop 模块）
+make clean        # 清理 dist/ 与 desktop/build/bin/
+VERSION=v0.8.0 make mac   # 手动指定版本（默认取 git tag，无 tag 为 dev）
 ```
 
-Wails 支持跨平台构建，在对应系统上可执行 `wails build -platform windows/amd64`、`wails build -platform linux/amd64` 或 `wails build -platform darwin/universal`；Linux 主机需先安装 `libgtk-3-dev libwebkit2gtk-4.0-dev build-essential pkg-config`（Ubuntu 22.04 验证），Wails 不支持从其它系统交叉编译 Linux。GitHub Actions 的 desktop matrix 会自动做 macOS/Windows/Linux 三平台构建。
-
-## 开发
-
-```bash
-go vet ./...
-go test ./...
-go build -o provider-gateway ./cmd/gateway
-# 发布构建注入版本：
-go build -ldflags "-X main.version=v0.4.0" -o provider-gateway ./cmd/gateway
-./provider-gateway -version
-```
-
-桌面端是独立 Go 模块（`desktop/go.mod`，通过 `replace` 引用根模块），校验桌面端需在 `desktop/` 下另跑 `go vet ./... && go test ./...`；根模块的 `./...` 不含桌面端。CI 的 core job 覆盖根模块（Ubuntu），desktop job 是三平台 matrix（macOS / Windows / Linux），分别覆盖桌面端测试与 Wails 构建。
+Makefile 会在需要时自动安装与 `desktop/go.mod` 匹配的 Wails CLI；Linux 主机需先安装 `libgtk-3-dev libwebkit2gtk-4.0-dev build-essential pkg-config`（Ubuntu 22.04 验证），Wails 不支持从其它系统交叉编译 Linux。GitHub Actions 的 CI 与 Release 也已改为复用同一套 Makefile target。
 
 结构：`cmd/gateway` 入口；`internal/config` 配置；`internal/registry` 模型注册与路由；`internal/providers` 三家渠道（WorkBuddy 的凭据/解密/目录/整形分别在 `wb_auth.go`、`wb_token.go`、`wb_catalog.go`、`wb_prepare.go`）；`internal/translate` 跨格式翻译与流式转换；`internal/server` HTTP 服务与分发；`internal/upstream` 上游客户端；`scripts/refresh-opencode-go-models.py` OpenCode Go 目录刷新脚本。
 
@@ -418,8 +427,8 @@ go test ./internal/providers/...
 ### CI（`.github/workflows/ci.yml`）
 
 - 触发：`push` 到 `main`、`pull_request`、手动 `workflow_dispatch`；也被 Release 通过 `workflow_call` 复用。PR 分支不再额外触发重复的 push run。
-- `core (ubuntu)`：`gofmt -l .` 零输出检查、`go vet ./...`、`go test ./...`、`go build ./cmd/gateway`。
-- `desktop (macos / windows / linux)`：三平台 matrix。`desktop/` 模块的 `go vet ./...` / `go test ./...`，并按 `desktop/go.mod` 的 Wails 版本安装 CLI，分别执行 `wails build -platform darwin/universal`、`windows/amd64`、`linux/amd64` 验证桌面构建；Linux 先安装 `libgtk-3-dev libwebkit2gtk-4.0-dev build-essential pkg-config`。
+- `core (ubuntu)`：`make check`（gofmt 零输出 + 根模块与 desktop 模块的 vet / test）。
+- `desktop (macos / windows / linux)`：三平台 matrix。`desktop/` 模块的 `go vet ./...` / `go test ./...`，然后通过 `make mac` / `make windows` / `make linux` 验证桌面构建与打包；Linux 先安装 `libgtk-3-dev libwebkit2gtk-4.0-dev build-essential pkg-config`。
 - 同 workflow/ref 的旧 run 会被 `concurrency` 取消；手动重跑可从 Actions 页面或 `gh workflow run CI`。
 
 ### Release（`.github/workflows/release.yml`）
@@ -434,7 +443,7 @@ go test ./internal/providers/...
 - 生成 `SHA256SUMS.txt`，创建 GitHub Release（自动生成 release notes），附带以上全部文件。
 - tag 名含 `-` 时自动标为 prerelease（如 `v0.3.0-rc.1`）；同名 release 已存在时重跑会 `gh release upload --clobber` 更新资产。
 - `release` job 会校验 tag 指向的提交是 `main` 的祖先；不在 main 上的 tag 不会发布。
-- 版本号完全由 tag 派生：CLI `--version` 与产物文件名由 `GITHUB_REF_NAME` 注入，桌面 App 打包前会将 `desktop/wails.json` 的 `info.productVersion` 临时设为 tag 去掉 `v` 前缀的值（不修改仓库文件）。
+- 版本号完全由 tag 派生：CLI `--version` 与产物文件名由 `GITHUB_REF_NAME` 注入，桌面 App 打包前由 Makefile 将 `desktop/wails.json` 的 `info.productVersion` 临时设为 tag 去掉 `v` 前缀的值（不修改仓库文件）。
 - macOS App 由 Wails `Self-signing` 做 ad-hoc 签名，**没有 Apple Developer ID / notarization**；首次打开若被 Gatekeeper 拦，需右键打开，或 `xattr -cr '/Applications/Provider Gateway.app'`（见上面的本地构建说明）。
 
 发布命令：
@@ -452,6 +461,5 @@ gh release view v0.4.0
 发版前本地可先跑与 CI 相同的快速检查：
 
 ```bash
-test -z "$(gofmt -l .)" && go vet ./... && go test ./...
-(cd desktop && go vet ./... && go test ./...)
+make check
 ```

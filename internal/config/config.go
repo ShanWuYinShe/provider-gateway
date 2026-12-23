@@ -250,8 +250,14 @@ func (c *Config) Validate() error {
 					return fmt.Errorf("provider %q: quotaFormat: %w", name, err)
 				}
 			}
-		} else if len(pc.Protocols) > 0 || len(pc.ProtocolURLs) > 0 || pc.ModelsURL != "" || pc.QuotaURL != "" || pc.QuotaFormat != nil {
-			return fmt.Errorf("provider %q: protocols, protocolUrls, modelsUrl, quotaUrl and quotaFormat are only supported for custom providers", name)
+		} else if effectiveType != "custom" {
+			// 内置预设允许 deepseek / opencode-go / openai-compatible 等渠道
+			// 自带额度端点与解析规则，无需改成 custom 丢失原生实现。
+			if _, ok := BuiltinPresets[name]; !ok {
+				if len(pc.Protocols) > 0 || len(pc.ProtocolURLs) > 0 || pc.ModelsURL != "" || pc.QuotaURL != "" || pc.QuotaFormat != nil {
+					return fmt.Errorf("provider %q: protocols, protocolUrls, modelsUrl, quotaUrl and quotaFormat are only supported for custom providers", name)
+				}
+			}
 		}
 	}
 	for alias, target := range c.Aliases {
@@ -299,6 +305,14 @@ func Load(path string) (*Config, error) {
 			}
 			for name, pc := range overlay.Providers {
 				merged := cfg.Providers[name] // 不存在时为零值
+				if preset, ok := BuiltinPresets[name]; ok && merged.Type == "" && pc.Type == "" {
+					// 首次引入内置预设时，自动补齐其协议/目录/额度能力。
+					if defaultPC, err := PresetProviderConfig(name); err == nil {
+						merged = defaultPC
+						merged.Enabled = nil // 由下方 overlay.Enabled 决定是否覆盖默认启用状态
+					}
+					_ = preset
+				}
 				if pc.Type != "" {
 					merged.Type = pc.Type
 				}
@@ -355,6 +369,9 @@ func Load(path string) (*Config, error) {
 		cfg.APIKey = v
 	}
 	cfg.APIKey = ExpandEnv(cfg.APIKey)
+	for name, pc := range cfg.Providers {
+		cfg.Providers[name] = ApplyPreset(name, pc)
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}

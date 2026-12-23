@@ -162,3 +162,48 @@ func TestQuotaEndpointUpstreamFailureIsReported(t *testing.T) {
 		t.Fatalf("failure response status=%d out=%+v", resp.StatusCode, out)
 	}
 }
+
+func TestQuotaIncludesNormalizedMetrics(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"99.50"}]}`)
+	}))
+	defer up.Close()
+	cfg := &config.Config{
+		Listen: "127.0.0.1:0",
+		Providers: map[string]config.ProviderConfig{
+			"deepseek": {
+				Type: "deepseek", BaseURL: up.URL, APIKey: "ds-test",
+				QuotaURL:    up.URL + "/user/balance",
+				QuotaFormat: &config.QuotaFormat{Label: "DeepSeek 余额", Unit: "CNY", Remaining: "balance_infos[0].total_balance"},
+			},
+		},
+	}
+	cfg.Providers["deepseek"] = config.ApplyPreset("deepseek", cfg.Providers["deepseek"])
+	reg, runtimes, err := providers.Build(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw := httptest.NewServer(New(cfg, reg, runtimes).Handler())
+	defer gw.Close()
+	req, _ := http.NewRequest(http.MethodGet, gw.URL+"/v1/quota", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	var out struct {
+		Providers []struct {
+			Status  string `json:"status"`
+			Metrics []struct {
+				Text string `json:"text"`
+			} `json:"metrics"`
+		} `json:"providers"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Providers) != 1 || out.Providers[0].Status != "ok" || len(out.Providers[0].Metrics) != 1 || out.Providers[0].Metrics[0].Text != "99.5 CNY" {
+		t.Fatalf("quota metrics = %s", body)
+	}
+}

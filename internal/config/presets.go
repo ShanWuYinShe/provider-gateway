@@ -1,0 +1,261 @@
+package config
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// BuiltinPreset describes a provider that ships with the gateway. Users can
+// enable it by name without writing protocol URLs, model catalogs or
+// quotaFormat JSON paths by hand. Built-in presets take precedence over
+// provider-specific heuristics in the runtime.
+type BuiltinPreset struct {
+	Name         string
+	Type         string // custom / openai-compatible / deepseek / opencode-go / workbuddy
+	Label        string
+	Description  string
+	APIKeyEnv    string
+	BaseURL      string
+	Protocols    []string
+	ProtocolURLs map[string]string
+	ModelsURL    string
+	QuotaURL     string
+	QuotaFormat  *QuotaFormat
+	QuotaKind    string // balance / usage / credits / custom; docs + UI hint
+	Catalog      []ModelCatalogEntry
+	Enabled      bool // default enabled state when first added to a config
+}
+
+// BuiltinPresets are ready-to-use provider definitions. The quotaFormat paths
+// are the built-in equivalents of what users previously had to configure
+// manually on a `custom` endpoint.
+var BuiltinPresets = map[string]BuiltinPreset{
+	"openai": {
+		Name:        "openai",
+		Type:        "custom",
+		Label:       "OpenAI",
+		Description: "OpenAI Responses API（含 Codex 思考等级，含 Persistent mode）",
+		APIKeyEnv:   "OPENAI_API_KEY",
+		BaseURL:     "https://api.openai.com/v1",
+		Protocols:   []string{"responses"},
+		QuotaURL:    "https://api.openai.com/v1/dashboard/billing/subscription",
+		QuotaFormat: &QuotaFormat{
+			Label: "OpenAI 订阅额度", Unit: "USD",
+			Total:    "hard_limit_usd",
+			ResetsAt: "access_until",
+		},
+		QuotaKind: "balance",
+		Enabled:   false,
+		Catalog: []ModelCatalogEntry{
+			{
+				ID: "gpt-6.3-astra", Format: "responses",
+				Reasoning:       true,
+				ReasoningLevels: []string{"low", "medium", "high", "xhigh", "max", "ultra", "persistent"},
+			},
+		},
+	},
+	"openrouter": {
+		Name:        "openrouter",
+		Type:        "openai-compatible",
+		Label:       "OpenRouter",
+		Description: "OpenRouter 统一 API 与额度 / credits 查询",
+		APIKeyEnv:   "OPENROUTER_API_KEY",
+		BaseURL:     "https://openrouter.ai/api/v1",
+		QuotaURL:    "https://openrouter.ai/api/v1/key",
+		QuotaKind:   "credits",
+		Enabled:     false,
+		Catalog: []ModelCatalogEntry{
+			{ID: "meta/muse-ember-1.1:free"},
+		},
+	},
+	"anthropic": {
+		Name:        "anthropic",
+		Type:        "custom",
+		Label:       "Anthropic",
+		Description: "Anthropic Messages API，带原生额度与限流窗口",
+		APIKeyEnv:   "ANTHROPIC_API_KEY",
+		BaseURL:     "https://api.anthropic.com",
+		Protocols:   []string{"anthropic"},
+		ProtocolURLs: map[string]string{
+			"anthropic": "https://api.anthropic.com",
+		},
+		ModelsURL: "https://api.anthropic.com/v1/models",
+		QuotaURL:  "https://api.anthropic.com/v1/usage",
+		QuotaFormat: &QuotaFormat{
+			Label:     "Anthropic 用量",
+			Total:     "data.limit",
+			Used:      "data.usage",
+			ResetsAt:  "data.reset_at",
+			Unlimited: "data.unlimited",
+		},
+		QuotaKind: "usage",
+		Enabled:   false,
+	},
+	"gemini": {
+		Name:        "gemini",
+		Type:        "custom",
+		Label:       "Google Gemini",
+		Description: "Gemini OpenAI 兼容端点 / 模型列表 / 配额信息",
+		APIKeyEnv:   "GEMINI_API_KEY",
+		BaseURL:     "https://generativelanguage.googleapis.com/v1beta/openai",
+		Protocols:   []string{"openai"},
+		ModelsURL:   "https://generativelanguage.googleapis.com/v1beta/openai/models",
+		QuotaURL:    "https://generativelanguage.googleapis.com/v1beta/models",
+		QuotaKind:   "custom",
+		Enabled:     false,
+	},
+	"deepseek": {
+		Name:        "deepseek",
+		Type:        "deepseek",
+		Label:       "DeepSeek 官方",
+		Description: "DeepSeek 官方 API（三协议直通 + 余额查询）",
+		APIKeyEnv:   "DEEPSEEK_API_KEY",
+		BaseURL:     "https://api.deepseek.com",
+		QuotaURL:    "https://api.deepseek.com/user/balance",
+		QuotaKind:   "balance",
+		Enabled:     true,
+	},
+	"opencode-go": {
+		Name:        "opencode-go",
+		Type:        "opencode-go",
+		Label:       "OpenCode Go",
+		Description: "OpenCode Go 三协议网关与用量窗口",
+		APIKeyEnv:   "OPENCODE_GO_API_KEY",
+		BaseURL:     "https://opencode.ai/inference/go",
+		QuotaURL:    "https://opencode.ai/inference/go/v1/usage",
+		QuotaKind:   "usage",
+		Enabled:     true,
+	},
+	"workbuddy": {
+		Name:        "workbuddy",
+		Type:        "workbuddy",
+		Label:       "WorkBuddy 国内版",
+		Description: "复用本机 WorkBuddy 桌面登录态，查询积分包余额",
+		QuotaKind:   "credits",
+		Enabled:     true,
+	},
+	"workbuddy-ai": {
+		Name:        "workbuddy-ai",
+		Type:        "workbuddy",
+		Label:       "WorkBuddy 国际版",
+		Description: "复用本机 WorkBuddy AI 桌面登录态，查询积分包余额",
+		QuotaKind:   "credits",
+		Enabled:     true,
+	},
+}
+
+// BuiltinPresetNames returns preset names in deterministic display order.
+func BuiltinPresetNames() []string {
+	names := make([]string, 0, len(BuiltinPresets))
+	for n := range BuiltinPresets {
+		names = append(names, n)
+	}
+	sort.Slice(names, func(i, j int) bool {
+		pi, oki := builtinOrder[names[i]]
+		pj, okj := builtinOrder[names[j]]
+		if oki && okj {
+			return pi < pj
+		}
+		if oki != okj {
+			return oki
+		}
+		return names[i] < names[j]
+	})
+	return names
+}
+
+var builtinOrder = map[string]int{
+	"deepseek": 0, "opencode-go": 1, "workbuddy": 2, "workbuddy-ai": 3,
+	"openai": 4, "openrouter": 5, "anthropic": 6, "gemini": 7,
+}
+
+// PresetForConfig returns the built-in preset that matches an existing provider
+// configuration. Explicit user settings (baseUrl, quotaUrl, quotaFormat, ...)
+// always win, so a preset only fills in capabilities the user did not set.
+func PresetForConfig(name string, pc ProviderConfig) (BuiltinPreset, bool) {
+	if pc.Type != "" {
+		effectiveType := pc.Type
+		if effectiveType == "custom" {
+			effectiveType = name
+		}
+		if preset, ok := BuiltinPresets[effectiveType]; ok && preset.Type == "custom" {
+			return preset, true
+		}
+	}
+	preset, ok := BuiltinPresets[name]
+	if !ok {
+		return BuiltinPreset{}, false
+	}
+	// openai-compatible providers named other than openrouter (or pointing at a
+	// different host) should not inherit the OpenRouter quota heuristics.
+	if preset.Name == "openrouter" && pc.Type == "openai-compatible" && pc.BaseURL != "" &&
+		!strings.Contains(strings.ToLower(pc.BaseURL), "openrouter.ai") {
+		return BuiltinPreset{}, false
+	}
+	if preset.Type != pc.Type && !(preset.Type == "custom" && pc.Type == "") {
+		return BuiltinPreset{}, false
+	}
+	return preset, true
+}
+
+// ApplyPreset fills missing fields of pc from its built-in preset.
+func ApplyPreset(name string, pc ProviderConfig) ProviderConfig {
+	preset, ok := PresetForConfig(name, pc)
+	if !ok {
+		return pc
+	}
+	if pc.Type == "" {
+		pc.Type = preset.Type
+	}
+	if pc.APIKeyEnv == "" {
+		pc.APIKeyEnv = preset.APIKeyEnv
+	}
+	if pc.BaseURL == "" {
+		pc.BaseURL = preset.BaseURL
+	}
+	if pc.Protocols == nil && len(preset.Protocols) > 0 {
+		pc.Protocols = append([]string(nil), preset.Protocols...)
+	}
+	if pc.ProtocolURLs == nil && len(preset.ProtocolURLs) > 0 {
+		pc.ProtocolURLs = make(map[string]string, len(preset.ProtocolURLs))
+		for k, v := range preset.ProtocolURLs {
+			pc.ProtocolURLs[k] = v
+		}
+	}
+	if pc.ModelsURL == "" {
+		pc.ModelsURL = preset.ModelsURL
+	}
+	if pc.QuotaURL == "" {
+		pc.QuotaURL = preset.QuotaURL
+	}
+	if pc.QuotaFormat == nil && preset.QuotaFormat != nil && pc.QuotaURL != "" {
+		pc.QuotaFormat = preset.QuotaFormat
+	}
+	if pc.Catalog == nil && len(preset.Catalog) > 0 {
+		pc.Catalog = append([]ModelCatalogEntry(nil), preset.Catalog...)
+	}
+	return pc
+}
+
+// PresetProviderConfig builds a ProviderConfig for a built-in preset.
+func PresetProviderConfig(name string) (ProviderConfig, error) {
+	preset, ok := BuiltinPresets[name]
+	if !ok {
+		return ProviderConfig{}, fmt.Errorf("unknown built-in preset %q", name)
+	}
+	pc := ProviderConfig{
+		Type:         preset.Type,
+		APIKeyEnv:    preset.APIKeyEnv,
+		BaseURL:      preset.BaseURL,
+		Protocols:    append([]string(nil), preset.Protocols...),
+		ProtocolURLs: preset.ProtocolURLs,
+		ModelsURL:    preset.ModelsURL,
+		QuotaURL:     preset.QuotaURL,
+		QuotaFormat:  preset.QuotaFormat,
+		Catalog:      preset.Catalog,
+	}
+	enabled := preset.Enabled
+	pc.Enabled = &enabled
+	return pc, nil
+}

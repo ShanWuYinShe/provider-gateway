@@ -1,6 +1,7 @@
 # 构建产物
 /provider-gateway
 desktop/build/bin/
+/dist/
 *.test
 coverage.out
 

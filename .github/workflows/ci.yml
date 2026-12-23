@@ -25,20 +25,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: gofmt check
-        run: |
-          unformatted="$(gofmt -l .)"
-          if [ -n "${unformatted}" ]; then
-            echo "The following Go files need gofmt:"
-            printf "%s\n" "${unformatted}"
-            exit 1
-          fi
-      - name: go vet
-        run: go vet ./...
-      - name: go test
-        run: go test ./...
-      - name: build gateway
-        run: go build -o /tmp/provider-gateway ./cmd/gateway
+      - name: Check, vet and test
+        run: make check
 
   desktop:
     name: desktop (${{ matrix.name }})
@@ -50,17 +38,16 @@ jobs:
         include:
           - name: macos
             os: macos-latest
-            platform: darwin/universal
+            make_target: mac
           - name: windows
             os: windows-latest
-            platform: windows/amd64
+            make_target: windows
           - name: linux
             os: ubuntu-22.04
-            platform: linux/amd64
+            make_target: linux
     defaults:
       run:
         shell: bash
-        working-directory: desktop
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -74,14 +61,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.0-dev build-essential pkg-config
-      - name: go vet
-        run: go vet ./...
-      - name: go test
-        run: go test ./...
+      - name: Desktop go vet and test
+        run: cd desktop && go vet ./... && go test ./...
       - name: Install Wails CLI
         run: |
-          wails_version="$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)"
+          wails_version="$(cd desktop && go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)"
           go install "github.com/wailsapp/wails/v2/cmd/wails@${wails_version}"
           echo "$(go env GOPATH)/bin" >> "${GITHUB_PATH}"
       - name: Build desktop app
-        run: wails build -platform ${{ matrix.platform }} -clean -m -nosyncgomod
+        run: make VERSION=ci ${{ matrix.make_target }}

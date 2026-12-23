@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -258,7 +259,7 @@ func NewRuntime(cfg *config.Config, name string, pc config.ProviderConfig, reg *
 		rt.Type = name
 	}
 	if !config.KnownProviderTypes[rt.Type] {
-		return nil, fmt.Errorf("provider %q: unknown type %q (known types: deepseek, opencode-go, workbuddy, openai-compatible, custom)", name, rt.Type)
+		return nil, fmt.Errorf("provider %q: unknown type %q (known types: %s)", name, rt.Type, strings.Join(configPresetTypes(), ", "))
 	}
 	providerName := name
 	rt.enabledFn = func() bool { return cfg.Providers[providerName].IsEnabled() }
@@ -345,6 +346,15 @@ func withGatewayFormats(models []registry.Model) []registry.Model {
 		models[i].AltBase = alt
 	}
 	return models
+}
+
+func configPresetTypes() []string {
+	out := make([]string, 0, len(config.KnownProviderTypes))
+	for t := range config.KnownProviderTypes {
+		out = append(out, t)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func extraModels(name string, rt *Runtime, pc config.ProviderConfig) []registry.Model { return nil }

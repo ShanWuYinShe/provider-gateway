@@ -32,6 +32,10 @@ type App struct {
 	catalogErrs       map[string]string
 	codexCatalogCount int
 	codexCatalogErr   string
+	quotas            map[string]QuotaView
+	quotaUpdatedAt    string
+	quotaInflight     bool
+	quotaDone         chan struct{}
 }
 
 func DefaultConfigPath() string {
@@ -57,8 +61,9 @@ func New(cfgPath string) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	app := &App{cfg: cfg, cfgPath: cfgPath, reg: reg, runtimes: runtimes, catalogErrs: map[string]string{}}
+	app := &App{cfg: cfg, cfgPath: cfgPath, reg: reg, runtimes: runtimes, catalogErrs: map[string]string{}, quotas: map[string]QuotaView{}}
 	app.syncCodexCatalogLocked()
+	app.refreshQuotasLocked()
 	return app, nil
 }
 
@@ -76,6 +81,9 @@ type ModelView struct {
 type ProviderView struct {
 	Name          string        `json:"name"`
 	Type          string        `json:"type"`
+	Label         string        `json:"label,omitempty"`
+	Description   string        `json:"description,omitempty"`
+	IsBuiltin     bool          `json:"isBuiltin"`
 	Enabled       bool          `json:"enabled"`
 	KeyEnvs       []string      `json:"keyEnvs"`
 	APIKeySet     bool          `json:"apiKeySet"`
@@ -84,6 +92,18 @@ type ProviderView struct {
 	CatalogErr    string        `json:"catalogErr"`
 	Models        []ModelView   `json:"models"`
 	Endpoint      *EndpointView `json:"endpoint,omitempty"`
+	Quota         *QuotaView    `json:"quota,omitempty"`
+}
+
+// QuotaView 是桌面端展示单个渠道额度的统一视图。
+type QuotaView struct {
+	Status    string                  `json:"status"` // ok / error / unsupported / loading
+	Kind      string                  `json:"kind,omitempty"`
+	Summary   string                  `json:"summary,omitempty"`
+	Error     string                  `json:"error,omitempty"`
+	CheckedAt string                  `json:"checkedAt,omitempty"`
+	Metrics   []providers.QuotaMetric `json:"metrics,omitempty"`
+	Values    map[string]any          `json:"values,omitempty"`
 }
 
 // EndpointView 是自定义端点编辑表单需要的配置（不含任何密钥）。
@@ -137,6 +157,21 @@ type State struct {
 	CodexCatalogErr   string              `json:"codexCatalogErr,omitempty"`
 	Harnesses         []HarnessExportView `json:"harnesses"`
 	Providers         []ProviderView      `json:"providers"`
+	Presets           []PresetView        `json:"presets"`
+	QuotaUpdatedAt    string              `json:"quotaUpdatedAt,omitempty"`
+}
+
+// PresetView 描述一个可以一键启用的内置 provider。
+type PresetView struct {
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+	Label       string `json:"label"`
+	Description string `json:"description"`
+	APIKeyEnv   string `json:"apiKeyEnv,omitempty"`
+	BaseURL     string `json:"baseUrl,omitempty"`
+	QuotaKind   string `json:"quotaKind,omitempty"`
+	Added       bool   `json:"added"`
+	Enabled     bool   `json:"enabled"`
 }
 
 func providerOrder(names []string) []string {
@@ -193,6 +228,14 @@ func (a *App) GetState() State {
 			APIKeySet: apiKeySet, APIKeyFromEnv: apiKeyFromEnv,
 			IsWorkBuddy: rt.Type == "workbuddy", CatalogErr: a.catalogErrs[name],
 		}
+		if preset, ok := config.PresetForConfig(name, pc); ok {
+			pv.Label = preset.Label
+			pv.Description = preset.Description
+			pv.IsBuiltin = true
+		}
+		if q, ok := a.quotas[name]; ok {
+			pv.Quota = &q
+		}
 		if rt.Type == "custom" {
 			ep := &EndpointView{
 				BaseURL: pc.BaseURL, Protocols: canonicalProtocolNames(pc.Protocols),
@@ -230,6 +273,16 @@ func (a *App) GetState() State {
 		st.Providers = append(st.Providers, pv)
 	}
 	st.Harnesses = a.harnessExportViewsLocked()
+	st.QuotaUpdatedAt = a.quotaUpdatedAt
+	for _, presetName := range config.BuiltinPresetNames() {
+		preset := config.BuiltinPresets[presetName]
+		pc, added := a.cfg.Providers[presetName]
+		st.Presets = append(st.Presets, PresetView{
+			Name: preset.Name, Type: preset.Type, Label: preset.Label, Description: preset.Description,
+			APIKeyEnv: preset.APIKeyEnv, BaseURL: preset.BaseURL, QuotaKind: preset.QuotaKind,
+			Added: added, Enabled: added && pc.IsEnabled(),
+		})
+	}
 	return st
 }
 

@@ -51,18 +51,7 @@ jobs:
           CGO_ENABLED: "0"
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME}"
-          exe=""
-          if [ "${GOOS}" = "windows" ]; then exe=".exe"; fi
-          mkdir -p dist
-          go build -trimpath -ldflags "-s -w -X main.version=${version}" -o "dist/provider-gateway${exe}" ./cmd/gateway
-          base="provider-gateway_${version}_${GOOS}_${GOARCH}"
-          if [ "${GOOS}" = "windows" ]; then
-            (cd dist && zip -q "${base}.zip" "provider-gateway${exe}")
-          else
-            (cd dist && tar -czf "${base}.tar.gz" provider-gateway)
-          fi
-          rm "dist/provider-gateway${exe}"
+          make cli-${GOOS} VERSION=${GITHUB_REF_NAME}
       - uses: actions/upload-artifact@v4
         with:
           name: cli-${{ matrix.goos }}-${{ matrix.goarch }}
@@ -80,17 +69,16 @@ jobs:
         include:
           - name: macos
             os: macos-latest
-            platform: darwin/universal
+            make_target: mac
           - name: windows
             os: windows-latest
-            platform: windows/amd64
+            make_target: windows
           - name: linux
             os: ubuntu-22.04
-            platform: linux/amd64
+            make_target: linux
     defaults:
       run:
         shell: bash
-        working-directory: desktop
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -109,38 +97,12 @@ jobs:
           wails_version="$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)"
           go install "github.com/wailsapp/wails/v2/cmd/wails@${wails_version}"
           echo "$(go env GOPATH)/bin" >> "${GITHUB_PATH}"
-      - name: Inject version from tag
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          sed -i.bak "s/\"productVersion\": \"[^\"]*/\"productVersion\": \"${version}/" wails.json
-          rm -f wails.json.bak
-          grep 'productVersion' wails.json
-      - name: Build desktop app
-        run: wails build -platform ${{ matrix.platform }} -clean -m -nosyncgomod
-      - name: Package macOS app
-        if: runner.os == 'macOS'
-        run: |
-          version="${GITHUB_REF_NAME}"
-          mkdir -p dist
-          ditto -c -k --keepParent build/bin/provider-gateway.app "dist/provider-gateway-desktop_${version}_macos_universal.zip"
-      - name: Package Windows app
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $version = $env:GITHUB_REF_NAME
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Compress-Archive -Path 'build/bin/provider-gateway.exe' -DestinationPath "dist/provider-gateway-desktop_${version}_windows_amd64.zip"
-      - name: Package Linux app
-        if: runner.os == 'Linux'
-        run: |
-          version="${GITHUB_REF_NAME}"
-          archive="${PWD}/dist/provider-gateway-desktop_${version}_linux_amd64.tar.gz"
-          mkdir -p dist
-          tar -C build/bin -czf "${archive}" provider-gateway
+      - name: Build and package desktop app
+        run: make ${{ matrix.make_target }} VERSION=${GITHUB_REF_NAME}
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.name }}
-          path: desktop/dist/*
+          path: dist/*
           if-no-files-found: error
 
   release:
