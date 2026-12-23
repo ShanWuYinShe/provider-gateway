@@ -641,10 +641,11 @@ func (p *workBuddyProvider) accessToken() (string, error) {
 		return cred.AccessToken, nil
 	}
 	c := *cred
-	if err := p.doRefresh(&c); err != nil {
+	if err := p.doRefresh(&c, false); err != nil {
 		return "", err
 	}
 	p.lastRefresh = time.Now()
+	p.lastRefreshFailure = time.Time{}
 	p.credMu.Lock()
 	p.cred = &c
 	p.credMu.Unlock()
@@ -652,11 +653,56 @@ func (p *workBuddyProvider) accessToken() (string, error) {
 	return c.AccessToken, nil
 }
 
-func (p *workBuddyProvider) doRefresh(cred *wbCredential) error {
+// refreshAfterUnauthorized 在 WorkBuddy 提前撤销会话（上游 401）后强制刷新一次，
+// 忽略 JWT 本地到期时间；并发单飞，失败退避且不把已撤销 token 当成功返回。
+func (p *workBuddyProvider) refreshAfterUnauthorized(staleAccessToken string) (*wbCredential, error) {
+	p.refreshMu.Lock()
+	defer p.refreshMu.Unlock()
+	cred := p.cachedCredential()
+	if cred == nil {
+		var err error
+		cred, err = p.credential()
+		if err != nil {
+			return nil, fmt.Errorf("workbuddy: WorkBuddy rejected the access token and sign-in disappeared; sign in again in the WorkBuddy desktop app: %w", err)
+		}
+	}
+	if cred.AccessToken != staleAccessToken {
+		return cred, nil
+	}
+	if time.Since(p.lastRefreshFailure) < wbGatewayRefreshInterval {
+		return nil, fmt.Errorf("workbuddy: WorkBuddy rejected the access token and token refresh failed recently; sign in again in the WorkBuddy desktop app")
+	}
+	if cred.RefreshToken == "" {
+		p.lastRefreshFailure = time.Now()
+		return nil, fmt.Errorf("workbuddy: WorkBuddy rejected the access token and no refresh token is stored; sign in again in the WorkBuddy desktop app")
+	}
+	c := *cred
+	if err := p.doRefresh(&c, true); err != nil {
+		p.lastRefreshFailure = time.Now()
+		return nil, fmt.Errorf("workbuddy: WorkBuddy rejected the access token and token refresh failed (%v); sign in again in the WorkBuddy desktop app", err)
+	}
+	if c.AccessToken == staleAccessToken {
+		p.lastRefreshFailure = time.Now()
+		return nil, fmt.Errorf("workbuddy: WorkBuddy rejected the access token but refresh returned the same token; sign in again in the WorkBuddy desktop app")
+	}
+	p.lastRefresh = time.Now()
+	p.lastRefreshFailure = time.Time{}
+	p.credMu.Lock()
+	p.cred = &c
+	p.credMu.Unlock()
+	p.saveOwnCredential(&c)
+	return &c, nil
+}
+
+func (p *workBuddyProvider) doRefresh(cred *wbCredential, strict bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	url := p.chatBaseFor(cred) + "/v2/plugin/auth/token/refresh"
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, nil)
+	var body io.Reader
+	if cred.usesCnGateway() {
+		body = strings.NewReader("{}")
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body)
 	if err != nil {
 		return err
 	}
@@ -664,9 +710,16 @@ func (p *workBuddyProvider) doRefresh(cred *wbCredential) error {
 		httpReq.Header.Set(k, v)
 	}
 	httpReq.Header.Set("X-Refresh-Token", cred.RefreshToken)
-	httpReq.Header.Set("X-Auth-Refresh-Source", "workbuddy")
-	if cred.EnterpriseID != "" {
-		httpReq.Header.Set("X-Enterprise-Id", cred.EnterpriseID)
+	if cred.usesCnGateway() {
+		httpReq.Header.Set("X-Auth-Refresh-Source", "plugin")
+		for k, v := range p.identityHeaders(cred) {
+			httpReq.Header.Set(k, v)
+		}
+	} else {
+		httpReq.Header.Set("X-Auth-Refresh-Source", "workbuddy")
+		if cred.EnterpriseID != "" {
+			httpReq.Header.Set("X-Enterprise-Id", cred.EnterpriseID)
+		}
 	}
 	resp, err := upstream.Client.Do(httpReq)
 	if err != nil {
@@ -684,6 +737,9 @@ func (p *workBuddyProvider) doRefresh(cred *wbCredential) error {
 	access := strField(env.Data, "accessToken")
 	if access == "" {
 		return fmt.Errorf("workbuddy token refresh returned no accessToken; sign in again in the WorkBuddy app")
+	}
+	if strict && access == cred.AccessToken {
+		return fmt.Errorf("workbuddy token refresh returned the same token")
 	}
 	cred.AccessToken = access
 	if rt := strField(env.Data, "refreshToken"); rt != "" {
@@ -714,6 +770,9 @@ func (p *workBuddyProvider) chatBaseFor(cred *wbCredential) string {
 	if cred != nil && cred.region() == "global" {
 		return wbGlobalBase
 	}
+	if cred != nil && cred.usesCnGateway() {
+		return cred.cnGatewayBase()
+	}
 	return wbCNChatBase
 }
 
@@ -721,19 +780,78 @@ func (p *workBuddyProvider) billingBaseFor(cred *wbCredential) string {
 	if cred != nil && cred.region() == "global" {
 		return wbGlobalBase
 	}
+	if cred != nil && cred.usesCnGateway() {
+		return cred.cnGatewayBase()
+	}
 	return wbCNBillingBase
+}
+
+func (p *workBuddyProvider) clientUserAgent(cred *wbCredential) string {
+	if cred != nil && cred.usesCnGateway() {
+		return wbCNClientUA
+	}
+	return wbClientUA
+}
+
+func (p *workBuddyProvider) identityHeaders(cred *wbCredential) map[string]string {
+	if cred == nil {
+		return map[string]string{
+			"X-No-User-Id": "1", "X-No-Enterprise-Id": "1", "X-No-Department-Info": "1",
+		}
+	}
+	h := map[string]string{}
+	if cred.UID == "" {
+		h["X-No-User-Id"] = "1"
+	} else {
+		h["X-User-Id"] = cred.UID
+	}
+	if cred.EnterpriseID == "" {
+		h["X-No-Enterprise-Id"] = "1"
+	} else {
+		h["X-Enterprise-Id"] = cred.EnterpriseID
+	}
+	if cred.Domain == "" {
+		h["X-No-Department-Info"] = "1"
+	} else {
+		h["X-Domain"] = cred.Domain
+	}
+	return h
 }
 
 func (p *workBuddyProvider) commonHeaders(cred *wbCredential) map[string]string {
 	origin := p.billingBaseFor(cred)
-	return map[string]string{
+	h := map[string]string{
 		"Accept":           "application/json, text/plain, */*",
 		"X-Requested-With": "XMLHttpRequest",
 		"Origin":           origin,
 		"Referer":          origin + "/",
-		"User-Agent":       wbClientUA,
+		"User-Agent":       p.clientUserAgent(cred),
 		"Content-Type":     "application/json",
 	}
+	if cred != nil && cred.usesCnGateway() {
+		h["X-Product"] = "SaaS"
+		for k, v := range p.identityHeaders(cred) {
+			h[k] = v
+		}
+	}
+	return h
+}
+
+// catalogHeaders 对齐 5.13.2 国内 v3/config 与国际版 v3/config 的目录请求头。
+func (p *workBuddyProvider) catalogHeaders(cred *wbCredential, ua string) map[string]string {
+	h := p.commonHeaders(cred)
+	h["Accept"] = "application/json"
+	h["User-Agent"] = ua
+	h["Authorization"] = "Bearer " + cred.AccessToken
+	if cred.usesCnGateway() {
+		h["X-IDE-Type"] = "WorkBuddy"
+		h["X-IDE-Name"] = "WorkBuddy"
+		h["X-IDE-Version"] = wbCNAppVersion
+		h["X-Private-Data"] = "true"
+	} else if cred.region() == "global" {
+		h["X-Product"] = "SaaS"
+	}
+	return h
 }
 
 type wbEnvelope struct {

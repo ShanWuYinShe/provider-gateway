@@ -242,12 +242,36 @@ func (s *Server) handleCompletion(inbound registry.Format) http.HandlerFunc {
 			writeError(w, inbound, 500, err.Error(), "server_error")
 			return
 		}
-		resp, err := upstream.Client.Do(httpReq)
+		doUpstream := func() (*http.Response, error) {
+			req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, url, bytes.NewReader(bodyJSON))
+			if err != nil {
+				return nil, err
+			}
+			req.Header = httpReq.Header.Clone()
+			return upstream.Client.Do(req)
+		}
+		resp, err := doUpstream()
 		if err != nil {
 			writeError(w, inbound, 502, "upstream request failed: "+err.Error(), "upstream_error")
 			return
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusUnauthorized && rt.RefreshCredentialAfterUnauthorized(httpReq.Header.Get("Authorization")) {
+			// WorkBuddy 5.13 可能在 JWT 到期前撤销会话：按官方协议刷新并只重放一次。
+			stale := httpReq.Header.Get("Authorization")
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+			resp.Body.Close()
+			if err := rt.PrepareUpstreamAfterUnauthorized(httpReq, m, upstreamFormat, r.Header, deriveSessionID(r.Header, req, inbound), upBody, stale); err != nil {
+				writeError(w, inbound, 502, err.Error(), "upstream_error")
+				return
+			}
+			resp, err = doUpstream()
+			if err != nil {
+				writeError(w, inbound, 502, "upstream request failed: "+err.Error(), "upstream_error")
+				return
+			}
+			defer resp.Body.Close()
+		}
 		if resp.StatusCode != http.StatusOK {
 			data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 			writeUpstreamError(w, inbound, resp.StatusCode, resp.Header.Get("Content-Type"), data)

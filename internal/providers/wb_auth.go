@@ -37,6 +37,38 @@ func (c *wbCredential) region() string {
 	return "cn"
 }
 
+// usesCnGateway 判断凭据是否属于 WorkBuddy 5.13+ 的国内网关（www.workbuddy.cn）。
+// 旧凭据（www.codebuddy.cn 或空 domain）仍走 copilot.tencent.com / www.codebuddy.cn。
+func (c *wbCredential) usesCnGateway() bool {
+	if c == nil || c.region() != "cn" {
+		return false
+	}
+	d := strings.ToLower(strings.TrimSpace(c.Domain))
+	return d == "workbuddy.cn" || strings.HasSuffix(d, ".workbuddy.cn")
+}
+
+// cnGatewayBase 为当前国内网关凭据选择基址；staging 凭据不得落到生产域名。
+func (c *wbCredential) cnGatewayBase() string {
+	d := strings.ToLower(strings.TrimSpace(c.Domain))
+	if d == "staging.workbuddy.cn" {
+		return "https://staging.workbuddy.cn"
+	}
+	return wbCNGatewayBase
+}
+
+// isWbUnauthorized 识别 WorkBuddy 上游的 401 拒绝：HTTP_401 状态文本、
+// APISIX HTML 401 页，以及目录失败错误里的 HTTP_401 标记。
+func isWbUnauthorized(err error, status int, body []byte) bool {
+	if err != nil {
+		return strings.Contains(err.Error(), "HTTP_401") || strings.Contains(err.Error(), "401 Unauthorized")
+	}
+	if status != 200 {
+		return false
+	}
+	text := string(body)
+	return strings.Contains(text, "HTTP_401") || strings.Contains(text, "401 Unauthorized")
+}
+
 func (c *wbCredential) validAt(nowMs int64, marginMs int64) bool {
 	return c.AccessToken != "" && c.ExpiresAtMs > nowMs+marginMs
 }
