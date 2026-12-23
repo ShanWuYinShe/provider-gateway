@@ -52,6 +52,8 @@ func (a *App) SetListen(addr string) error { return a.core.SetListen(addr) }
 
 func (a *App) SetGatewayAPIKey(key string) error { return a.core.SetGatewayAPIKey(key) }
 
+func (a *App) GetGatewayAPIKey() string { return a.core.GetGatewayAPIKey() }
+
 func (a *App) SetProviderAPIKey(provider, key string) error {
 	return a.core.SetProviderAPIKey(provider, key)
 }

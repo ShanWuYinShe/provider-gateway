@@ -20,3 +20,5 @@ desktop/frontend/node_modules/
 desktop/frontend/dist/
 desktop/build/windows/
 desktop/desktop.exe
+desktop/frontend/package.json.md5
+desktop/frontend/dist/index.html

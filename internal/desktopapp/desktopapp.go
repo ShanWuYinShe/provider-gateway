@@ -355,6 +355,14 @@ func (a *App) SetGatewayAPIKey(key string) error {
 	return a.saveLocked()
 }
 
+// GetGatewayAPIKey 返回当前网关密钥，仅用于桌面端“显示/隐藏”切换，
+// 不随 GetState 周期轮询下发。
+func (a *App) GetGatewayAPIKey() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.cfg.APIKey
+}
+
 // SetProviderAPIKey 保存某渠道的上游 API 密钥到配置（明文落盘 0600；留空=清除）。
 // 密钥不经 GetState 回显，仅暴露是否已配置及环境变量来源。
 func (a *App) SetProviderAPIKey(name string, key string) error {

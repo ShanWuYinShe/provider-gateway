@@ -119,7 +119,7 @@ linux: wails
 	@(cd $(BUILD) && tar -czf "$(CURDIR)/$(DIST)/provider-gateway-desktop_$(VERSION)_linux_amd64.tar.gz" provider-gateway)
 
 desktop-one:
-	@mkdir -p $(DIST)
+	@mkdir -p $(DIST) $(BUILD)
 	@cp desktop/wails.json desktop/wails.json.make-bak
 	@trap 'mv desktop/wails.json.make-bak desktop/wails.json' EXIT; \
 	  sed -i.bak 's/"productVersion": "[^"]*"/"productVersion": "$(patsubst v%,%,$(VERSION))"/' desktop/wails.json; \

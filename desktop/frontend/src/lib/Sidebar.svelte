@@ -4,19 +4,49 @@
   import Icon from './Icon.svelte';
 
   let listenInput = $state('');
-  let keyInput = $state('');
+  let gatewayKeyInput = null;
+  let gatewayKeyLoaded = false;
+  let gatewayKeyVisible = $state(false);
   let previousListen = '';
-  let previousKeySet = false;
 
   $effect(() => {
     const st = ui.state;
     if (!st) return;
     if (listenInput === '' || listenInput === previousListen) listenInput = st.listen;
     previousListen = st.listen;
-    if (!previousKeySet && !st.gatewayKeySet) keyInput = '';
-    previousKeySet = st.gatewayKeySet;
   });
 
+  async function toggleGatewayKey() {
+    const input = gatewayKeyInput;
+    if (!input) return;
+    const show = input.type === 'password';
+    if (show && !input.value && !gatewayKeyLoaded && ui.state?.gatewayKeySet) {
+      try {
+        input.value = await window.go.main.App.GetGatewayAPIKey();
+        gatewayKeyLoaded = true;
+      } catch (e) {
+        alert('读取网关密钥失败: ' + e);
+        return;
+      }
+    }
+    gatewayKeyVisible = show;
+    input.type = show ? 'text' : 'password';
+    input.focus();
+  }
+
+  async function saveGatewayKey() {
+    const input = gatewayKeyInput;
+    try {
+      await window.go.main.App.SetGatewayAPIKey(input ? input.value.trim() : '');
+      if (input) {
+        input.value = '';
+        input.type = 'password';
+      }
+      gatewayKeyLoaded = false;
+      gatewayKeyVisible = false;
+      await refresh();
+    } catch (e) { alert('设置网关密钥失败: ' + e); }
+  }
   function providerCountText() {
     return (ui.state?.providers || []).length;
   }
@@ -145,19 +175,22 @@
           </div>
         </div>
         <div class="setting-row">
-          <div class="field-row">
-            <label class="field" for="keyInput"><span>网关密钥</span></label>
-            <span id="gatewayKeyStatus" class="key-status-chip" class:is-set={ui.state?.gatewayKeySet}>{ui.state?.gatewayKeySet ? '已设置' : '未设置'}</span>
-          </div>
-          <div class="input-group">
-            <input id="keyInput" type="password" autocomplete="off" placeholder={ui.state?.gatewayKeySet ? '输入新密钥（清空保存=清除）' : '未设置，建议填写'} bind:value={keyInput} />
-            <button id="btnKey" type="button" class="btn btn-small" aria-label="保存网关密钥" onclick={async () => {
-              try {
-                await window.go.main.App.SetGatewayAPIKey(keyInput);
-                keyInput = '';
-                await refresh();
-              } catch (e) { alert('设置网关密钥失败: ' + e); }
-            }}>保存</button>
+          <label class="field" for="keyInput"><span>网关密钥</span></label>
+          <div class="input-group" class:has-toggle={ui.state?.gatewayKeySet}>
+            <input id="keyInput" type="password" autocomplete="off" spellcheck="false" data-gateway-key
+              placeholder={ui.state?.gatewayKeySet ? '••••••••••••' : '未设置，输入新的网关密钥'}
+              bind:this={gatewayKeyInput} />
+            {#if ui.state?.gatewayKeySet}
+              <button type="button" class="key-reveal" class:is-visible={gatewayKeyVisible}
+                data-action="toggle-gateway-key"
+                aria-label={gatewayKeyVisible ? '隐藏网关密钥' : '显示网关密钥'}
+                aria-pressed={gatewayKeyVisible ? 'true' : 'false'}
+                title={gatewayKeyVisible ? '隐藏密钥' : '显示密钥'}
+                onclick={toggleGatewayKey}>
+                <Icon name={gatewayKeyVisible ? 'eyeOff' : 'eye'} size={15} />
+              </button>
+            {/if}
+            <button id="btnKey" type="button" class="btn btn-small" aria-label="保存网关密钥" onclick={saveGatewayKey}>保存</button>
           </div>
         </div>
       </div>
