@@ -398,7 +398,7 @@ Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原
 
 ```bash
 make              # 构建所有平台 CLI + 当前系统桌面 App，产物在 dist/
-make mac          # macOS universal 桌面 App（.app + .zip）
+make mac          # macOS universal 桌面 App（.app + .zip，最低 macOS 12.0）
 make windows      # Windows amd64 桌面 App（.exe + .zip）
 make linux        # Linux amd64 桌面 App（.tar.gz）
 make cli          # 全部 6 组 CLI 归档
@@ -409,6 +409,8 @@ VERSION=v0.8.0 make mac   # 手动指定版本（默认取 git tag，无 tag 为
 ```
 
 Makefile 会在需要时自动安装与 `desktop/go.mod` 匹配的 Wails CLI；Linux 主机需先安装 `libgtk-3-dev libwebkit2gtk-4.0-dev build-essential pkg-config`（Ubuntu 22.04 验证），Wails 不支持从其它系统交叉编译 Linux。GitHub Actions 的 CI 与 Release 也已改为复用同一套 Makefile target。
+
+macOS 桌面构建固定使用 Go 1.26.12（最后支持 macOS 12 的版本），并把 Go、Wails、CLI 与 `Info.plist` 的最低系统版本统一为 12.0；需要其它目标时可执行 `make mac MACOS_DEPLOYMENT_TARGET=<版本>`（不得低于所用 Go 工具链支持的最低 macOS 版本）。当前 Wails 2.15 要求 Go 1.25+，因此 12.0 是保留现有依赖时的兼容下限。
 
 结构：`cmd/gateway` 入口；`internal/config` 配置；`internal/registry` 模型注册与路由；`internal/providers` 三家渠道（WorkBuddy 的凭据/解密/目录/整形分别在 `wb_auth.go`、`wb_token.go`、`wb_catalog.go`、`wb_prepare.go`）；`internal/translate` 跨格式翻译与流式转换；`internal/server` HTTP 服务与分发；`internal/upstream` 上游客户端；`scripts/refresh-opencode-go-models.py` OpenCode Go 目录刷新脚本。
 
