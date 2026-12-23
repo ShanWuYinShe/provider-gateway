@@ -2,15 +2,24 @@ package main
 
 import "testing"
 
-func TestTrayDoubleClickTracker(t *testing.T) {
-	var tracker trayDoubleClickTracker
-	if tracker.registerLeftClick() {
-		t.Fatal("first click must not count as double click")
+func TestShowWindowAlwaysShows(t *testing.T) {
+	windowVisible.mu.Lock()
+	previous := windowVisible.ok
+	windowVisible.ok = false
+	windowVisible.mu.Unlock()
+	t.Cleanup(func() {
+		windowVisible.mu.Lock()
+		windowVisible.ok = previous
+		windowVisible.mu.Unlock()
+	})
+
+	controller := &trayController{app: &App{}}
+	controller.showWindow()
+	if !windowVisible.ok {
+		t.Fatal("first click must show the window")
 	}
-	if !tracker.registerLeftClick() {
-		t.Fatal("second quick click must toggle window")
-	}
-	if tracker.registerLeftClick() {
-		t.Fatal("click after a double click must reset the tracker")
+	controller.showWindow()
+	if !windowVisible.ok {
+		t.Fatal("subsequent click must keep the window visible")
 	}
 }

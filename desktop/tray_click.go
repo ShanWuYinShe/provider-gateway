@@ -2,26 +2,15 @@ package main
 
 import (
 	"sync"
-	"time"
 
+	"fyne.io/systray"
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-const trayDoubleClickInterval = 450 * time.Millisecond
-
-// trayDoubleClickTracker 把连续两次左键单击识别为双击。
-type trayDoubleClickTracker struct {
-	last time.Time
-}
-
-func (tr *trayDoubleClickTracker) registerLeftClick() bool {
-	now := time.Now()
-	if !tr.last.IsZero() && now.Sub(tr.last) <= trayDoubleClickInterval {
-		tr.last = time.Time{}
-		return true
-	}
-	tr.last = now
-	return false
+// startTrayClickHandler 在所有平台统一托盘点击行为：
+// 左键单击显示主窗口；右键不注册自定义回调，保持 systray 的原生菜单行为。
+func (t *trayController) startTrayClickHandler() {
+	systray.SetOnTapped(t.showWindow)
 }
 
 // windowVisible 记录主窗口当前是否可见（窗口启动、隐藏、显示时同步更新）。
@@ -34,27 +23,12 @@ func init() {
 	windowVisible.ok = true
 }
 
-// toggleWindow 在显示与隐藏主窗口之间切换；隐藏时网关继续在后台运行。
-func (t *trayController) toggleWindow() {
-	ctx := t.app.runtimeContext()
-	if ctx == nil {
-		return
-	}
-	windowVisible.mu.Lock()
-	visible := windowVisible.ok
-	windowVisible.ok = !visible
-	windowVisible.mu.Unlock()
-	if visible {
-		wailsruntime.WindowHide(ctx)
-	} else {
-		wailsruntime.WindowShow(ctx)
-	}
-}
-
 func (t *trayController) showWindow() {
 	ctx := t.app.runtimeContext()
 	if ctx != nil {
 		wailsruntime.WindowShow(ctx)
+		// Show 仅取消隐藏；再取消最小化可确保窗口被恢复并置于前台。
+		wailsruntime.WindowUnminimise(ctx)
 	}
 	windowVisible.mu.Lock()
 	windowVisible.ok = true
