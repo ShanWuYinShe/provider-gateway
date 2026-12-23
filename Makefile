@@ -20,6 +20,12 @@ BUILD := desktop/build/bin
 WAILS_VERSION := $(shell cd desktop && go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)
 GO := go
 HOST_OS := $(shell uname -s)
+# Go 1.26 是最后一个支持 macOS 12 的版本；Go 1.27 产物最低要求 macOS 13。
+GO_TOOLCHAIN ?= go1.26.12
+MACOS_DEPLOYMENT_TARGET ?= 12.0
+MACOS_CGO_CFLAGS ?= -mmacosx-version-min=$(MACOS_DEPLOYMENT_TARGET)
+# 多个 cgo/Objective-C 包会各自传入 -lobjc，交给 ld 去重后不再产生重复库告警。
+MACOS_CGO_LDFLAGS ?= -mmacosx-version-min=$(MACOS_DEPLOYMENT_TARGET) -Wl,-no_warn_duplicate_libraries
 ifeq ($(HOST_OS),Darwin)
   DEFAULT_DESKTOP := mac
 else ifeq ($(HOST_OS),Linux)
@@ -73,6 +79,7 @@ wails:
 # ---------- CLI ----------
 cli: cli-linux cli-darwin cli-windows
 
+cli-darwin: export GOTOOLCHAIN := $(GO_TOOLCHAIN)
 cli-linux cli-darwin cli-windows: cli-%:
 	@mkdir -p $(DIST)
 	@$(MAKE) --no-print-directory cli-one GOOS=$* VERSION=$(VERSION) GOARCH=amd64
@@ -100,8 +107,12 @@ cli-one:
 # 打包前临时把 productVersion 注入 wails.json，避免仓库版本号漂移
 desktop: $(DEFAULT_DESKTOP)
 
+mac darwin macos: export GOTOOLCHAIN := $(GO_TOOLCHAIN)
+mac darwin macos: export MACOSX_DEPLOYMENT_TARGET := $(MACOS_DEPLOYMENT_TARGET)
+mac darwin macos: export CGO_CFLAGS := $(MACOS_CGO_CFLAGS)
+mac darwin macos: export CGO_LDFLAGS := $(MACOS_CGO_LDFLAGS)
 mac darwin macos: wails
-	@$(MAKE) --no-print-directory desktop-one PLATFORM=darwin/universal VERSION=$(VERSION)
+	@$(MAKE) --no-print-directory desktop-one PLATFORM=darwin/universal VERSION=$(VERSION) MACOS_DEPLOYMENT_TARGET=$(MACOS_DEPLOYMENT_TARGET)
 	@xattr -cr "$(BUILD)/provider-gateway.app" 2>/dev/null || true
 	@codesign --force --deep --sign - "$(BUILD)/provider-gateway.app" 2>/dev/null || true
 	@ditto -c -k --keepParent "$(BUILD)/provider-gateway.app" "$(DIST)/provider-gateway-desktop_$(VERSION)_macos_universal.zip"
@@ -120,13 +131,18 @@ linux: wails
 
 desktop-one:
 	@mkdir -p $(DIST) $(BUILD)
-	@cp desktop/wails.json desktop/wails.json.make-bak
-	@trap 'mv desktop/wails.json.make-bak desktop/wails.json' EXIT; \
+	@trap 'mv desktop/wails.json.make-bak desktop/wails.json; if [ -f desktop/build/darwin/Info.plist.make-bak ]; then mv desktop/build/darwin/Info.plist.make-bak desktop/build/darwin/Info.plist; fi' EXIT; \
+	  cp desktop/wails.json desktop/wails.json.make-bak; \
 	  sed -i.bak 's/"productVersion": "[^"]*"/"productVersion": "$(patsubst v%,%,$(VERSION))"/' desktop/wails.json; \
 	  rm -f desktop/wails.json.bak; \
+	  if [[ "$(PLATFORM)" == darwin/* ]]; then \
+	    cp desktop/build/darwin/Info.plist desktop/build/darwin/Info.plist.make-bak; \
+	    sed -i.bak '/<key>LSMinimumSystemVersion<\/key>/{n;s#<string>[^<]*</string>#<string>$(MACOS_DEPLOYMENT_TARGET)</string>#;}' desktop/build/darwin/Info.plist; \
+	    rm -f desktop/build/darwin/Info.plist.bak; \
+	  fi; \
 	  (cd desktop && wails build -platform $(PLATFORM) -clean -m -nosyncgomod)
 
 dist: cli mac windows linux
 
 clean:
-	rm -rf $(DIST) $(BUILD) desktop/wails.json.make-bak desktop/wails.json.bak
+	rm -rf $(DIST) $(BUILD) desktop/wails.json.make-bak desktop/wails.json.bak desktop/build/darwin/Info.plist.make-bak

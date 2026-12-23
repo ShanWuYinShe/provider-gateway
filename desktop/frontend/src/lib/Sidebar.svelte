@@ -2,6 +2,7 @@
   import { ui, setView, selectProvider, enabledCountOf } from './store.svelte.js';
   import { esc, providerTypeLabel } from './utils.js';
   import Icon from './Icon.svelte';
+  import BrandMark from './BrandMark.svelte';
 
   let listenInput = $state('');
   let gatewayKeyInput = null;
@@ -19,7 +20,7 @@
   async function toggleGatewayKey() {
     const input = gatewayKeyInput;
     if (!input) return;
-    const show = input.type === 'password';
+    const show = !gatewayKeyVisible;
     if (show && !input.value && !gatewayKeyLoaded && ui.state?.gatewayKeySet) {
       try {
         input.value = await window.go.main.App.GetGatewayAPIKey();
@@ -30,17 +31,26 @@
       }
     }
     gatewayKeyVisible = show;
-    input.type = show ? 'text' : 'password';
     input.focus();
   }
 
   async function saveGatewayKey() {
     const input = gatewayKeyInput;
+    let value = input ? input.value.trim() : '';
+    if (input && !value && !gatewayKeyLoaded && ui.state?.gatewayKeySet) {
+      try {
+        input.value = await window.go.main.App.GetGatewayAPIKey();
+        gatewayKeyLoaded = true;
+        value = input.value.trim();
+      } catch (e) {
+        alert('读取网关密钥失败: ' + e);
+        return;
+      }
+    }
     try {
-      await window.go.main.App.SetGatewayAPIKey(input ? input.value.trim() : '');
+      await window.go.main.App.SetGatewayAPIKey(value);
       if (input) {
         input.value = '';
-        input.type = 'password';
       }
       gatewayKeyLoaded = false;
       gatewayKeyVisible = false;
@@ -93,7 +103,7 @@
 <aside class="sidebar" aria-label="渠道导航与网关设置">
   <div class="brand">
     <div class="logo" aria-hidden="true">
-      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h6M5 17h6"/><circle cx="5" cy="7" r="2"/><circle cx="5" cy="17" r="2"/><path d="M13 7h2a4 4 0 0 1 4 4v0a4 4 0 0 0 4 4h-1"/><path d="M17 17h1"/></svg>
+      <BrandMark size={22} />
     </div>
     <div class="brand-text">
       <div class="title">Provider Gateway</div>
@@ -175,21 +185,28 @@
           </div>
         </div>
         <div class="setting-row">
-          <label class="field" for="keyInput"><span>网关密钥</span></label>
-          <div class="input-group" class:has-toggle={ui.state?.gatewayKeySet}>
-            <input id="keyInput" type="password" autocomplete="off" spellcheck="false" data-gateway-key
-              placeholder={ui.state?.gatewayKeySet ? '••••••••••••' : '未设置，输入新的网关密钥'}
-              bind:this={gatewayKeyInput} />
-            {#if ui.state?.gatewayKeySet}
-              <button type="button" class="key-reveal" class:is-visible={gatewayKeyVisible}
-                data-action="toggle-gateway-key"
-                aria-label={gatewayKeyVisible ? '隐藏网关密钥' : '显示网关密钥'}
-                aria-pressed={gatewayKeyVisible ? 'true' : 'false'}
-                title={gatewayKeyVisible ? '隐藏密钥' : '显示密钥'}
-                onclick={toggleGatewayKey}>
-                <Icon name={gatewayKeyVisible ? 'eyeOff' : 'eye'} size={15} />
-              </button>
-            {/if}
+          <div class="field-row">
+            <label class="field" for="keyInput"><span>网关密钥</span></label>
+            <span class="key-status" class:is-set={ui.state?.gatewayKeySet} class:is-unset={!ui.state?.gatewayKeySet}>
+              {ui.state?.gatewayKeySet ? '已配置' : '未配置'}
+            </span>
+          </div>
+          <div class="input-group">
+            <div class="key-input-wrap" class:has-toggle={ui.state?.gatewayKeySet}>
+              <input id="keyInput" type={gatewayKeyVisible ? 'text' : 'password'} autocomplete="off" spellcheck="false" data-gateway-key
+                placeholder={ui.state?.gatewayKeySet ? '••••••••••••' : '未设置，输入新的网关密钥'}
+                bind:this={gatewayKeyInput} />
+              {#if ui.state?.gatewayKeySet}
+                <button type="button" class="key-reveal" class:is-visible={gatewayKeyVisible}
+                  data-action="toggle-gateway-key"
+                  aria-label={gatewayKeyVisible ? '隐藏网关密钥' : '显示网关密钥'}
+                  aria-pressed={gatewayKeyVisible ? 'true' : 'false'}
+                  title={gatewayKeyVisible ? '隐藏密钥' : '显示密钥'}
+                  onclick={toggleGatewayKey}>
+                  <Icon name={gatewayKeyVisible ? 'eyeOff' : 'eye'} size={15} />
+                </button>
+              {/if}
+            </div>
             <button id="btnKey" type="button" class="btn btn-small" aria-label="保存网关密钥" onclick={saveGatewayKey}>保存</button>
           </div>
         </div>
