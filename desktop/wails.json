@@ -3,7 +3,7 @@
   "outputfilename": "provider-gateway",
   "frontend": {
     "install": "",
-    "build": "",
+    "build": "cd frontend && npm run build",
     "dist": "./frontend/dist"
   },
   "author": {

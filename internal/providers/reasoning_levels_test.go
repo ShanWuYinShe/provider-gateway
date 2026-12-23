@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"providergateway/internal/config"
 	"providergateway/internal/registry"
 )
 
@@ -17,7 +18,7 @@ func collectReasoningLevels(t *testing.T, models []registry.Model) map[string][]
 }
 
 func TestBuiltinProviderReasoningLevels(t *testing.T) {
-	ds := collectReasoningLevels(t, deepseekModels(&Runtime{Name: "deepseek", Type: "deepseek"}))
+	ds := collectReasoningLevels(t, newGenericProvider("deepseek", config.ApplyPreset("deepseek", config.ProviderConfig{Type: "custom"}), "custom").models())
 	if want := []string{"low", "high", "max"}; !reflect.DeepEqual(ds["deepseek-flash"], want) {
 		t.Fatalf("deepseek-flash levels = %v, want %v", ds["deepseek-flash"], want)
 	}
@@ -25,7 +26,7 @@ func TestBuiltinProviderReasoningLevels(t *testing.T) {
 		t.Fatalf("deepseek-v4-pro levels = %v, want %v", ds["deepseek-v4-pro"], want)
 	}
 
-	oc := collectReasoningLevels(t, (&Runtime{Name: "opencode-go", Type: "opencode-go"}).AllModels())
+	oc := collectReasoningLevels(t, newGenericProvider("opencode-go", config.ApplyPreset("opencode-go", config.ProviderConfig{Type: "custom"}), "custom").models())
 	cases := map[string][]string{
 		"deepseek-v4.1-flash": {"low", "high", "max"},
 		"claude-haiku-5-5":    {"minimal", "low", "medium", "high", "xhigh", "max"},

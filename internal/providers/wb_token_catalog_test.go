@@ -209,18 +209,19 @@ func TestBuildRejectsUnknownProviderType(t *testing.T) {
 	cfg := &config.Config{
 		Listen: "127.0.0.1:11435",
 		Providers: map[string]config.ProviderConfig{
-			"acme": {Type: "acme", BaseURL: "https://example.com"},
+			"acme": {Type: "bogus", BaseURL: "https://example.com"},
 		},
 	}
 	if _, _, err := Build(cfg); err == nil || !strings.Contains(err.Error(), "unknown type") {
 		t.Fatalf("Build must reject unknown type, err = %v", err)
 	}
-	cfg.Providers["acme"] = config.ProviderConfig{Type: "deepseek", BaseURL: "https://example.com"}
+	delete(cfg.Providers, "acme")
+	cfg.Providers["deepseek"] = config.ProviderConfig{Type: "deepseek", BaseURL: "https://example.com"}
 	_, runtimes, err := Build(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(runtimes["acme"].LiveModels()) != 2 {
-		t.Fatalf("deepseek-typed custom provider models = %d", len(runtimes["acme"].LiveModels()))
+	if len(runtimes["deepseek"].LiveModels()) != 2 {
+		t.Fatalf("legacy deepseek-typed custom provider models = %d", len(runtimes["deepseek"].LiveModels()))
 	}
 }

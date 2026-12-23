@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 )
 
@@ -20,57 +21,10 @@ type QuotaMetric struct {
 	Detail   string   `json:"detail,omitempty"`
 }
 
-// quotaMetrics derives display lines from an already-queried QuotaResult.
+// quotaMetrics derives one compact display line from an already-queried QuotaResult.
+// The /v1/quota details schema stays untouched; desktop UI uses metrics for cards.
 func quotaMetrics(r QuotaResult) []QuotaMetric {
 	switch d := r.Details.(type) {
-	case *DeepSeekQuotaDetails:
-		var out []QuotaMetric
-		for _, b := range d.Balances {
-			text := strings.TrimSpace(b.Currency + " " + b.Total)
-			detail := ""
-			if b.Granted != "" || b.ToppedUp != "" {
-				detail = fmt.Sprintf("赠送 %s · 充值 %s", b.Granted, b.ToppedUp)
-			}
-			label := b.Currency
-			if label == "" {
-				label = "余额"
-			}
-			out = append(out, QuotaMetric{Label: label, Kind: "balance", Text: text, Detail: detail, Status: statusOfAvailable(d.Available)})
-		}
-		if len(out) == 0 {
-			out = append(out, QuotaMetric{Label: "余额", Kind: "info", Text: "余额可用（无明细）", Status: statusOfAvailable(d.Available)})
-		}
-		return out
-	case *OpenCodeQuotaDetails:
-		out := make([]QuotaMetric, 0, len(d.Meters))
-		for _, m := range d.Meters {
-			pct := clampPercent(m.Percent)
-			out = append(out, QuotaMetric{
-				Label: m.Label, Kind: "used", Text: fmt.Sprintf("已用 %s%%", quotaNum(pct)),
-				Percent: &pct, ResetsAt: m.ResetsAt, Status: m.Status,
-			})
-		}
-		return out
-	case *OpenRouterQuotaDetails:
-		return openRouterMetrics(d)
-	case *WorkBuddyQuotaDetails:
-		out := make([]QuotaMetric, 0, len(d.Accounts)+1)
-		for _, a := range d.Accounts {
-			pct := percentOf(a.Remain, a.Size)
-			label := a.PackageName
-			if label == "" {
-				label = "积分包"
-			}
-			text := fmt.Sprintf("剩余 %s", quotaNum(a.Remain))
-			if a.Size > 0 {
-				text += fmt.Sprintf(" / %s", quotaNum(a.Size))
-			}
-			out = append(out, QuotaMetric{Label: label, Kind: "remaining", Text: text, Percent: pct})
-		}
-		if len(out) == 0 {
-			out = append(out, QuotaMetric{Label: "积分", Kind: "remaining", Text: "剩余 " + quotaNum(d.Total)})
-		}
-		return out
 	case *CustomQuotaDetails:
 		if d.Quota != nil {
 			return customQuotaMetrics(d.Quota)
@@ -87,13 +41,6 @@ func quotaMetrics(r QuotaResult) []QuotaMetric {
 		return []QuotaMetric{{Label: "原始响应", Kind: "info", Text: text}}
 	}
 	return nil
-}
-
-func statusOfAvailable(available bool) string {
-	if available {
-		return "ok"
-	}
-	return "unavailable"
 }
 
 func clampPercent(v float64) float64 {
@@ -117,59 +64,16 @@ func percentOf(remain, total float64) *float64 {
 	return &pct
 }
 
-func openRouterMetrics(d *OpenRouterQuotaDetails) []QuotaMetric {
-	var out []QuotaMetric
-	if d.Credits != nil {
-		pct := percentOf(d.Credits.Remaining, d.Credits.TotalCredits)
-		out = append(out, QuotaMetric{
-			Label: "账户 Credits", Kind: "remaining",
-			Text:    fmt.Sprintf("剩余 $%s / $%s", quotaNum(d.Credits.Remaining), quotaNum(d.Credits.TotalCredits)),
-			Percent: pct,
-		})
-	}
-	if d.Limit != nil || d.LimitRemaining != nil {
-		text := ""
-		var pct *float64
-		if d.Limit != nil && d.LimitRemaining != nil {
-			text = fmt.Sprintf("剩余 $%s / $%s", quotaNum(*d.LimitRemaining), quotaNum(*d.Limit))
-			pct = percentOf(*d.LimitRemaining, *d.Limit)
-		} else if d.LimitRemaining != nil {
-			text = "剩余 $" + quotaNum(*d.LimitRemaining)
-		} else {
-			text = "额度 $" + quotaNum(*d.Limit)
-		}
-		out = append(out, QuotaMetric{Label: "本 Key 额度", Kind: "remaining", Text: text, Percent: pct, ResetsAt: derefString(d.LimitReset)})
-	} else {
-		out = append(out, QuotaMetric{Label: "本 Key 额度", Kind: "unlimited", Text: "未设上限"})
-	}
-	usage := "已用 $" + quotaNum(d.Usage)
-	if d.IsFreeTier {
-		usage += " · 免费层"
-	}
-	out = append(out, QuotaMetric{Label: "累计使用", Kind: "used", Text: usage})
-	if f := d.FreeModelDailyRequests; f != nil {
-		out = append(out, QuotaMetric{
-			Label: "免费模型日请求", Kind: "remaining",
-			Text:    fmt.Sprintf("剩余 %d / %d", f.Remaining, f.Limit),
-			Percent: percentOf(float64(f.Remaining), float64(f.Limit)),
-		})
-	}
-	return out
-}
-
-func derefString(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return *p
-}
-
 func customQuotaMetrics(q *CustomQuota) []QuotaMetric {
 	label := q.Label
 	if label == "" {
 		label = "额度"
 	}
 	unit := q.Unit
+	// Compact（内置预设与「紧凑显示」）只展示一条剩余额度或限额窗口行。
+	if q.Compact {
+		return compactQuotaMetrics(q, label, unit)
+	}
 	out := []QuotaMetric{}
 	addAmount := func(kind, name string, v *float64) {
 		if v == nil {
@@ -195,6 +99,63 @@ func customQuotaMetrics(q *CustomQuota) []QuotaMetric {
 		}
 	}
 	return out
+}
+
+func compactQuotaMetrics(q *CustomQuota, label, unit string) []QuotaMetric {
+	if q.Unlimited != nil && *q.Unlimited {
+		return []QuotaMetric{{Label: label, Kind: "unlimited", Text: "无限", ResetsAt: q.ResetsAt}}
+	}
+	// 有多组值（如日/周/月余额窗口）时，合成一行，不用逐条堆叠卡片。
+	if len(q.Values) > 0 {
+		keys := make([]string, 0, len(q.Values))
+		for k := range q.Values {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		parts := make([]string, 0, len(keys))
+		for _, k := range keys {
+			parts = append(parts, k+" "+formatQuotaValue(q.Values[k]))
+		}
+		return []QuotaMetric{{Label: label, Kind: "remaining", Text: strings.Join(parts, " · "), ResetsAt: q.ResetsAt}}
+	}
+	if q.Remaining != nil {
+		text := "剩余 " + quotaAmount(*q.Remaining, unit)
+		if q.Total != nil {
+			text += " / " + quotaAmount(*q.Total, unit)
+		}
+		return []QuotaMetric{{Label: label, Kind: "remaining", Text: text, ResetsAt: q.ResetsAt, Percent: percentOf(*q.Remaining, derefFloat(q.Total))}}
+	}
+	if q.Used != nil && q.Total != nil {
+		pct := percentOf(*q.Total-*q.Used, *q.Total)
+		return []QuotaMetric{{Label: label, Kind: "used", Text: "已用 " + quotaAmount(*q.Used, unit) + " / " + quotaAmount(*q.Total, unit), Percent: pct, ResetsAt: q.ResetsAt}}
+	}
+	if q.Total != nil {
+		return []QuotaMetric{{Label: label, Kind: "total", Text: "总额 " + quotaAmount(*q.Total, unit), ResetsAt: q.ResetsAt}}
+	}
+	if q.ResetsAt != "" {
+		return []QuotaMetric{{Label: label, Kind: "info", Text: "重置时间 " + q.ResetsAt, ResetsAt: q.ResetsAt}}
+	}
+	return []QuotaMetric{{Label: label, Kind: "info", Text: "剩余额度未设置"}}
+}
+
+func derefFloat(p *float64) float64 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+func formatQuotaValue(v any) string {
+	switch x := v.(type) {
+	case float64:
+		return quotaNum(x) + "%"
+	case string:
+		return x
+	case nil:
+		return "—"
+	default:
+		return fmt.Sprint(x)
+	}
 }
 
 // summarizeQuotaMetrics produces a one-line summary when a provider has no

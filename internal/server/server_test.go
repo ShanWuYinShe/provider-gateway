@@ -90,6 +90,12 @@ func setupServer(t *testing.T, gwKey string, dsModels ...[]string) (*httptest.Se
 	cfg := config.Default()
 	cfg.APIKey = gwKey
 	ds := cfg.Providers["deepseek"]
+	ds.Protocols = config.BuiltinPresets["deepseek"].Protocols
+	ds.ProtocolURLs = map[string]string{
+		"openai":    up.URL,
+		"anthropic": up.URL + "/anthropic",
+		"responses": up.URL,
+	}
 	ds.BaseURL = up.URL
 	if len(dsModels) > 0 {
 		ds.Models = dsModels[0]

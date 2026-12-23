@@ -5,7 +5,7 @@
 - **DeepSeek 官方 API**（`DEEPSEEK_API_KEY`）：`deepseek-flash`、`deepseek-v4-pro`，OpenAI 兼容端点直连。
 - **OpenCode Go**（`OPENCODE_GO_API_KEY`，回退 `OPENCODE_API_KEY`）：31 个文本模型，按各模型原生 wire（Anthropic / OpenAI Chat / OpenAI Responses）直连；`gemini-4-argon` 走网关 OpenAI 入口（官方文档说明网关自带协议转换）。
 - **WorkBuddy 国内版 / 国际版**（`workbuddy` / `workbuddy-ai`）：复用本机 WorkBuddy 桌面 App 的登录态，自动读取桌面凭据、解密 `$wbEncrypted` 信封、刷新 token、拉取模型目录，聊天走官方 OpenAI 形 `/v2/chat/completions` 并补齐渠道校验头。
-- **内置 Provider 预设**（`openai` / `openrouter` / `anthropic` / `gemini`）：协议、目录、额度接口与 `quotaFormat` 均内置于程序代码，开启即生效，无需手写自定义端点；桌面版「额度总览」页可一键启用。
+- **内置 Provider 预设**（`openai` / `openrouter` / `anthropic` / `gemini`）：协议、目录、额度接口与 `quotaFormat` 均内置于程序代码，开启即生效，无需手写自定义端点；
 - **自定义 API 端点**（`custom`）：有公开 API 的其它 provider 可在桌面版用「＋ 添加自定义端点」接入；声明 OpenAI Chat / Anthropic Messages / OpenAI Responses 中支持的协议、各协议 base URL、模型列表 URL 与额度 URL，并可用 `quotaFormat` 自定义任意额度 JSON 的字段路径解析。
 
 命令行核心纯 Go 标准库实现，零第三方依赖；桌面版（`desktop/`，独立 `go.mod`）额外依赖 Wails v2。
@@ -60,7 +60,7 @@ curl -H 'Authorization: Bearer <网关key>' 'http://127.0.0.1:11435/v1/quota?pro
   "count": 2,
   "providers": [
     {
-      "provider": "deepseek", "type": "deepseek", "enabled": true,
+      "provider": "deepseek", "type": "custom", "enabled": true,
       "status": "ok", "kind": "balance", "checkedAt": "2026-12-18T02:00:00Z",
       "summary": "余额 CNY 110.00（可用）",
       "details": {
@@ -135,15 +135,15 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 
 ## 内置 Provider 预设
 
-以下 provider 的协议、模型目录、额度 URL 与 `quotaFormat` 全部内置于 `internal/config/presets.go`，配置文件里只需写 `{"type": "...", "enabled": true}`（或在桌面版「额度总览」页点「一键启用」），显式填写的字段会覆盖预设：
+以下公开 API provider 的协议、模型目录、额度 URL 与 `quotaFormat` 全部内置于 `internal/config/presets.go`，统一归为 `type: "custom"`，配置文件里只需写 `{"type": "custom", "enabled": true}`；显式填写的字段会覆盖预设：
 
 | 名称 | 类型 | 用途 | 内置额度能力 |
 | --- | --- | --- | --- |
-| `deepseek` | `deepseek` | 官方三协议直转 | `GET /user/balance` 余额 |
-| `opencode-go` | `opencode-go` | 三协议网关 31 模型 | `GET /v1/usage` 用量窗口 |
+| `deepseek` | `custom` | 官方三协议直转 | `GET /user/balance` 余额 |
+| `opencode-go` | `custom` | 三协议网关静态模型目录 | `GET /v1/usage` 日/周/月用量窗口 |
 | `workbuddy` / `workbuddy-ai` | `workbuddy` | 桌面登录态 | billing 积分包 |
 | `openai` | `custom` | Responses 协议，`gpt-6.3-astra` 含 `persistent` 思考等级 | `GET /v1/dashboard/billing/subscription` 订阅额度 |
-| `openrouter` | `openai-compatible` | OpenRouter 模型与免费层 | `GET /key` + `GET /credits`（原生适配） |
+| `openrouter` | `custom` | OpenRouter 模型与免费层 | `GET /key` 额度（`quotaFormat`） |
 | `anthropic` | `custom` | Anthropic Messages | `GET /v1/usage` 用量（内置 `quotaFormat`） |
 | `gemini` | `custom` | Gemini OpenAI 兼容端点 | `GET /v1beta/models` 模型清单 |
 
@@ -157,7 +157,7 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 | --- | --- |
 | `listen` | 监听地址，默认 `127.0.0.1:11435`（也可用 `-listen` 或 `GATEWAY_LISTEN`） |
 | `apiKey` | 网关自身密钥，空=不校验（也可用 `GATEWAY_API_KEY`） |
-| `providers.<name>.type` | `deepseek` / `opencode-go` / `workbuddy` / `openai-compatible` / `custom` |
+| `providers.<name>.type` | `workbuddy` / `custom`（旧配置中的 `deepseek`、`opencode-go`、`openai-compatible` 自动兼容） |
 | `providers.<name>.apiKeyEnv` | 上游密钥的环境变量名（`apiKey` 字段可直接填值或 `${ENV}` 展开） |
 | `providers.<name>.enabled` | 是否启用该渠道（不启用则其模型不可见、也不会去读凭据） |
 | `providers.<name>.models` | 仅激活列表内的模型 id（裸 id）；缺省/`null`=全部激活，`[]`=全部停用。桌面版里逐个勾选即写这个字段 |
@@ -388,9 +388,9 @@ Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原
 
 `desktop/` 下是 Wails v2 桌面应用（与命令行版共用同一套核心：配置、注册表、三家适配、翻译与 HTTP 服务）。左侧栏是渠道导航、额度总览、Harness 导出入口与网关设置：每个渠道显示启用状态与「已启用/总数」计数，底部有醒目的「添加自定义端点」入口，网关监听地址、网关密钥与启停按钮也在此处或顶部状态栏；右侧是渠道卡片、模型工作区与专门的 Harness 导出页：模型工具栏提供独立搜索（空格分词 AND 匹配）与「只显示已启用」筛选开关，可逐个勾选模型，也可对搜索匹配结果「启用筛选结果」或「只启用筛选结果」，渠道卡片支持整渠道启停、编辑/删除自定义端点、修改上游密钥（已配置的密钥默认以圆点掩码显示，可通过眼睛按钮切换查看真实内容，并标明是否来自环境变量）、刷新 WorkBuddy 目录并检查桌面登录态；每个模型行可一键复制模型名（填到 harness 的 model 配置即可，顶部显示并支持复制统一 API URL）；Harness 导出页按启用模型生成 Codex 模型目录 `provider-gateway-models.json` 与 DSH YAML 补丁。所有改动自动写入配置文件（默认 `~/.provider-gateway/config.json`，与命令行版 `-config` 可指同一文件）。
 
-「额度总览」页集中展示每个 provider 的余额、用量百分比、重置时间与错误原因，自动刷新并支持手动「刷新额度」；未添加的内置 provider 在页首显示「一键启用」，点一下即按预设计入配置并补齐协议/目录/额度规则。渠道卡片顶部也显示额度状态徽标。
+「额度总览」页以紧凑卡片集中展示每个 provider 的剩余额度（WorkBuddy 显示剩余 credits、DeepSeek 显示剩余金额、OpenCode Go 显示日/周/月余额，均由额度 JSON 的 `quotaFormat` 统一配置），自动刷新并支持手动「刷新额度」；未设置密钥显示「未设置密钥」，未配置额度接口显示「不支持」，不伪造数据。渠道卡片顶部也显示额度状态徽标。
 
-关闭主窗口时应用只隐藏到系统托盘（Windows 通知区域、macOS 菜单栏、Linux StatusNotifierItem / AppIndicator 区域），网关继续在后台运行；托盘菜单提供「显示主窗口」「启动网关」「停止网关」与「退出」，只有「退出」（或系统应用菜单的退出）会真正停止网关并结束进程。Linux 托盘通过 D-Bus StatusNotifierItem 实现（`fyne.io/systray`，无需编译期安装 `libayatana-appindicator`），桌面环境需提供 StatusNotifierItem 宿主（KDE Plasma 自带；Ubuntu/GNOME 需启用 AppIndicator 扩展等）。
+关闭主窗口时应用只隐藏到系统托盘（Windows 通知区域、macOS 菜单栏、Linux StatusNotifierItem / AppIndicator 区域），网关继续在后台运行；左键双击托盘图标显示或隐藏主窗口，右键打开托盘菜单（「显示主窗口」「启动网关」「停止网关」「退出」），只有「退出」（或系统应用菜单的退出）会真正停止网关并结束进程。Linux 托盘通过 D-Bus StatusNotifierItem 实现（`fyne.io/systray`，无需编译期安装 `libayatana-appindicator`），桌面环境需提供 StatusNotifierItem 宿主（KDE Plasma 自带；Ubuntu/GNOME 需启用 AppIndicator 扩展等）。
 
 配置保存优先写同目录唯一临时文件后原子替换；若目标 `config.json` 被编辑器以共享写方式占用（Windows 上常见 `Access is denied`）导致替换失败，会回退为保留原文件权限的原地覆盖写入。
 

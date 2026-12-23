@@ -9,6 +9,7 @@ export namespace config {
 	    unlimited?: string;
 	    resetsAt?: string;
 	    values?: Record<string, string>;
+	    compact?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new QuotaFormat(source);
@@ -24,6 +25,7 @@ export namespace config {
 	        this.unlimited = source["unlimited"];
 	        this.resetsAt = source["resetsAt"];
 	        this.values = source["values"];
+	        this.compact = source["compact"];
 	    }
 	}
 

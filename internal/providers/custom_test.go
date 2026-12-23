@@ -148,7 +148,7 @@ func TestCustomQuotaErrorsAndRaw(t *testing.T) {
 				io.WriteString(w, tc.body)
 			}))
 			defer up.Close()
-			rt := &Runtime{Name: "acme", Type: "custom", Cfg: config.ProviderConfig{Type: "custom", Protocols: []string{"openai"}, QuotaURL: up.URL}}
+			rt := &Runtime{Name: "acme", Type: "custom", Cfg: config.ProviderConfig{Type: "custom", Protocols: []string{"openai"}, QuotaURL: up.URL, APIKey: "k"}}
 			res := rt.QueryQuota(context.Background())
 			if res.Status != tc.wantStatus {
 				t.Fatalf("status = %q, want %q, result %+v", res.Status, tc.wantStatus, res)

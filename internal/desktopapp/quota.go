@@ -2,6 +2,7 @@ package desktopapp
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"time"
 
@@ -13,6 +14,10 @@ const quotaQueryTimeout = 20 * time.Second
 
 // QuotaView 在 desktopapp.go 中定义，这里负责查询与归一化。
 func quotaViewFromResult(r providers.QuotaResult) QuotaView {
+	// 未设置密钥时统一展示「未设置密钥」，避免把无 key 误报成认证失败。
+	if r.Status == providers.QuotaStatusNoKey {
+		r.Error = "未设置密钥"
+	}
 	v := QuotaView{
 		Status:    r.Status,
 		Kind:      r.Kind,
@@ -120,6 +125,33 @@ func (a *App) RefreshQuotas() (map[string]QuotaView, error) {
 	close(done)
 	a.mu.Unlock()
 	return views, nil
+}
+
+// RefreshProviderQuota 只刷新单个 provider 的额度，不影响其它渠道缓存。
+func (a *App) RefreshProviderQuota(name string) (QuotaView, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), quotaQueryTimeout)
+	defer cancel()
+	a.mu.Lock()
+	rt, ok := a.runtimes[name]
+	if !ok {
+		a.mu.Unlock()
+		return QuotaView{}, fmt.Errorf("unknown provider %q", name)
+	}
+	inflight := a.quotaDone
+	a.mu.Unlock()
+	// 等待整体刷新结束，避免单渠道结果被随后完成的全量刷新覆盖。
+	if inflight != nil {
+		<-inflight
+	}
+	view := quotaViewFromResult(rt.QueryQuota(ctx))
+	a.mu.Lock()
+	if a.quotas == nil {
+		a.quotas = map[string]QuotaView{}
+	}
+	a.quotas[name] = view
+	a.quotaUpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	a.mu.Unlock()
+	return view, nil
 }
 
 // AddBuiltinProvider 从内置预设一键添加渠道（自动包含协议、目录与额度配置）。
