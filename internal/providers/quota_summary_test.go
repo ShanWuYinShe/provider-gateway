@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"providergateway/internal/config"
@@ -19,6 +20,7 @@ func TestPresetQuotaUsesBuiltinFormat(t *testing.T) {
 		io.WriteString(w, `{"hard_limit_usd":120.5,"access_until":1798761600}`)
 	}))
 	defer up.Close()
+	t.Setenv("OPENAI_API_KEY", "openai-test")
 	pc := config.ProviderConfig{
 		Type: "custom", BaseURL: up.URL, Protocols: []string{"responses"},
 		QuotaURL: up.URL + "/v1/dashboard/billing/subscription",
@@ -27,9 +29,8 @@ func TestPresetQuotaUsesBuiltinFormat(t *testing.T) {
 			Total: "hard_limit_usd", ResetsAt: "access_until",
 		},
 	}
-	rt := &Runtime{Name: "openai", Type: "custom", BaseURL: up.URL, Cfg: pc}
 	pc = config.ApplyPreset("openai", pc)
-	rt.Cfg = pc
+	rt := &Runtime{Name: "openai", Type: "custom", BaseURL: up.URL, Cfg: pc, KeyEnvs: pc.KeyEnvs("openai")}
 	res := rt.QueryQuota(context.Background())
 	if res.Status != QuotaStatusOK || res.Kind != "balance" {
 		t.Fatalf("quota status = %+v", res)
@@ -45,15 +46,17 @@ func TestPresetQuotaUsesBuiltinFormat(t *testing.T) {
 
 func TestOpenCodeQuotaMetrics(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"usage":{"rolling":{"status":"ok","percent":25},"weekly":{"status":"rate-limited","percent":100}}}`)
+		io.WriteString(w, `{"usage":{"rolling":{"status":"ok","percent":25},"weekly":{"status":"rate-limited","percent":100},"monthly":{"status":"ok","percent":55}}}`)
 	}))
 	defer up.Close()
 	rt := quotaRT("opencode-go", "opencode-go", up.URL, "k")
+	rt.Cfg = config.ApplyPreset("opencode-go", rt.Cfg)
+	rt.Cfg.QuotaFormat = config.BuiltinPresets["opencode-go"].QuotaFormat
 	res := rt.QueryQuota(context.Background())
-	if res.Status != QuotaStatusOK || len(res.Metrics) != 2 {
+	if res.Status != QuotaStatusOK || len(res.Metrics) != 1 {
 		t.Fatalf("res = %+v", res)
 	}
-	if res.Metrics[0].Percent == nil || *res.Metrics[0].Percent != 25 || res.Metrics[1].Status != "rate-limited" {
+	if !strings.Contains(res.Metrics[0].Text, "5小时 25%") || !strings.Contains(res.Metrics[0].Text, "每周 100%") || !strings.Contains(res.Metrics[0].Text, "每月 55%") {
 		t.Fatalf("metrics = %+v", res.Metrics)
 	}
 }

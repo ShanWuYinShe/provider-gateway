@@ -15,7 +15,16 @@ import (
 
 func quotaRT(name, typ, base, key string) *Runtime {
 	pc := config.ProviderConfig{Type: typ, BaseURL: base, APIKey: key}
-	return &Runtime{Name: name, Type: typ, BaseURL: base, Cfg: pc}
+	return &Runtime{Name: name, Type: typ, BaseURL: base, Cfg: pc, KeyEnvs: pc.KeyEnvs(name)}
+}
+
+func assertCustomQuota(t *testing.T, res QuotaResult) *CustomQuota {
+	t.Helper()
+	d, ok := res.Details.(*CustomQuotaDetails)
+	if !ok || d.Quota == nil {
+		t.Fatalf("expected parsed CustomQuota, got %#v", res.Details)
+	}
+	return d.Quota
 }
 
 func TestDeepSeekQuota(t *testing.T) {
@@ -29,6 +38,8 @@ func TestDeepSeekQuota(t *testing.T) {
 	}))
 	defer up.Close()
 	rt := quotaRT("deepseek", "deepseek", up.URL, "ds-test")
+	rt.Cfg = config.ApplyPreset("deepseek", rt.Cfg)
+	rt.Cfg.QuotaFormat = config.BuiltinPresets["deepseek"].QuotaFormat
 	res := rt.QueryQuota(context.Background())
 	if res.Status != QuotaStatusOK || res.Kind != "balance" || res.Provider != "deepseek" || res.Type != "deepseek" || !res.Enabled {
 		t.Fatalf("deepseek result = %+v", res)
@@ -42,15 +53,15 @@ func TestDeepSeekQuota(t *testing.T) {
 	if _, err := time.Parse(time.RFC3339, res.CheckedAt); err != nil {
 		t.Fatalf("checkedAt not RFC3339: %v", err)
 	}
-	d, ok := res.Details.(*DeepSeekQuotaDetails)
-	if !ok || d.Available || len(d.Balances) != 1 {
-		t.Fatalf("deepseek details = %#v", res.Details)
+	q := assertCustomQuota(t, res)
+	if q.Remaining == nil || *q.Remaining != -0.14 || q.Unit != "CNY" {
+		t.Fatalf("parsed quota = %+v", q)
 	}
-	if b := d.Balances[0]; b.Currency != "CNY" || b.Total != "-0.14" || b.Granted != "0.00" || b.ToppedUp != "-0.14" {
-		t.Fatalf("balance = %+v", b)
-	}
-	if !strings.Contains(res.Summary, "CNY -0.14") || !strings.Contains(res.Summary, "不可用") {
+	if !strings.Contains(res.Summary, "-0.14 CNY") {
 		t.Fatalf("summary = %q", res.Summary)
+	}
+	if len(res.Metrics) != 1 || res.Metrics[0].Text != "剩余 -0.14 CNY" {
+		t.Fatalf("metrics = %+v", res.Metrics)
 	}
 }
 
@@ -62,6 +73,8 @@ func TestOpenCodeGoQuota(t *testing.T) {
 	}))
 	defer up.Close()
 	rt := quotaRT("opencode-go", "opencode-go", up.URL, "oc-test")
+	rt.Cfg = config.ApplyPreset("opencode-go", rt.Cfg)
+	rt.Cfg.QuotaFormat = config.BuiltinPresets["opencode-go"].QuotaFormat
 	res := rt.QueryQuota(context.Background())
 	if res.Status != QuotaStatusOK || res.Kind != "usage" {
 		t.Fatalf("opencode result = %+v", res)
@@ -69,21 +82,12 @@ func TestOpenCodeGoQuota(t *testing.T) {
 	if path != "/v1/usage" || auth != "Bearer oc-test" {
 		t.Fatalf("path=%q auth=%q", path, auth)
 	}
-	d, ok := res.Details.(*OpenCodeQuotaDetails)
-	if !ok || len(d.Meters) != 3 {
-		t.Fatalf("details = %#v", res.Details)
+	q := assertCustomQuota(t, res)
+	if q.Values["5小时"] != float64(5) || q.Values["每月"] != float64(55) {
+		t.Fatalf("window values = %+v", q.Values)
 	}
-	if d.Meters[0].ID != "rolling" || d.Meters[0].Label != "5 小时" || d.Meters[0].Percent != 5 || d.Meters[0].Status != "ok" {
-		t.Fatalf("rolling meter = %+v", d.Meters[0])
-	}
-	if d.Meters[1].ID != "weekly" || d.Meters[1].Status != "rate-limited" || d.Meters[1].Percent != 100 {
-		t.Fatalf("weekly meter = %+v", d.Meters[1])
-	}
-	if d.Meters[2].ID != "monthly" || d.Meters[2].ResetsAt == "" {
-		t.Fatalf("monthly meter = %+v", d.Meters[2])
-	}
-	if !strings.Contains(res.Summary, "5 小时 5%") || !strings.Contains(res.Summary, "每周 100%（已限流）") {
-		t.Fatalf("summary = %q", res.Summary)
+	if len(res.Metrics) != 1 || !strings.Contains(res.Metrics[0].Text, "5小时") || !strings.Contains(res.Metrics[0].Text, "每月") {
+		t.Fatalf("metrics = %+v", res.Metrics)
 	}
 }
 
@@ -97,74 +101,83 @@ func TestOpenRouterQuota(t *testing.T) {
 		switch r.URL.Path {
 		case "/key":
 			io.WriteString(w, `{"data":{"limit":null,"limit_remaining":null,"limit_reset":null,"usage":0.05,"usage_daily":0.01,"usage_weekly":0.02,"usage_monthly":0.05,"is_free_tier":true,"expires_at":"2027-01-09T12:57:00.002Z","free_model_daily_requests":{"used":3,"limit":50,"remaining":47}}}`)
-		case "/credits":
-			io.WriteString(w, `{"data":{"total_credits":5.5,"total_usage":1.25}}`)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer up.Close()
-	rt := quotaRT("openrouter", "openai-compatible", up.URL, "or-test")
+	rt := quotaRT("openrouter", "custom", up.URL, "or-test")
+	rt.Cfg.QuotaURL = up.URL + "/key"
+	rt.Cfg.QuotaFormat = config.BuiltinPresets["openrouter"].QuotaFormat
 	res := rt.QueryQuota(context.Background())
 	if res.Status != QuotaStatusOK || res.Kind != "credits" {
 		t.Fatalf("openrouter result = %+v", res)
 	}
-	if len(paths) != 2 || paths[0] != "/key" || paths[1] != "/credits" {
+	if len(paths) != 1 || paths[0] != "/key" {
 		t.Fatalf("paths = %v", paths)
 	}
-	d, ok := res.Details.(*OpenRouterQuotaDetails)
-	if !ok || !d.IsFreeTier || d.Limit != nil || d.LimitRemaining != nil || d.LimitReset != nil {
-		t.Fatalf("details = %#v", res.Details)
+	d, ok := res.Details.(*CustomQuotaDetails)
+	if !ok || d.Quota == nil || d.Quota.Remaining != nil {
+		t.Fatalf("unexpected remaining when limit is null: %+v", res.Details)
 	}
-	if d.Usage != 0.05 || d.UsageMonthly != 0.05 || d.ExpiresAt == "" {
-		t.Fatalf("usage fields = %+v", d)
-	}
-	if d.FreeModelDailyRequests == nil || d.FreeModelDailyRequests.Remaining != 47 || d.FreeModelDailyRequests.Limit != 50 {
-		t.Fatalf("free requests = %+v", d.FreeModelDailyRequests)
-	}
-	if d.Credits == nil || d.Credits.TotalCredits != 5.5 || d.Credits.TotalUsage != 1.25 || d.Credits.Remaining != 4.25 {
-		t.Fatalf("credits = %+v", d.Credits)
-	}
-	if !strings.Contains(res.Summary, "免费层") || !strings.Contains(res.Summary, "$4.25") || !strings.Contains(res.Summary, "47/50") {
-		t.Fatalf("summary = %q", res.Summary)
+	if len(res.Metrics) != 1 || res.Metrics[0].Text != "剩余额度未设置" {
+		t.Fatalf("metrics = %+v", res.Metrics)
 	}
 }
 
-func TestOpenRouterCreditsFailureIsPartial(t *testing.T) {
+func TestQuotaUnsupportedAndMissingKey(t *testing.T) {
+	rt := quotaRT("custom", "openai-compatible", "https://example.com/v1", "x")
+	res := rt.QueryQuota(context.Background())
+	if res.Status != QuotaStatusUnsupported || res.Error == "" {
+		t.Fatalf("unsupported result = %+v", res)
+	}
+	ds := quotaRT("deepseek", "deepseek", "http://127.0.0.1:1", "")
+	res = ds.QueryQuota(context.Background())
+	if res.Status != QuotaStatusNoKey || !strings.Contains(strings.ToLower(res.Error), "api key") {
+		t.Fatalf("missing-key result = %+v", res)
+	}
+
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/key" {
-			io.WriteString(w, `{"data":{"usage":0.1,"is_free_tier":false,"limit":5,"limit_remaining":4.9,"limit_reset":"monthly"}}`)
-			return
-		}
-		http.Error(w, `{"error":{"message":"only management keys"}}`, http.StatusForbidden)
+		http.Error(w, `{"error":{"message":"bad key"}}`, http.StatusUnauthorized)
 	}))
 	defer up.Close()
-	rt := quotaRT("openrouter", "openai-compatible", up.URL, "or-test")
-	res := rt.QueryQuota(context.Background())
-	if res.Status != QuotaStatusOK {
-		t.Fatalf("status = %q, error = %q", res.Status, res.Error)
-	}
-	d := res.Details.(*OpenRouterQuotaDetails)
-	if d.Credits != nil || !strings.Contains(d.CreditsError, "HTTP 403") {
-		t.Fatalf("credits/error = %#v / %q", d.Credits, d.CreditsError)
-	}
-	if d.Limit == nil || *d.Limit != 5 || d.LimitRemaining == nil || *d.LimitRemaining != 4.9 || d.LimitReset == nil || *d.LimitReset != "monthly" {
-		t.Fatalf("key fields = %+v", d)
+	oc := quotaRT("opencode-go", "opencode-go", up.URL, "bad")
+	oc.Cfg = config.ApplyPreset("opencode-go", oc.Cfg)
+	oc.Cfg.QuotaFormat = config.BuiltinPresets["opencode-go"].QuotaFormat
+	res = oc.QueryQuota(context.Background())
+	if res.Status != QuotaStatusError || !strings.Contains(res.Error, "HTTP 401") || !strings.Contains(res.Error, "bad key") {
+		t.Fatalf("upstream error result = %+v", res)
 	}
 }
 
-func TestWorkBuddyQuota(t *testing.T) {
+func TestQuotaFormatCompactAndNoKey(t *testing.T) {
+	// 紧凑模式把日/周/月窗口合成一行，不堆叠多张卡片。
+	rt := quotaRT("opencode-go", "opencode-go", "http://127.0.0.1:1", "k")
+	rt.Cfg.QuotaURL = "http://127.0.0.1:1/v1/usage"
+	res := quotaMetrics(QuotaResult{Details: &CustomQuotaDetails{Quota: &CustomQuota{
+		Label: "OpenCode Go 用量", Compact: true,
+		Values: map[string]any{"5小时": 5.0, "每周": 100.0, "每月": 55.0},
+	}}})
+	if len(res) != 1 || !strings.Contains(res[0].Text, "5小时 5%") || !strings.Contains(res[0].Text, "每月 55%") {
+		t.Fatalf("compact metrics = %+v", res)
+	}
+	// 未设置密钥时不请求上游，返回 no_key 状态。
+	ds := quotaRT("deepseek", "deepseek", "http://127.0.0.1:1", "")
+	ds.Cfg = config.ApplyPreset("deepseek", ds.Cfg)
+	out := ds.QueryQuota(context.Background())
+	if out.Status != QuotaStatusNoKey || out.Details != nil || !strings.Contains(strings.ToLower(out.Error), "api key") {
+		t.Fatalf("no-key result = %+v", out)
+	}
+}
+
+func TestWorkBuddyQuotaUsesCodeparserAndCompactMetric(t *testing.T) {
 	var gotPath, gotAuth, gotUID, gotEnterprise, gotTenant, gotDomain string
 	var gotBody map[string]any
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
-		gotAuth = r.Header.Get("Authorization")
-		gotUID = r.Header.Get("X-User-Id")
-		gotEnterprise = r.Header.Get("X-Enterprise-Id")
-		gotTenant = r.Header.Get("X-Tenant-Id")
-		gotDomain = r.Header.Get("X-Domain")
+		gotPath, gotAuth = r.URL.Path, r.Header.Get("Authorization")
+		gotUID, gotEnterprise, gotTenant, gotDomain = r.Header.Get("X-User-Id"), r.Header.Get("X-Enterprise-Id"), r.Header.Get("X-Tenant-Id"), r.Header.Get("X-Domain")
 		_ = json.NewDecoder(r.Body).Decode(&gotBody)
-		io.WriteString(w, `{"code":0,"msg":"ok","data":{"Response":{"Data":{"Accounts":[`+"\n"+`{"PackageName":"daily","CycleCapacitySize":10,"CycleCapacityRemain":3,"CycleCapacityUsed":7,"CapacityRemain":99,"RemainCycles":2},`+"\n"+`{"PackageName":"one-off","CycleCapacitySize":0,"CycleCapacityRemain":0,"CycleCapacityUsed":0,"CapacityRemain":50,"CapacitySize":100}`+"\n"+`]}}}}`)
+		io.WriteString(w, `{"code":0,"msg":"ok","data":{"Response":{"Data":{"Accounts":[{"PackageName":"daily","CycleCapacitySize":10,"CycleCapacityRemain":3,"CycleCapacityUsed":7,"CapacityRemain":99,"RemainCycles":2},{"PackageName":"one-off","CycleCapacitySize":0,"CycleCapacityRemain":0,"CycleCapacityUsed":0,"CapacityRemain":50,"CapacitySize":100}]}}}}`)
 	}))
 	defer up.Close()
 	pc := config.ProviderConfig{Type: "workbuddy"}
@@ -185,40 +198,7 @@ func TestWorkBuddyQuota(t *testing.T) {
 	if _, ok := gotBody["PackageEndTimeRangeBegin"].(string); !ok {
 		t.Fatalf("missing time range: %#v", gotBody)
 	}
-	d, ok := res.Details.(*WorkBuddyQuotaDetails)
-	if !ok || d.Total != 73 || len(d.Accounts) != 2 {
-		t.Fatalf("details = %#v", res.Details)
-	}
-	if d.Accounts[0].PackageName != "daily" || d.Accounts[0].Remain != 23 || d.Accounts[0].Size != 30 {
-		t.Fatalf("cycle account = %+v", d.Accounts[0])
-	}
-	if d.Accounts[1].Remain != 50 || d.Accounts[1].Size != 100 {
-		t.Fatalf("one-off account = %+v", d.Accounts[1])
-	}
-	if !strings.Contains(res.Summary, "73") || !strings.Contains(res.Summary, "2 个包") {
-		t.Fatalf("summary = %q", res.Summary)
-	}
-}
-
-func TestQuotaUnsupportedAndMissingKey(t *testing.T) {
-	rt := quotaRT("custom", "openai-compatible", "https://example.com/v1", "x")
-	res := rt.QueryQuota(context.Background())
-	if res.Status != QuotaStatusUnsupported || res.Error == "" {
-		t.Fatalf("unsupported result = %+v", res)
-	}
-	ds := quotaRT("deepseek", "deepseek", "http://127.0.0.1:1", "")
-	res = ds.QueryQuota(context.Background())
-	if res.Status != QuotaStatusError || !strings.Contains(strings.ToLower(res.Error), "api key") {
-		t.Fatalf("missing-key result = %+v", res)
-	}
-
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, `{"error":{"message":"bad key"}}`, http.StatusUnauthorized)
-	}))
-	defer up.Close()
-	oc := quotaRT("opencode-go", "opencode-go", up.URL, "bad")
-	res = oc.QueryQuota(context.Background())
-	if res.Status != QuotaStatusError || !strings.Contains(res.Error, "HTTP 401") || !strings.Contains(res.Error, "bad key") {
-		t.Fatalf("upstream error result = %+v", res)
+	if len(res.Metrics) != 1 || res.Metrics[0].Text != "剩余 73" {
+		t.Fatalf("workbuddy compact metrics = %+v", res.Metrics)
 	}
 }

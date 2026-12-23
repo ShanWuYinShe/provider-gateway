@@ -22,6 +22,7 @@ type genericProvider struct {
 	name         string
 	cfg          config.ProviderConfig
 	baseURL      string
+	modelsURL    string // "-" 表示内置精确静态目录，不做自动发现合并
 	providerType string
 	protocols    []registry.Format // type=custom 时：按 openai/anthropic/responses 顺序的受支持协议
 	catalogMu    sync.RWMutex
@@ -40,7 +41,17 @@ func newGenericProvider(name string, pc config.ProviderConfig, providerType stri
 	if providerType == "custom" {
 		p.protocols = customProtocolFormats(pc.Protocols)
 	}
-	for _, e := range pc.Catalog {
+	catalogEntries := pc.Catalog
+	// 内置 provider 的静态目录来自代码（预设），用户显式 catalog 优先。
+	if _, isPreset := config.BuiltinPresets[name]; isPreset {
+		p.modelsURL = "-"
+		if catalogEntries == nil {
+			if preset, ok := config.PresetForConfig(name, pc); ok && preset.Type == "custom" {
+				catalogEntries = config.PresetCatalog(preset)
+			}
+		}
+	}
+	for _, e := range catalogEntries {
 		p.catalog = append(p.catalog, p.catalogModel(e))
 	}
 	return p
@@ -67,21 +78,21 @@ func (p *genericProvider) protocolBase(f registry.Format) string {
 	return p.baseURL
 }
 
-// catalogModel 把静态目录条目转成模型。custom 的自定义协议集合优先于条目的
-// format/baseUrl 缺省值：所有模型都可声明 protocols 内的全部协议。
+// catalogModel 把静态目录条目转成模型：条目显式 format/baseUrl 优先，
+// 否则按 custom 的 protocols 补齐主协议与其余协议基址。
 func (p *genericProvider) catalogModel(e config.ModelCatalogEntry) registry.Model {
 	m := genericEntryModel(p.name, p.baseURL, e)
 	if p.providerType != "custom" || len(p.protocols) == 0 {
 		return m
 	}
+	// 条目显式声明 Format 时，就是它的原生协议；否则取 protocols 中的首个协议。
 	primary := p.protocols[0]
 	if e.Format != "" {
 		primary = m.Format
 	}
 	m.Format = primary
-	if e.BaseURL != "" {
-		m.BaseURL = strings.TrimRight(e.BaseURL, "/")
-	} else {
+	// 条目自带 BaseURL 时优先使用，否则按主协议基址。
+	if e.BaseURL == "" {
 		m.BaseURL = p.protocolBase(primary)
 	}
 	alt := map[registry.Format]string{}
@@ -145,6 +156,9 @@ func (p *genericProvider) models() []registry.Model {
 }
 
 func (p *genericProvider) discoveryURL() string {
+	if p.modelsURL == "-" {
+		return ""
+	}
 	if p.cfg.ModelsURL != "" {
 		return p.cfg.ModelsURL
 	}
@@ -152,6 +166,11 @@ func (p *genericProvider) discoveryURL() string {
 		return ""
 	}
 	return p.baseURL + "/models"
+}
+
+// hasPresetCatalog 判断是否为内置预设自带精确静态目录的 provider。
+func (p *genericProvider) hasPresetCatalog() bool {
+	return p.modelsURL == "-"
 }
 
 func (p *genericProvider) startRefresh(reg *registry.Registry) {
@@ -220,6 +239,9 @@ func (p *genericProvider) refreshOnce() (int, error) {
 		seen[m.ID] = true
 	}
 	for _, m := range discovered {
+		if p.hasPresetCatalog() {
+			continue
+		}
 		if !seen[m.ID] {
 			merged = append(merged, m)
 			seen[m.ID] = true

@@ -21,7 +21,7 @@ func newQuotaServer(t *testing.T, gwKey string, upstream http.Handler) *httptest
 		Listen: "127.0.0.1:0",
 		APIKey: gwKey,
 		Providers: map[string]config.ProviderConfig{
-			"deepseek": {Type: "deepseek", APIKey: "test-ds-key", BaseURL: up.URL},
+			"deepseek": config.ApplyPreset("deepseek", config.ProviderConfig{Type: "custom", APIKey: "test-ds-key", BaseURL: up.URL}),
 		},
 	}
 	reg, rts, err := providers.Build(cfg)
@@ -97,18 +97,18 @@ func TestQuotaEndpoint(t *testing.T) {
 		t.Fatalf("envelope = %+v", out)
 	}
 	p := out.Providers[0]
-	if p.Provider != "deepseek" || p.Type != "deepseek" || !p.Enabled || p.Status != "ok" || p.Kind != "balance" || p.CheckedAt == "" || p.Error != "" {
+	if p.Provider != "deepseek" || p.Type != "custom" || !p.Enabled || p.Status != "ok" || p.Kind != "balance" || p.CheckedAt == "" || p.Error != "" {
 		t.Fatalf("provider = %+v", p)
 	}
 	if !strings.Contains(p.Summary, "12.34") {
 		t.Fatalf("summary = %q", p.Summary)
 	}
-	if p.Details["available"] != true {
-		t.Fatalf("details.available = %#v", p.Details["available"])
+	if p.Details["httpStatus"] != float64(200) {
+		t.Fatalf("details.httpStatus = %#v", p.Details["httpStatus"])
 	}
-	bs, _ := p.Details["balances"].([]any)
-	if len(bs) != 1 || bs[0].(map[string]any)["total"] != "12.34" {
-		t.Fatalf("details.balances = %#v", p.Details["balances"])
+	q, _ := p.Details["quota"].(map[string]any)
+	if q == nil || q["remaining"] != 12.34 {
+		t.Fatalf("details.quota = %#v", p.Details["quota"])
 	}
 }
 
@@ -172,7 +172,7 @@ func TestQuotaIncludesNormalizedMetrics(t *testing.T) {
 		Listen: "127.0.0.1:0",
 		Providers: map[string]config.ProviderConfig{
 			"deepseek": {
-				Type: "deepseek", BaseURL: up.URL, APIKey: "ds-test",
+				Type: "custom", BaseURL: up.URL, APIKey: "ds-test",
 				QuotaURL:    up.URL + "/user/balance",
 				QuotaFormat: &config.QuotaFormat{Label: "DeepSeek 余额", Unit: "CNY", Remaining: "balance_infos[0].total_balance"},
 			},

@@ -3,7 +3,6 @@ package config
 import (
 	"fmt"
 	"sort"
-	"strings"
 )
 
 // BuiltinPreset describes a provider that ships with the gateway. Users can
@@ -12,7 +11,7 @@ import (
 // provider-specific heuristics in the runtime.
 type BuiltinPreset struct {
 	Name         string
-	Type         string // custom / openai-compatible / deepseek / opencode-go / workbuddy
+	Type         string // custom / workbuddy（openai-compatible 仅兼容旧配置）
 	Label        string
 	Description  string
 	APIKeyEnv    string
@@ -24,7 +23,8 @@ type BuiltinPreset struct {
 	QuotaFormat  *QuotaFormat
 	QuotaKind    string // balance / usage / credits / custom; docs + UI hint
 	Catalog      []ModelCatalogEntry
-	Enabled      bool // default enabled state when first added to a config
+	CatalogFn    func() []ModelCatalogEntry // 大体积内置静态目录按需生成
+	Enabled      bool                       // default enabled state when first added to a config
 }
 
 // BuiltinPresets are ready-to-use provider definitions. The quotaFormat paths
@@ -44,6 +44,7 @@ var BuiltinPresets = map[string]BuiltinPreset{
 			Label: "OpenAI 订阅额度", Unit: "USD",
 			Total:    "hard_limit_usd",
 			ResetsAt: "access_until",
+			Compact:  true,
 		},
 		QuotaKind: "balance",
 		Enabled:   false,
@@ -57,14 +58,21 @@ var BuiltinPresets = map[string]BuiltinPreset{
 	},
 	"openrouter": {
 		Name:        "openrouter",
-		Type:        "openai-compatible",
+		Type:        "custom",
 		Label:       "OpenRouter",
 		Description: "OpenRouter 统一 API 与额度 / credits 查询",
 		APIKeyEnv:   "OPENROUTER_API_KEY",
 		BaseURL:     "https://openrouter.ai/api/v1",
+		Protocols:   []string{"openai"},
+		ModelsURL:   "https://openrouter.ai/api/v1/models",
 		QuotaURL:    "https://openrouter.ai/api/v1/key",
-		QuotaKind:   "credits",
-		Enabled:     false,
+		QuotaFormat: &QuotaFormat{
+			Label: "OpenRouter 额度", Unit: "USD",
+			Remaining: "data.limit_remaining",
+			Compact:   true,
+		},
+		QuotaKind: "credits",
+		Enabled:   false,
 		Catalog: []ModelCatalogEntry{
 			{ID: "meta/muse-ember-1.1:free"},
 		},
@@ -88,6 +96,7 @@ var BuiltinPresets = map[string]BuiltinPreset{
 			Used:      "data.usage",
 			ResetsAt:  "data.reset_at",
 			Unlimited: "data.unlimited",
+			Compact:   true,
 		},
 		QuotaKind: "usage",
 		Enabled:   false,
@@ -107,41 +116,82 @@ var BuiltinPresets = map[string]BuiltinPreset{
 	},
 	"deepseek": {
 		Name:        "deepseek",
-		Type:        "deepseek",
+		Type:        "custom",
 		Label:       "DeepSeek 官方",
 		Description: "DeepSeek 官方 API（三协议直通 + 余额查询）",
 		APIKeyEnv:   "DEEPSEEK_API_KEY",
 		BaseURL:     "https://api.deepseek.com",
-		QuotaURL:    "https://api.deepseek.com/user/balance",
-		QuotaKind:   "balance",
-		Enabled:     true,
+		Protocols:   []string{"openai", "anthropic", "responses"},
+		ProtocolURLs: map[string]string{
+			"openai":    "https://api.deepseek.com",
+			"anthropic": "https://api.deepseek.com/anthropic",
+			"responses": "https://api.deepseek.com",
+		},
+		ModelsURL: "https://api.deepseek.com/models",
+		Catalog: []ModelCatalogEntry{
+			{ID: "deepseek-flash", ContextWindow: 1000000, MaxTokens: 384000, Input: []string{"text", "image"}, Reasoning: true, ReasoningLevels: []string{"low", "high", "max"}},
+			{ID: "deepseek-v4-pro", ContextWindow: 1000000, MaxTokens: 384000, Input: []string{"text"}, Reasoning: true, ReasoningLevels: []string{"high", "max"}},
+		},
+		QuotaURL: "https://api.deepseek.com/user/balance",
+		QuotaFormat: &QuotaFormat{
+			Label: "DeepSeek 余额", Unit: "CNY",
+			Remaining: "balance_infos[0].total_balance",
+			Compact:   true,
+		},
+		QuotaKind: "balance",
+		Enabled:   true,
 	},
 	"opencode-go": {
 		Name:        "opencode-go",
-		Type:        "opencode-go",
+		Type:        "custom",
 		Label:       "OpenCode Go",
 		Description: "OpenCode Go 三协议网关与用量窗口",
 		APIKeyEnv:   "OPENCODE_GO_API_KEY",
 		BaseURL:     "https://opencode.ai/inference/go",
-		QuotaURL:    "https://opencode.ai/inference/go/v1/usage",
-		QuotaKind:   "usage",
-		Enabled:     true,
+		Protocols:   []string{"openai", "anthropic", "responses"},
+		ProtocolURLs: map[string]string{
+			"openai":    "https://opencode.ai/inference/go/openai/v1",
+			"anthropic": "https://opencode.ai/inference/go/anthropic",
+			"responses": "https://opencode.ai/inference/go/openai/v1",
+		},
+		ModelsURL: "https://opencode.ai/inference/go/openai/v1/models",
+		CatalogFn: opencodeGoPresetCatalog,
+		QuotaURL:  "https://opencode.ai/inference/go/v1/usage",
+		QuotaFormat: &QuotaFormat{
+			Label: "OpenCode Go 用量",
+			Values: map[string]string{
+				"5小时": "usage.rolling.percent",
+				"每周":  "usage.weekly.percent",
+				"每月":  "usage.monthly.percent",
+			},
+			Compact: true,
+		},
+		QuotaKind: "usage",
+		Enabled:   true,
 	},
 	"workbuddy": {
 		Name:        "workbuddy",
 		Type:        "workbuddy",
 		Label:       "WorkBuddy 国内版",
 		Description: "复用本机 WorkBuddy 桌面登录态，查询积分包余额",
-		QuotaKind:   "credits",
-		Enabled:     true,
+		QuotaFormat: &QuotaFormat{
+			Label:   "WorkBuddy 积分",
+			Compact: true,
+		},
+		QuotaKind: "credits",
+		Enabled:   true,
 	},
 	"workbuddy-ai": {
 		Name:        "workbuddy-ai",
 		Type:        "workbuddy",
 		Label:       "WorkBuddy 国际版",
 		Description: "复用本机 WorkBuddy AI 桌面登录态，查询积分包余额",
-		QuotaKind:   "credits",
-		Enabled:     true,
+		QuotaFormat: &QuotaFormat{
+			Label:   "WorkBuddy 积分",
+			Compact: true,
+		},
+		QuotaKind: "credits",
+		Enabled:   true,
 	},
 }
 
@@ -170,10 +220,12 @@ var builtinOrder = map[string]int{
 	"openai": 4, "openrouter": 5, "anthropic": 6, "gemini": 7,
 }
 
-// PresetForConfig returns the built-in preset that matches an existing provider
-// configuration. Explicit user settings (baseUrl, quotaUrl, quotaFormat, ...)
-// always win, so a preset only fills in capabilities the user did not set.
+// PresetForConfig 返回匹配的内置预设，并保留用户显式设置（URL / quotaFormat 等）的优先级。
+// 自定义端点仍可被命名为其它的内置 provider 名称；公开 API provider 统一为 custom。
 func PresetForConfig(name string, pc ProviderConfig) (BuiltinPreset, bool) {
+	if preset, ok := BuiltinPresets[name]; ok && (preset.Type == "custom" || preset.Type == pc.Type || pc.Type == "") {
+		return preset, true
+	}
 	if pc.Type != "" {
 		effectiveType := pc.Type
 		if effectiveType == "custom" {
@@ -183,28 +235,21 @@ func PresetForConfig(name string, pc ProviderConfig) (BuiltinPreset, bool) {
 			return preset, true
 		}
 	}
-	preset, ok := BuiltinPresets[name]
-	if !ok {
-		return BuiltinPreset{}, false
-	}
-	// openai-compatible providers named other than openrouter (or pointing at a
-	// different host) should not inherit the OpenRouter quota heuristics.
-	if preset.Name == "openrouter" && pc.Type == "openai-compatible" && pc.BaseURL != "" &&
-		!strings.Contains(strings.ToLower(pc.BaseURL), "openrouter.ai") {
-		return BuiltinPreset{}, false
-	}
-	if preset.Type != pc.Type && !(preset.Type == "custom" && pc.Type == "") {
-		return BuiltinPreset{}, false
-	}
-	return preset, true
+	return BuiltinPreset{}, false
 }
 
 // ApplyPreset fills missing fields of pc from its built-in preset.
 func ApplyPreset(name string, pc ProviderConfig) ProviderConfig {
-	preset, ok := PresetForConfig(name, pc)
+	preset, ok := BuiltinPresets[name]
 	if !ok {
 		return pc
 	}
+	// 旧版 deepseek / opencode-go 类型归一化为 custom；
+	// 用户显式设置的其它类型（如 openai-compatible）保持兼容。
+	if IsLegacyProviderType(pc.Type) {
+		pc.Type = preset.Type
+	}
+
 	if pc.Type == "" {
 		pc.Type = preset.Type
 	}
@@ -232,8 +277,8 @@ func ApplyPreset(name string, pc ProviderConfig) ProviderConfig {
 	if pc.QuotaFormat == nil && preset.QuotaFormat != nil && pc.QuotaURL != "" {
 		pc.QuotaFormat = preset.QuotaFormat
 	}
-	if pc.Catalog == nil && len(preset.Catalog) > 0 {
-		pc.Catalog = append([]ModelCatalogEntry(nil), preset.Catalog...)
+	if pc.Catalog == nil && (preset.CatalogFn != nil || len(preset.Catalog) > 0) {
+		pc.Catalog = PresetCatalog(preset)
 	}
 	return pc
 }
@@ -253,9 +298,16 @@ func PresetProviderConfig(name string) (ProviderConfig, error) {
 		ModelsURL:    preset.ModelsURL,
 		QuotaURL:     preset.QuotaURL,
 		QuotaFormat:  preset.QuotaFormat,
-		Catalog:      preset.Catalog,
 	}
 	enabled := preset.Enabled
 	pc.Enabled = &enabled
 	return pc, nil
+}
+
+// PresetCatalog 返回内置预设的静态模型目录。
+func PresetCatalog(p BuiltinPreset) []ModelCatalogEntry {
+	if p.CatalogFn != nil {
+		return append([]ModelCatalogEntry(nil), p.CatalogFn()...)
+	}
+	return append([]ModelCatalogEntry(nil), p.Catalog...)
 }

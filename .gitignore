@@ -14,3 +14,9 @@ coverage.out
 .worktrees/
 
 .workwork/
+
+# 前端依赖与构建产物（dist 由 Svelte 构建生成并嵌入 Wails）
+desktop/frontend/node_modules/
+desktop/frontend/dist/
+desktop/build/windows/
+desktop/desktop.exe

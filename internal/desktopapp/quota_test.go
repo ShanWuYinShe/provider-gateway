@@ -119,3 +119,49 @@ func TestRefreshQuotasPopulatesViews(t *testing.T) {
 		t.Fatalf("state provider quota = %+v", pv.Quota)
 	}
 }
+
+func TestRefreshProviderQuotaOnlyUpdatesOneProvider(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"88.88"}]}`)
+	}))
+	defer up.Close()
+	dir := t.TempDir()
+	t.Setenv("PROVIDER_GATEWAY_HOME", filepath.Join(dir, "state"))
+	t.Setenv("CODEX_HOME", t.TempDir())
+	cfgPath := filepath.Join(dir, "config.json")
+	data, _ := json.Marshal(map[string]any{
+		"listen": "127.0.0.1:11439",
+		"providers": map[string]any{
+			"deepseek": map[string]any{
+				"enabled": true, "baseUrl": up.URL, "apiKey": "ds-test",
+			},
+			"opencode-go":  map[string]any{"enabled": false},
+			"workbuddy":    map[string]any{"enabled": false},
+			"workbuddy-ai": map[string]any{"enabled": false},
+		},
+	})
+	if err := os.WriteFile(cfgPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app, err := New(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := app.RefreshProviderQuota("deepseek")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Status != "ok" || len(view.Metrics) != 1 || view.Metrics[0].Text != "剩余 88.88 CNY" {
+		t.Fatalf("single provider quota view = %+v", view)
+	}
+	after, err := app.RefreshQuotas()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after["deepseek"].Status != "ok" || after["deepseek"].Metrics[0].Text != "剩余 88.88 CNY" {
+		t.Fatalf("cached single provider quota lost: %+v", after["deepseek"])
+	}
+	if _, err := app.RefreshProviderQuota("does-not-exist"); err == nil {
+		t.Fatal("unknown provider must error")
+	}
+}

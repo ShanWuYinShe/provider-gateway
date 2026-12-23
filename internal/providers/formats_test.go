@@ -4,16 +4,19 @@ import (
 	"strings"
 	"testing"
 
+	"providergateway/internal/config"
 	"providergateway/internal/registry"
 )
 
 func TestDeepSeekSupportsOpenAIAndAnthropic(t *testing.T) { // 三协议全支持（2026-12-14 核实）
-	rt := &Runtime{Name: "deepseek", Type: "deepseek"}
-	models := deepseekModels(rt)
-	if len(models) != 2 {
-		t.Fatalf("models = %d", len(models))
-	}
+	rt := &Runtime{Name: "deepseek", Type: "custom"}
+	models := newGenericProvider("deepseek", config.ApplyPreset("deepseek", config.ProviderConfig{Type: "custom"}), "custom").models()
+	found := false
 	for _, m := range models {
+		if m.ID != "deepseek-flash" {
+			continue
+		}
+		found = true
 		if !m.Supports(registry.FormatOpenAI) || !m.Supports(registry.FormatAnthropic) {
 			t.Fatalf("%s should support openai+anthropic, got %v", m.ID, m.SupportedFormats())
 		}
@@ -29,11 +32,13 @@ func TestDeepSeekSupportsOpenAIAndAnthropic(t *testing.T) { // 三协议全支�
 			t.Fatalf("anthropic url = %q", url)
 		}
 	}
+	if !found {
+		t.Fatal("deepseek-flash missing from built-in catalog")
+	}
 }
 
 func TestOpenCodeGoAllFormatsSupported(t *testing.T) {
-	rt := &Runtime{Name: "opencode-go", Type: "opencode-go"}
-	models := rt.AllModels()
+	models := newGenericProvider("opencode-go", config.ApplyPreset("opencode-go", config.ProviderConfig{Type: "custom"}), "custom").models()
 	if len(models) == 0 {
 		t.Fatal("no opencode-go models")
 	}
@@ -63,8 +68,7 @@ func TestWorkBuddyOnlyOpenAI(t *testing.T) {
 }
 
 func TestOpenCodeGoCatalogSanity(t *testing.T) {
-	rt := &Runtime{Name: "opencode-go", Type: "opencode-go"}
-	models := rt.AllModels()
+	models := newGenericProvider("opencode-go", config.ApplyPreset("opencode-go", config.ProviderConfig{Type: "custom"}), "custom").models()
 	if len(models) < 25 {
 		t.Fatalf("opencode-go catalog too small: %d models", len(models))
 	}

@@ -176,6 +176,9 @@ func (a *App) DeleteCustomEndpoint(name string) error {
 	if pc.Type != "custom" {
 		return fmt.Errorf("provider %q is not a custom endpoint", name)
 	}
+	if _, isBuiltin := config.BuiltinPresets[name]; isBuiltin {
+		return fmt.Errorf("provider %q is a built-in provider", name)
+	}
 	wasRunning := a.running
 	if wasRunning {
 		if err := a.shutdownGatewayLocked(); err != nil {

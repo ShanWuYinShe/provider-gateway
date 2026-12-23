@@ -18,6 +18,9 @@ type App struct {
 }
 
 func (a *App) startup(ctx context.Context) {
+	windowVisible.mu.Lock()
+	windowVisible.ok = true
+	windowVisible.mu.Unlock()
 	a.ctxMu.Lock()
 	a.ctx = ctx
 	a.ctxMu.Unlock()
@@ -30,6 +33,9 @@ func (a *App) runtimeContext() context.Context {
 }
 
 func (a *App) shutdown(ctx context.Context) {
+	windowVisible.mu.Lock()
+	windowVisible.ok = false
+	windowVisible.mu.Unlock()
 	_ = a.core.StopGateway()
 	if a.tray != nil {
 		a.tray.shutdown()
@@ -112,6 +118,10 @@ func (a *App) CheckCredential(provider string) (string, error) {
 
 func (a *App) RefreshQuotas() (map[string]desktopapp.QuotaView, error) {
 	return a.core.RefreshQuotas()
+}
+
+func (a *App) RefreshProviderQuota(name string) (desktopapp.QuotaView, error) {
+	return a.core.RefreshProviderQuota(name)
 }
 
 func (a *App) AddBuiltinProvider(name string) error {

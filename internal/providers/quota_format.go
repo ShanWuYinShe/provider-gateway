@@ -21,6 +21,7 @@ type CustomQuota struct {
 	Unlimited *bool          `json:"unlimited,omitempty"`
 	ResetsAt  string         `json:"resetsAt,omitempty"`
 	Values    map[string]any `json:"values,omitempty"`
+	Compact   bool           `json:"compact,omitempty"`
 }
 
 func lookupQuotaValue(root any, field, path string) (any, error) {
@@ -100,7 +101,7 @@ func quotaStringValue(field, path string, raw any) (string, error) {
 
 // parseCustomQuota applies quotaFormat to a JSON-decoded quota response.
 func parseCustomQuota(root any, qf *config.QuotaFormat) (*CustomQuota, error) {
-	q := &CustomQuota{Label: qf.Label, Unit: qf.Unit}
+	q := &CustomQuota{Label: qf.Label, Unit: qf.Unit, Compact: qf.Compact}
 	if qf.Total != "" {
 		v, err := lookupQuotaValue(root, "total", qf.Total)
 		if err != nil {

@@ -24,7 +24,7 @@ type ProviderConfig struct {
 	AuthFile    string              `json:"authFile,omitempty"`    // workbuddy: 显式指定桌面凭据文件
 	ElectronBin string              `json:"electronBin,omitempty"` // workbuddy: Electron 解密助手路径
 	Models      []string            `json:"models"`                // 不加 omitempty：空列表须落盘表示「全部不激活」，null 表示全部激活      // 非空=仅激活列表内的模型 id（裸 id）；空=全部激活
-	Catalog     []ModelCatalogEntry `json:"catalog,omitempty"`     // openai-compatible: 静态模型目录（条目元数据优先于自动发现结果）
+	Catalog     []ModelCatalogEntry `json:"catalog,omitempty"`     // 静态模型目录（条目元数据优先于自动发现结果）
 
 	// 以下为 type=custom 的自定义 API 端点参数（openai-compatible 不支持）：
 	Protocols    []string          `json:"protocols,omitempty"`    // 支持的协议：openai / anthropic / responses
@@ -81,7 +81,8 @@ type QuotaFormat struct {
 	Remaining string            `json:"remaining,omitempty"`
 	Unlimited string            `json:"unlimited,omitempty"`
 	ResetsAt  string            `json:"resetsAt,omitempty"`
-	Values    map[string]string `json:"values,omitempty"` // 额外原样提取：输出名 -> path
+	Values    map[string]string `json:"values,omitempty"`  // 额外原样提取：输出名 -> path
+	Compact   bool              `json:"compact,omitempty"` // 只展示剩余额度（或限额窗口），不堆叠明细行
 }
 
 func (p ProviderConfig) IsEnabled() bool { return p.Enabled == nil || *p.Enabled }
@@ -96,12 +97,17 @@ type Config struct {
 func boolp(b bool) *bool { return &b }
 
 // KnownProviderTypes 是受支持的渠道类型（type 字段值）。
+// 除 WorkBuddy（需要代码解析桌面登录态与积分包）外，所有有公开 API 的 provider
+// 都统一归为 custom，由 URL + quotaFormat JSON 规则驱动；openai-compatible 仅兼容旧配置。
 var KnownProviderTypes = map[string]bool{
-	"deepseek":          true,
-	"opencode-go":       true,
 	"workbuddy":         true,
-	"openai-compatible": true,
 	"custom":            true,
+	"openai-compatible": true,
+}
+
+// IsLegacyProviderType 判断是否为旧版公开 API 渠道类型，加载时归一化为 custom。
+func IsLegacyProviderType(t string) bool {
+	return t == "deepseek" || t == "opencode-go"
 }
 
 // KnownProtocols 是自定义 API 端点可声明的上游协议（与网关三种入站格式一致）。
@@ -117,7 +123,7 @@ func validHTTPURL(raw string) bool {
 }
 
 func validateQuotaFormat(q *QuotaFormat) error {
-	if q.Total == "" && q.Used == "" && q.Remaining == "" && q.Unlimited == "" {
+	if q.Total == "" && q.Used == "" && q.Remaining == "" && q.Unlimited == "" && len(q.Values) == 0 {
 		return fmt.Errorf("at least one of total, used, remaining, unlimited is required")
 	}
 	for _, field := range []struct {
@@ -165,10 +171,17 @@ func (c *Config) Validate() error {
 		pc := c.Providers[name]
 		effectiveType := pc.Type
 		if effectiveType == "" {
-			effectiveType = name
+			if _, ok := BuiltinPresets[name]; ok {
+				effectiveType = "custom"
+			} else {
+				effectiveType = name
+			}
+		}
+		if IsLegacyProviderType(effectiveType) {
+			effectiveType = "custom"
 		}
 		if !KnownProviderTypes[effectiveType] {
-			return fmt.Errorf("provider %q: unknown type %q (known types: deepseek, opencode-go, workbuddy, openai-compatible, custom)", name, effectiveType)
+			return fmt.Errorf("provider %q: unknown type %q (known types: workbuddy, custom)", name, effectiveType)
 		}
 		if pc.BaseURL != "" && !validHTTPURL(pc.BaseURL) {
 			return fmt.Errorf("provider %q: invalid baseUrl %q", name, pc.BaseURL)
@@ -211,7 +224,12 @@ func (c *Config) Validate() error {
 				}
 			}
 		}
-		if effectiveType == "custom" {
+		// 内置预设由预设自身保证配置完整，跳过用户自定义端点约束。
+		if _, ok := BuiltinPresets[name]; ok && effectiveType == "custom" &&
+			pc.Protocols == nil && pc.ProtocolURLs == nil && pc.QuotaURL == "" && pc.QuotaFormat == nil && pc.ModelsURL == "" {
+			continue
+		}
+		if effectiveType == "custom" || IsLegacyProviderType(effectiveType) {
 			if pc.BaseURL == "" {
 				return fmt.Errorf("provider %q: baseUrl is required for custom provider", name)
 			}
@@ -250,13 +268,13 @@ func (c *Config) Validate() error {
 					return fmt.Errorf("provider %q: quotaFormat: %w", name, err)
 				}
 			}
-		} else if effectiveType != "custom" {
-			// 内置预设允许 deepseek / opencode-go / openai-compatible 等渠道
-			// 自带额度端点与解析规则，无需改成 custom 丢失原生实现。
-			if _, ok := BuiltinPresets[name]; !ok {
-				if len(pc.Protocols) > 0 || len(pc.ProtocolURLs) > 0 || pc.ModelsURL != "" || pc.QuotaURL != "" || pc.QuotaFormat != nil {
-					return fmt.Errorf("provider %q: protocols, protocolUrls, modelsUrl, quotaUrl and quotaFormat are only supported for custom providers", name)
-				}
+		} else if effectiveType == "openai-compatible" {
+			if _, ok := BuiltinPresets[name]; !ok && (len(pc.Protocols) > 0 || len(pc.ProtocolURLs) > 0 || pc.QuotaURL != "" || pc.QuotaFormat != nil) {
+				return fmt.Errorf("provider %q: protocols, protocolUrls, quotaUrl and quotaFormat are only supported for custom providers", name)
+			}
+		} else if _, ok := BuiltinPresets[name]; !ok {
+			if len(pc.Protocols) > 0 || len(pc.ProtocolURLs) > 0 || pc.ModelsURL != "" || pc.QuotaURL != "" || pc.QuotaFormat != nil {
+				return fmt.Errorf("provider %q: protocols, protocolUrls, modelsUrl, quotaUrl and quotaFormat are only supported for custom providers", name)
 			}
 		}
 	}
@@ -269,16 +287,20 @@ func (c *Config) Validate() error {
 }
 
 func Default() *Config {
-	return &Config{
+	cfg := &Config{
 		Listen: "127.0.0.1:11435",
 		Providers: map[string]ProviderConfig{
-			"deepseek":     {Type: "deepseek", APIKeyEnv: "DEEPSEEK_API_KEY", BaseURL: "https://api.deepseek.com", Enabled: boolp(true)},
-			"opencode-go":  {Type: "opencode-go", APIKeyEnv: "OPENCODE_GO_API_KEY", BaseURL: "https://opencode.ai/inference/go", Enabled: boolp(true)},
+			"deepseek":     {Type: "custom", Enabled: boolp(true)},
+			"opencode-go":  {Type: "custom", Enabled: boolp(true)},
 			"workbuddy":    {Type: "workbuddy", Enabled: boolp(true)},
 			"workbuddy-ai": {Type: "workbuddy", Enabled: boolp(true)},
 		},
 		Aliases: map[string]string{},
 	}
+	for name, pc := range cfg.Providers {
+		cfg.Providers[name] = ApplyPreset(name, pc)
+	}
+	return cfg
 }
 
 // Load 读取 JSON 配置（不存在则用默认值），与默认渠道逐字段合并，最后应用环境变量覆盖。
@@ -362,6 +384,13 @@ func Load(path string) (*Config, error) {
 			}
 		}
 	}
+	// 旧版配置文件中的 deepseek / opencode-go 类型归一化为 custom。
+	for name, pc := range cfg.Providers {
+		if IsLegacyProviderType(pc.Type) {
+			pc.Type = ""
+			cfg.Providers[name] = pc
+		}
+	}
 	if v := os.Getenv("GATEWAY_LISTEN"); v != "" {
 		cfg.Listen = v
 	}
@@ -370,7 +399,9 @@ func Load(path string) (*Config, error) {
 	}
 	cfg.APIKey = ExpandEnv(cfg.APIKey)
 	for name, pc := range cfg.Providers {
-		cfg.Providers[name] = ApplyPreset(name, pc)
+		if _, ok := BuiltinPresets[name]; ok {
+			cfg.Providers[name] = ApplyPreset(name, pc)
+		}
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err

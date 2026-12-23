@@ -58,7 +58,7 @@ func TestLoadOverlayMergesAndEnvOverrides(t *testing.T) {
 	if cfg.Providers["deepseek"].BaseURL != "https://example.com/ds" {
 		t.Fatalf("deepseek baseUrl = %q", cfg.Providers["deepseek"].BaseURL)
 	}
-	if cfg.Providers["deepseek"].Type != "deepseek" || cfg.Providers["deepseek"].APIKeyEnv != "DEEPSEEK_API_KEY" {
+	if cfg.Providers["deepseek"].Type != "custom" || cfg.Providers["deepseek"].APIKeyEnv != "DEEPSEEK_API_KEY" {
 		t.Fatalf("defaults lost on merge: %+v", cfg.Providers["deepseek"])
 	}
 	if got := cfg.Providers["deepseek"].Models; got == nil || len(got) != 0 {
@@ -165,16 +165,16 @@ func TestLoadCustomEndpoint(t *testing.T) {
 func TestLoadCustomProviderValidation(t *testing.T) {
 	clearGatewayEnv(t)
 	cases := map[string]string{
-		"missing base":                  `{"providers":{"g":{"type":"custom","protocols":["openai"]}}}`,
-		"missing protocols":             `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1"}}}`,
-		"unknown protocol":              `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1","protocols":["gemini"]}}}`,
-		"duplicate protocol":            `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1","protocols":["openai","openai"]}}}`,
-		"protocol url not in protocols": `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1","protocols":["openai"],"protocolUrls":{"anthropic":"https://example.com/anthropic"}}}}`,
-		"invalid protocol url":          `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1","protocols":["openai"],"protocolUrls":{"openai":"ftp://example.com/v1"}}}}`,
-		"invalid models url":            `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1","protocols":["openai"],"modelsUrl":"not a url"}}}`,
-		"invalid quota url":             `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1","protocols":["openai"],"quotaUrl":"/quota"}}}`,
-		"fields on non-custom":          `{"providers":{"g":{"type":"openai-compatible","baseUrl":"https://example.com/v1","protocols":["openai"]}}}`,
-		"fields on openai-compatible":   `{"providers":{"g":{"type":"openai-compatible","baseUrl":"https://example.com/v1","modelsUrl":"https://example.com/v1/models"}}}`,
+		"missing base":                     `{"providers":{"g":{"type":"custom","protocols":["openai"]}}}`,
+		"missing protocols":                `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1"}}}`,
+		"unknown protocol":                 `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1","protocols":["gemini"]}}}`,
+		"duplicate protocol":               `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1","protocols":["openai","openai"]}}}`,
+		"protocol url not in protocols":    `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1","protocols":["openai"],"protocolUrls":{"anthropic":"https://example.com/anthropic"}}}}`,
+		"invalid protocol url":             `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1","protocols":["openai"],"protocolUrls":{"openai":"ftp://example.com/v1"}}}}`,
+		"invalid models url":               `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1","protocols":["openai"],"modelsUrl":"not a url"}}}`,
+		"invalid quota url":                `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1","protocols":["openai"],"quotaUrl":"/quota"}}}`,
+		"fields on non-custom":             `{"providers":{"g":{"type":"workbuddy","protocols":["openai"]}}}`,
+		"quotaFormat on openai-compatible": `{"providers":{"g":{"type":"openai-compatible","baseUrl":"https://example.com/v1","quotaFormat":{"remaining":"data.x"}}}}`,
 	}
 	for name, doc := range cases {
 		path := writeConfig(t, doc)
@@ -205,7 +205,7 @@ func TestLoadCustomQuotaFormatValidation(t *testing.T) {
 	base := `"type":"custom","baseUrl":"https://example.com/v1","protocols":["openai"],"quotaUrl":"https://example.com/quota"`
 	cases := map[string]string{
 		"quotaFormat without quotaUrl": `{"providers":{"g":{"type":"custom","baseUrl":"https://example.com/v1","protocols":["openai"],"quotaFormat":{"remaining":"data.x"}}}}`,
-		"no quota field mapped":        `{"providers":{"g":{` + base + `,"quotaFormat":{"label":"x","unit":"USD","values":{"plan":"data.plan"}}}}}`,
+		"no quota field mapped":        `{"providers":{"g":{` + base + `,"quotaFormat":{"label":"x","unit":"USD"}}}}`,
 		"invalid path":                 `{"providers":{"g":{` + base + `,"quotaFormat":{"remaining":"data..x"}}}}`,
 		"invalid values path":          `{"providers":{"g":{` + base + `,"quotaFormat":{"remaining":"data.x","values":{"plan":"data[bad]"}}}}}`,
 		"empty values key":             `{"providers":{"g":{` + base + `,"quotaFormat":{"remaining":"data.x","values":{"":"data.plan"}}}}}`,

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"sort"
 	"strings"
 	"time"
 
@@ -52,16 +51,10 @@ func (rt *Runtime) AllModels() []registry.Model {
 	if rt.gen != nil {
 		return rt.gen.models()
 	}
-	switch rt.Type {
-	case "deepseek":
-		return deepseekModels(rt)
-	case "opencode-go":
-		return withGatewayFormats(opencodeGoModels(rt.Name, rt))
-	case "openai-compatible":
-		return nil // 实际目录由 gen 持有，这里仅作兜底
-	default:
-		return extraModels(rt.Name, rt, rt.Cfg)
+	if rt.gen != nil {
+		return rt.gen.models()
 	}
+	return nil
 }
 
 // LiveModels 返回该渠道当前应注册到网关的模型（渠道启用 + 激活列表过滤）。
@@ -220,7 +213,7 @@ func (rt *Runtime) ApplyAuth(req *http.Request, m *registry.Model, format regist
 			req.Header.Set("Authorization", "Bearer "+key)
 		}
 	}
-	if rt.Type == "opencode-go" {
+	if rt.Name == "opencode-go" {
 		if inbound != nil && inbound.Get("x-opencode-session") != "" {
 			req.Header.Set("x-opencode-session", inbound.Get("x-opencode-session"))
 		} else if sessionID != "" {
@@ -258,8 +251,13 @@ func NewRuntime(cfg *config.Config, name string, pc config.ProviderConfig, reg *
 	if rt.Type == "" {
 		rt.Type = name
 	}
-	if !config.KnownProviderTypes[rt.Type] {
-		return nil, fmt.Errorf("provider %q: unknown type %q (known types: %s)", name, rt.Type, strings.Join(configPresetTypes(), ", "))
+	if !config.KnownProviderTypes[rt.Type] && !config.IsLegacyProviderType(rt.Type) {
+		return nil, fmt.Errorf("provider %q: unknown type %q (known types: workbuddy, custom)", name, rt.Type)
+	}
+	if config.IsLegacyProviderType(rt.Type) {
+		pc.Type = "custom"
+		rt.Type = "custom"
+		rt.Cfg = pc
 	}
 	providerName := name
 	rt.enabledFn = func() bool { return cfg.Providers[providerName].IsEnabled() }
@@ -274,7 +272,7 @@ func NewRuntime(cfg *config.Config, name string, pc config.ProviderConfig, reg *
 		rt.wb = wb
 		wb.startCatalogRefresh(reg)
 	}
-	if rt.Type == "openai-compatible" || rt.Type == "custom" {
+	if rt.Type == "custom" || rt.Type == "openai-compatible" {
 		gen := newGenericProvider(name, pc, rt.Type)
 		gen.enabledFn = rt.enabledFn
 		gen.modelsFn = rt.enabledModelsFn
@@ -314,47 +312,12 @@ func Build(cfg *config.Config) (*registry.Registry, map[string]*Runtime, error) 
 	return reg, runtimes, nil
 }
 
-func deepseekModels(rt *Runtime) []registry.Model {
-	base := rt.BaseURL
-	if base == "" {
-		base = "https://api.deepseek.com"
+// presetCatalogModels 把预设的静态目录转成网关模型。
+func presetCatalogModels(name string, entries []config.ModelCatalogEntry, fallbackBase string) []registry.Model {
+	out := make([]registry.Model, 0, len(entries))
+	for _, e := range entries {
+		m := genericEntryModel(name, fallbackBase, e)
+		out = append(out, m)
 	}
-	base = strings.TrimRight(base, "/")
-	// DeepSeek 官方同时提供 OpenAI 兼容、Anthropic 兼容与 Responses API 三种端点（官方文档：Responses 专为 Codex 接入而设，base 同为 api.deepseek.com）。
-	alt := map[registry.Format]string{registry.FormatAnthropic: base + "/anthropic", registry.FormatResponses: base}
-	return []registry.Model{
-		{Provider: rt.Name, ID: "deepseek-flash", Format: registry.FormatOpenAI, BaseURL: base, AltBase: alt, ContextWindow: 1000000, MaxTokens: 384000, Input: []string{"text", "image"}, Reasoning: true, ReasoningLevels: []string{"low", "high", "max"}},
-		{Provider: rt.Name, ID: "deepseek-v4-pro", Format: registry.FormatOpenAI, BaseURL: base, AltBase: alt, ContextWindow: 1000000, MaxTokens: 384000, Input: []string{"text"}, Reasoning: true, ReasoningLevels: []string{"high", "max"}},
-	}
-}
-
-// withGatewayFormats 为 OpenCode Go 模型补齐三协议基址。
-// 官方文档：每个文本模型也可经其他 API 调用，控制台（网关）负责转换——故三协议都可直转。
-func withGatewayFormats(models []registry.Model) []registry.Model {
-	bases := map[registry.Format]string{
-		registry.FormatOpenAI:    "https://opencode.ai/inference/go/openai/v1",
-		registry.FormatAnthropic: "https://opencode.ai/inference/go/anthropic",
-		registry.FormatResponses: "https://opencode.ai/inference/go/openai/v1",
-	}
-	for i := range models {
-		alt := map[registry.Format]string{}
-		for f, b := range bases {
-			if f != models[i].Format {
-				alt[f] = b
-			}
-		}
-		models[i].AltBase = alt
-	}
-	return models
-}
-
-func configPresetTypes() []string {
-	out := make([]string, 0, len(config.KnownProviderTypes))
-	for t := range config.KnownProviderTypes {
-		out = append(out, t)
-	}
-	sort.Strings(out)
 	return out
 }
-
-func extraModels(name string, rt *Runtime, pc config.ProviderConfig) []registry.Model { return nil }

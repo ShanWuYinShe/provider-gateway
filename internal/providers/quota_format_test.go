@@ -18,7 +18,7 @@ func customQuotaRuntime(t *testing.T, body string, qf *config.QuotaFormat) *Runt
 	}))
 	t.Cleanup(up.Close)
 	return &Runtime{Name: "acme", Type: "custom", Cfg: config.ProviderConfig{
-		Type: "custom", Protocols: []string{"openai"}, QuotaURL: up.URL, QuotaFormat: qf,
+		Type: "custom", Protocols: []string{"openai"}, QuotaURL: up.URL, QuotaFormat: qf, APIKey: "k",
 	}}
 }
 

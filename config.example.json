@@ -3,11 +3,11 @@
   "apiKey": "",
   "providers": {
     "deepseek": {
-      "type": "deepseek",
+      "type": "custom",
       "enabled": true
     },
     "opencode-go": {
-      "type": "opencode-go",
+      "type": "custom",
       "enabled": true
     },
     "workbuddy": {
@@ -23,7 +23,7 @@
       "enabled": false
     },
     "openrouter": {
-      "type": "openai-compatible",
+      "type": "custom",
       "enabled": false
     },
     "anthropic": {

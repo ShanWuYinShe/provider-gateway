@@ -42,6 +42,10 @@ export function RefreshCatalog(arg1) {
   return window['go']['main']['App']['RefreshCatalog'](arg1);
 }
 
+export function RefreshProviderQuota(arg1) {
+  return window['go']['main']['App']['RefreshProviderQuota'](arg1);
+}
+
 export function RefreshQuotas() {
   return window['go']['main']['App']['RefreshQuotas']();
 }

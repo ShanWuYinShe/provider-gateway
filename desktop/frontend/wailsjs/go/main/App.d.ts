@@ -22,6 +22,8 @@ export function IsRunning():Promise<boolean>;
 
 export function RefreshCatalog(arg1:string):Promise<number>;
 
+export function RefreshProviderQuota(arg1:string):Promise<desktopapp.QuotaView>;
+
 export function RefreshQuotas():Promise<Record<string, desktopapp.QuotaView>>;
 
 export function SetAllModelsEnabled(arg1:string,arg2:boolean):Promise<void>;
