@@ -84,7 +84,11 @@ cli-one:
 	@base="provider-gateway_$(VERSION)_$(GOOS)_$(GOARCH)"; \
 	  if [ "$(GOOS)" = "windows" ]; then \
 	    mv $(DIST)/provider-gateway-cli-$(GOOS)_$(GOARCH) $(DIST)/provider-gateway.exe; \
-	    (cd $(DIST) && zip -q "$$base.zip" provider-gateway.exe) || exit 1; \
+	    if command -v zip >/dev/null 2>&1; then \
+	      (cd $(DIST) && zip -q "$$base.zip" provider-gateway.exe) || exit 1; \
+	    else \
+	      powershell.exe -NoProfile -Command "Compress-Archive -Force -Path '$(CURDIR)/$(DIST)/provider-gateway.exe' -DestinationPath '$(CURDIR)/$(DIST)/$$base.zip'" || exit 1; \
+	    fi; \
 	    rm -f $(DIST)/provider-gateway.exe; \
 	  else \
 	    mv $(DIST)/provider-gateway-cli-$(GOOS)_$(GOARCH) $(DIST)/provider-gateway; \
@@ -104,7 +108,11 @@ mac darwin macos: wails
 
 windows: wails
 	@$(MAKE) --no-print-directory desktop-one PLATFORM=windows/amd64 VERSION=$(VERSION)
-	@(cd $(BUILD) && zip -q "$(CURDIR)/$(DIST)/provider-gateway-desktop_$(VERSION)_windows_amd64.zip" provider-gateway.exe)
+	@if command -v zip >/dev/null 2>&1; then \
+	  (cd $(BUILD) && zip -q "$(CURDIR)/$(DIST)/provider-gateway-desktop_$(VERSION)_windows_amd64.zip" provider-gateway.exe); \
+	else \
+	  powershell.exe -NoProfile -Command "Compress-Archive -Force -Path '$(CURDIR)/$(BUILD)/provider-gateway.exe' -DestinationPath '$(CURDIR)/$(DIST)/provider-gateway-desktop_$(VERSION)_windows_amd64.zip'"; \
+	fi
 
 linux: wails
 	@$(MAKE) --no-print-directory desktop-one PLATFORM=linux/amd64 VERSION=$(VERSION)
