@@ -22,6 +22,7 @@ type HarnessExportView struct {
 	DefaultPath string `json:"defaultPath"`
 	Hint        string `json:"hint"`
 	ModelCount  int    `json:"modelCount"`
+	ConfigPath  string `json:"configPath,omitempty"`
 }
 
 // HarnessExportResult 是某次导出文件的结果。
@@ -42,6 +43,8 @@ type harnessExporter struct {
 	hint        string
 	defaultPath func(*App) string
 	render      func(*App, string) ([]byte, error)
+	// view 可选：按当前环境动态补充视图字段（如 Codex 的路径/提示）。
+	view func(*App, *HarnessExportView)
 }
 
 // harnessExporters 是全部可导出 harness 的注册表。后续增加新 harness 时
@@ -55,11 +58,15 @@ func (a *App) harnessExportViewsLocked() []HarnessExportView {
 	exporters := harnessExporters()
 	views := make([]HarnessExportView, 0, len(exporters))
 	for _, ex := range exporters {
-		views = append(views, HarnessExportView{
+		view := HarnessExportView{
 			ID: ex.id, Name: ex.name, Description: ex.description,
 			Format: ex.format, FileName: ex.fileName,
 			DefaultPath: ex.defaultPath(a), Hint: ex.hint, ModelCount: modelCount,
-		})
+		}
+		if ex.view != nil {
+			ex.view(a, &view)
+		}
+		views = append(views, view)
 	}
 	return views
 }
@@ -157,20 +164,30 @@ func codexHarnessExporter() harnessExporter {
 	return harnessExporter{
 		id:          "codex",
 		name:        "Codex",
-		description: "Codex 自定义 provider 的原生模型目录（{\"models\": [ModelInfo...]}），生成独立的 provider-gateway-models.json，不会覆盖 Codex 原始 models.json。",
+		description: "Codex 自定义 provider 的原生模型目录（{\"models\": [ModelInfo...]}）。默认生成独立的 provider-gateway-models.json，可在 Codex 配置中用 model_catalog_json 指向它，不会覆盖 Codex 原始 models.json。",
 		format:      "JSON",
 		fileName:    defaultCodexCatalogFileName,
-		hint:        "仅包含当前启用的网关模型。默认写入独立的 " + defaultCodexCatalogFileName + "，并在 ~/.codex/config.toml 配置 model_catalog_json = \"~/.codex/" + defaultCodexCatalogFileName + "\" 让 Codex 加载；Codex 启动时读取该目录，更新后需要重启 Codex；若目标路径已有目录，会复用其中第一条模型的指令模板。",
 		defaultPath: func(a *App) string {
-			home := codexHome()
-			if home == "" {
-				return ""
+			info, _ := codexCatalogTarget(codexHome())
+			if info.TargetPath != "" {
+				return info.TargetPath
 			}
-			path, _, err := resolveCodexCatalogTarget(home)
-			if err == nil && path != "" {
-				return path
+			return ""
+		},
+		view: func(a *App, view *HarnessExportView) {
+			info, err := codexCatalogTarget(codexHome())
+			if info.TargetPath != "" {
+				view.DefaultPath = info.TargetPath
+				view.FileName = filepath.Base(info.TargetPath)
+				view.ConfigPath = info.ConfigPath
+				view.Hint = codexCatalogHint(info)
+				if err != nil {
+					view.Hint = "读取 Codex 配置失败: " + err.Error()
+				}
+				return
 			}
-			return filepath.Join(home, defaultCodexCatalogFileName)
+			view.DefaultPath = ""
+			view.Hint = codexCatalogHint(info)
 		},
 		render: func(a *App, target string) ([]byte, error) {
 			// 仅从目标文件复用指令模板，避免误读 Codex 原始 models.json。

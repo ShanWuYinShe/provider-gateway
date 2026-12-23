@@ -316,3 +316,72 @@ func TestSetProviderAPIKeyPersists(t *testing.T) {
 		t.Fatalf("cleared key must persist empty, got %q", loaded.Providers["deepseek"].APIKey)
 	}
 }
+
+func TestProviderAPIKeyStatusView(t *testing.T) {
+	t.Setenv("DEEPSEEK_API_KEY", "")
+	t.Setenv("OPENCODE_GO_API_KEY", "")
+	t.Setenv("OPENCODE_API_KEY", "")
+	app, _ := setupApp(t)
+
+	ds := findProvider(t, app.GetState(), "deepseek")
+	if ds.APIKeySet || ds.APIKeyFromEnv != "" {
+		t.Fatalf("initial deepseek key status = set:%v env:%q", ds.APIKeySet, ds.APIKeyFromEnv)
+	}
+	if got, err := app.GetProviderAPIKey("deepseek"); err != nil || got != "" {
+		t.Fatalf("initial GetProviderAPIKey = %q, %v", got, err)
+	}
+	t.Setenv("DEEPSEEK_API_KEY", "env-secret-key")
+	ds = findProvider(t, app.GetState(), "deepseek")
+	if !ds.APIKeySet || ds.APIKeyFromEnv != "DEEPSEEK_API_KEY" {
+		t.Fatalf("env key status = set:%v env:%q", ds.APIKeySet, ds.APIKeyFromEnv)
+	}
+	if got, err := app.GetProviderAPIKey("deepseek"); err != nil || got != "env-secret-key" {
+		t.Fatalf("env GetProviderAPIKey = %q, %v", got, err)
+	}
+	raw, err := json.Marshal(app.GetState())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "env-secret-key") {
+		t.Fatal("environment provider key leaked into state JSON")
+	}
+
+	if err := app.SetProviderAPIKey("deepseek", "config-secret-key"); err != nil {
+		t.Fatal(err)
+	}
+	ds = findProvider(t, app.GetState(), "deepseek")
+	if !ds.APIKeySet || ds.APIKeyFromEnv != "" {
+		t.Fatalf("configured key should take precedence = set:%v env:%q", ds.APIKeySet, ds.APIKeyFromEnv)
+	}
+	if got, err := app.GetProviderAPIKey("deepseek"); err != nil || got != "config-secret-key" {
+		t.Fatalf("configured GetProviderAPIKey = %q, %v", got, err)
+	}
+	raw, _ = json.Marshal(app.GetState())
+	if strings.Contains(string(raw), "config-secret-key") {
+		t.Fatal("configured provider key leaked into state JSON")
+	}
+
+	if err := app.SetProviderAPIKey("deepseek", ""); err != nil {
+		t.Fatal(err)
+	}
+	ds = findProvider(t, app.GetState(), "deepseek")
+	if !ds.APIKeySet || ds.APIKeyFromEnv != "DEEPSEEK_API_KEY" {
+		t.Fatalf("cleared config key should fall back to env = set:%v env:%q", ds.APIKeySet, ds.APIKeyFromEnv)
+	}
+	if got, err := app.GetProviderAPIKey("deepseek"); err != nil || got != "env-secret-key" {
+		t.Fatalf("fallback GetProviderAPIKey = %q, %v", got, err)
+	}
+	if _, err := app.GetProviderAPIKey("nope"); err == nil {
+		t.Fatal("unknown provider should fail GetProviderAPIKey")
+	}
+
+	opencode := findProvider(t, app.GetState(), "opencode-go")
+	if opencode.APIKeySet || opencode.APIKeyFromEnv != "" {
+		t.Fatalf("initial opencode key status = set:%v env:%q", opencode.APIKeySet, opencode.APIKeyFromEnv)
+	}
+	t.Setenv("OPENCODE_API_KEY", "opencode-fallback-key")
+	opencode = findProvider(t, app.GetState(), "opencode-go")
+	if !opencode.APIKeySet || opencode.APIKeyFromEnv != "OPENCODE_API_KEY" {
+		t.Fatalf("opencode fallback env status = set:%v env:%q", opencode.APIKeySet, opencode.APIKeyFromEnv)
+	}
+}

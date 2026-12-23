@@ -12,6 +12,8 @@ export function DeleteCustomEndpoint(arg1:string):Promise<void>;
 
 export function ExportHarness(arg1:string,arg2:string):Promise<desktopapp.HarnessExportResult>;
 
+export function GetProviderAPIKey(arg1:string):Promise<string>;
+
 export function GetState():Promise<desktopapp.State>;
 
 export function IsRunning():Promise<boolean>;

@@ -4,6 +4,7 @@ let stateCache = null;
 let searchText = "";
 const providerSearchText = {};
 const credText = {};
+const keyVisible = {};
 let modelLimit = 60;
 const MODEL_PAGE = 60;
 let activeProvider = "";
@@ -22,6 +23,8 @@ const ICON_PATHS = {
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   refresh: '<path d="M21 12a9 9 0 0 0-15.5-6.36L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 15.5 6.36L21 16"/><path d="M21 21v-5h-5"/>',
   key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff: '<path d="m3 3 18 18"/><path d="M10.58 10.58a2 2 0 0 0 2.83 2.83"/><path d="M9.88 5.09A10.94 10.94 0 0 1 12 5c6.5 0 10 7 10 7a18.48 18.48 0 0 1-4.06 5.06"/><path d="M6.61 6.61A18.48 18.48 0 0 0 2 12s3.5 7 10 7a10.94 10.94 0 0 0 4.12-.91"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
   trash: '<path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/>',
   alert: '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
@@ -109,6 +112,31 @@ function modelRow(p, m) {
     '<button class="btn btn-small btn-ghost" data-action="copy-model" data-model="' + esc(m.publicId) + '" aria-label="复制模型名 ' + esc(m.publicId) + '" title="复制模型名">' + icon("copy", 13) + '<span>复制</span></button>' +
     '</div></div>';
 }
+function updateKeyToggleButton(btn, provider, visible) {
+  if (!btn) return;
+  btn.innerHTML = icon(visible ? "eyeOff" : "eye", 15);
+  btn.classList.toggle("is-visible", visible);
+  btn.setAttribute("aria-pressed", visible ? "true" : "false");
+  btn.setAttribute("aria-label", (visible ? "隐藏 " : "显示 ") + provider + " 的上游 API 密钥");
+  btn.title = visible ? "隐藏密钥" : "显示密钥";
+}
+async function loadProviderKeyInput(provider) {
+  if (!provider || !provider.apiKeySet) return;
+  const input = document.getElementById("provider-key-" + provider.name);
+  if (!input || document.activeElement === input) return;
+  if (input.value) {
+    input.dataset.keyLoaded = "1";
+    return;
+  }
+  try {
+    const key = await api().GetProviderAPIKey(provider.name);
+    if (!document.body.contains(input) || document.activeElement === input) return;
+    input.value = key || "";
+    input.dataset.keyLoaded = "1";
+  } catch (e) {
+    // 读取失败时保留占位圆点，用户可重新输入并保存。
+  }
+}
 function providerCard(p) {
   const query = (providerSearchText[p.name] || "").trim();
   const all = p.models || [];
@@ -122,9 +150,13 @@ function providerCard(p) {
   const noneEnabled = noModels || enabledCount === 0;
   const typeLabel = providerTypeLabel(p);
   const initial = (p.name || "?").slice(0, 1).toUpperCase();
-  const keyEnvs = (p.keyEnvs || []).map((e) => '<span class="chip chip-code">' + esc(e) + '</span>').join("");
-  const keyChip = p.type === "custom" && p.endpoint
-    ? '<span class="chip' + (p.endpoint.apiKeySet ? ' chip-accent' : ' chip-muted') + '">' + (p.endpoint.apiKeySet ? '密钥已设' : '未设密钥') + '</span>' : "";
+  const keyEnvs = (p.keyEnvs || []).map((e) => '<span class="chip chip-code" title="环境变量回退: ' + esc(e) + '">' + esc(e) + '</span>').join("");
+  const showKeyRow = Boolean((p.keyEnvs && p.keyEnvs.length) || p.type === "custom" || p.apiKeySet);
+  const keyChip = showKeyRow
+    ? '<span class="chip' + (p.apiKeySet ? ' chip-accent' : ' chip-muted') + '"' +
+      (p.apiKeyFromEnv ? ' title="由环境变量 ' + esc(p.apiKeyFromEnv) + ' 提供"' : '') + '>' +
+      (p.apiKeySet ? '密钥已设' : '未设密钥') + '</span>'
+    : "";
 
   const buttons = [];
   if (p.type === "custom") {
@@ -150,9 +182,24 @@ function providerCard(p) {
     : '<div class="card-actions card-actions-slim">' + actionsRight + '</div>';
   const progressPct = all.length ? Math.round((enabledCount / all.length) * 100) : 0;
 
-  const keyRow = ((p.keyEnvs && p.keyEnvs.length) || p.type === "custom")
+  const keyStatusText = !p.apiKeySet ? "未配置" : (p.apiKeyFromEnv ? "已配置 · 环境变量" : "已配置");
+  const keyVisibleNow = Boolean(keyVisible[p.name]);
+  const keyPlaceholder = p.apiKeySet ? "••••••••••••" : "未配置，输入新的 API Key";
+  const keyInputTitle = p.apiKeySet
+    ? (p.apiKeyFromEnv
+      ? "当前由环境变量 " + p.apiKeyFromEnv + " 提供；输入新 Key 可保存到配置并覆盖"
+      : "输入新 Key 可替换；清空并保存 = 清除")
+    : "";
+  const keyToggle = p.apiKeySet
+    ? '<button type="button" class="key-reveal' + (keyVisibleNow ? ' is-visible' : '') + '" data-action="toggle-provider-key" data-provider="' + esc(p.name) + '" aria-label="' + esc((keyVisibleNow ? "隐藏 " : "显示 ") + p.name + " 的上游 API 密钥") + '" aria-pressed="' + (keyVisibleNow ? "true" : "false") + '" title="' + (keyVisibleNow ? "隐藏密钥" : "显示密钥") + '">' + icon(keyVisibleNow ? "eyeOff" : "eye", 15) + '</button>'
+    : "";
+  const keyRow = showKeyRow
     ? '<div class="key-row"><label class="key-row-label" for="provider-key-' + esc(p.name) + '">上游 API 密钥</label>' +
-      '<input id="provider-key-' + esc(p.name) + '" type="password" data-provider-key placeholder="输入新的 API Key；留空保存 = 清除" autocomplete="off">' +
+      '<span class="key-status ' + (p.apiKeySet ? 'is-set' : 'is-unset') + '"' + (p.apiKeyFromEnv ? ' title="环境变量 ' + esc(p.apiKeyFromEnv) + '"' : '') + '>' + esc(keyStatusText) + '</span>' +
+      '<div class="key-input-wrap' + (p.apiKeySet ? ' has-toggle' : '') + '">' +
+        '<input id="provider-key-' + esc(p.name) + '" type="' + (keyVisibleNow ? 'text' : 'password') + '" data-provider-key placeholder="' + esc(keyPlaceholder) + '"' + (keyInputTitle ? ' title="' + esc(keyInputTitle) + '"' : '') + ' autocomplete="off" spellcheck="false">' +
+        keyToggle +
+      '</div>' +
       '<button class="btn btn-small" data-action="set-provider-key" data-provider="' + esc(p.name) + '" aria-label="保存 ' + esc(p.name) + ' 的上游 API 密钥">保存密钥</button></div>'
     : "";
 
@@ -256,6 +303,7 @@ function selectProvider(name) {
   if (!st || !(st.providers || []).some((p) => p.name === name)) return;
   activeView = "providers";
   activeProvider = name;
+  Object.keys(keyVisible).forEach((k) => delete keyVisible[k]);
   searchText = providerSearchText[name] || "";
   const searchInput = document.getElementById("searchInput");
   if (searchInput) searchInput.value = searchText;
@@ -297,34 +345,73 @@ function fmtBytes(n) {
   if (n >= 1024) return (n / 1024).toFixed(1) + " KB";
   return n + " B";
 }
-function harnessCodexGuide(path) {
-  const raw = (path || "").trim();
-  const home = (stateCache && stateCache.configPath ? stateCache.configPath : "").split("/").slice(0, -2).join("/");
-  // Codex 支持展开 ~，默认路径展示短写法；自定义路径保持原样以免复制后指向错误文件。
-  const catalog = !raw || (home && raw === home + "/.codex/provider-gateway-models.json")
-    ? "~/.codex/provider-gateway-models.json"
-    : raw;
-  const snippet = [
+function tomlPathLiteral(path) {
+  const s = String(path == null ? "" : path);
+  // 优先用 TOML 单引号字面量，Windows 反斜杠无需转义，展示值与路径输入框一致。
+  if (s && !s.includes("'") && !/[\r\n]/.test(s)) return "'" + s + "'";
+  return '"' + s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r/g, "\\r").replace(/\n/g, "\\n") + '"';
+}
+function tomlBasicString(value) {
+  const s = String(value == null ? "" : value);
+  return '"' + s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r/g, "\\r").replace(/\n/g, "\\n") + '"';
+}
+function firstEnabledModel(st) {
+  if (!st) return "";
+  for (const p of (st.providers || [])) {
+    for (const m of (p.models || [])) {
+      if (m.enabled) return m.publicId || (p.name + "/" + m.id);
+    }
+  }
+  return "";
+}
+function codexCatalogPathForGuide(pathValue) {
+  const raw = String(pathValue == null ? "" : pathValue).trim();
+  if (raw) return raw;
+  const codex = ((stateCache && stateCache.harnesses) || []).find((h) => h.id === "codex");
+  return codex && codex.defaultPath ? codex.defaultPath : "";
+}
+function codexConfigGuideContent(pathValue) {
+  const catalog = codexCatalogPathForGuide(pathValue);
+  const baseUrl = (stateCache && stateCache.apiBase) || "http://127.0.0.1:11435/v1";
+  const gatewayKeySet = Boolean(stateCache && stateCache.gatewayKeySet);
+  const model = firstEnabledModel(stateCache) || "provider/model";
+  const lines = [
     'model_provider = "provider-gateway"',
-    'model_catalog_json = "' + catalog + '"',
-    'model = "opencode-go/gpt-5.6-luna"',
+    'model_catalog_json = ' + tomlPathLiteral(catalog),
+    'model = ' + tomlBasicString(model),
     '',
     '[model_providers.provider-gateway]',
     'name = "Provider Gateway"',
-    'base_url = "http://127.0.0.1:11435/v1"',
+    'base_url = ' + tomlBasicString(baseUrl),
     'wire_api = "responses"',
-    'http_headers = { Authorization = "Bearer <网关 key>" }',
-    '',
-    '[desktop]',
-    'enabled-reasoning-efforts = ["low", "medium", "high", "xhigh", "ultra", "max"]',
-  ].join("\n");
+  ];
+  if (gatewayKeySet) lines.push('http_headers = { Authorization = "Bearer <网关 key>" }');
+  lines.push('', '[desktop]', 'enabled-reasoning-efforts = ["low", "medium", "high", "xhigh", "ultra", "max"]');
+  const note = gatewayKeySet
+    ? "把 <网关 key> 换成网关密钥（网关设置中可重新设置），重启 Codex 即可在模型列表中选择导出的模型。"
+    : "网关当前未设置密钥，无需 http_headers；重启 Codex 即可在模型列表中选择导出的模型。";
+  return { snippet: lines.join("\n"), note };
+}
+function harnessCodexGuide(h, pathValue) {
+  const guide = codexConfigGuideContent(pathValue);
+  const configPath = h.configPath || "config.toml";
   return '<div class="harness-config-guide">' +
-    '<div class="harness-config-head"><span>Codex 配置（~/.codex/config.toml）</span>' +
-      '<button type="button" class="btn btn-small btn-ghost" data-action="copy-text" data-copy="' + esc(snippet) + '" title="复制配置">' + icon("copy", 13) + '<span>复制</span></button>' +
+    '<div class="harness-config-head"><span>Codex 配置（' + esc(configPath) + '）</span>' +
+      '<button type="button" class="btn btn-small btn-ghost" data-action="copy-text" data-copy="' + esc(guide.snippet) + '" title="复制配置">' + icon("copy", 13) + '<span>复制</span></button>' +
     '</div>' +
-    '<pre class="harness-config-code"><code>' + esc(snippet) + '</code></pre>' +
-    '<p class="harness-config-note">把 &lt;网关 key&gt; 换成网关密钥（网关设置中可查看），重启 Codex 即可在模型列表中选择导出的模型。</p>' +
+    '<pre class="harness-config-code"><code>' + esc(guide.snippet) + '</code></pre>' +
+    '<p class="harness-config-note">' + esc(guide.note) + '</p>' +
   '</div>';
+}
+function updateHarnessCodexGuide(card, pathValue) {
+  if (!card || card.getAttribute("data-harness") !== "codex") return;
+  const guide = codexConfigGuideContent(pathValue);
+  const code = card.querySelector(".harness-config-code code");
+  if (code) code.textContent = guide.snippet;
+  const note = card.querySelector(".harness-config-note");
+  if (note) note.textContent = guide.note;
+  const copy = card.querySelector('.harness-config-head [data-action="copy-text"]');
+  if (copy) copy.setAttribute("data-copy", guide.snippet);
 }
 function harnessCard(h) {
   const id = h.id;
@@ -335,7 +422,7 @@ function harnessCard(h) {
   const resultHtml = result
     ? '<div class="export-result ' + (result.ok ? 'is-ok' : 'is-error') + '" role="' + (result.ok ? 'status' : 'alert') + '">' + icon(result.ok ? 'check' : 'alert', 14) + '<span>' + esc(result.msg) + '</span></div>'
     : '';
-  const configGuide = id === "codex" ? harnessCodexGuide(pathValue) : '';
+  const configGuide = id === "codex" ? harnessCodexGuide(h, pathValue) : '';
   return '<article class="card harness-card" data-harness="' + esc(id) + '" aria-labelledby="harness-title-' + esc(id) + '">' +
     '<div class="harness-card-head">' +
       '<div class="harness-icon" aria-hidden="true">' + icon("download", 18) + '</div>' +
@@ -497,6 +584,7 @@ function render(st) {
   if (activeIndex >= 0) {
     panel.innerHTML = providerCard(active);
     panel.setAttribute("aria-labelledby", "provider-tab-" + activeIndex);
+    loadProviderKeyInput(active);
   } else {
     panel.innerHTML = '<div class="empty empty-card"><div class="empty-icon">' + icon("layers", 18) + '</div><div class="empty-title">没有可用的渠道</div><div class="empty-sub">点击左侧「添加自定义端点」接入一个 API 端点。</div></div>';
     panel.removeAttribute("aria-labelledby");
@@ -708,17 +796,61 @@ async function onActionClick(ev) {
     delete providerSearchText[provider];
     try { localStorage.removeItem("providerGateway.activeProvider"); } catch (e) {}
     await refresh();
+  } else if (action === "toggle-provider-key") {
+    const card = el.closest("section");
+    const input = card ? card.querySelector("input[data-provider-key]") : null;
+    const providerState = stateCache && (stateCache.providers || []).find((x) => x.name === provider);
+    if (!input) return;
+    const show = input.type === "password";
+    if (show && !input.value && !input.dataset.keyLoaded && providerState && providerState.apiKeySet) {
+      try {
+        const key = await api().GetProviderAPIKey(provider);
+        if (!document.body.contains(input)) return;
+        input.value = key;
+        input.dataset.keyLoaded = "1";
+      } catch (e) {
+        credText[provider] = "读取上游密钥失败: " + (e && e.message ? e.message : e);
+        render(stateCache);
+        return;
+      }
+    }
+    keyVisible[provider] = show;
+    input.type = show ? "text" : "password";
+    updateKeyToggleButton(el, provider, show);
+    input.focus();
   } else if (action === "set-provider-key") {
     const card = el.closest("section");
     const input = card ? card.querySelector("input[data-provider-key]") : null;
+    let value = input ? input.value.trim() : "";
+    if (input && !value && !input.dataset.keyLoaded) {
+      const providerState = stateCache && (stateCache.providers || []).find((x) => x.name === provider);
+      if (providerState && providerState.apiKeySet) {
+        try {
+          input.value = await api().GetProviderAPIKey(provider);
+          input.dataset.keyLoaded = "1";
+          value = input.value.trim();
+        } catch (e) {
+          credText[provider] = "读取上游密钥失败: " + (e && e.message ? e.message : e);
+          render(stateCache);
+          return;
+        }
+      }
+    }
     try {
-      await api().SetProviderAPIKey(provider, input ? input.value : "");
-      credText[provider] = "上游密钥已保存";
+      await api().SetProviderAPIKey(provider, value);
+      delete keyVisible[provider];
       if (input) input.value = "";
+      await refresh();
+      const updated = stateCache && (stateCache.providers || []).find((x) => x.name === provider);
+      if (value) credText[provider] = "上游密钥已保存";
+      else if (updated && updated.apiKeySet && updated.apiKeyFromEnv) credText[provider] = "已清除配置中的上游密钥，当前仍使用环境变量 " + updated.apiKeyFromEnv;
+      else if (updated && updated.apiKeySet) credText[provider] = "上游密钥已保存";
+      else credText[provider] = "上游密钥已清除";
+      render(stateCache);
     } catch (e) {
       credText[provider] = "保存密钥失败: " + (e && e.message ? e.message : e);
+      render(stateCache);
     }
-    await refresh();
   }
 }
 function bindEvents() {
@@ -743,6 +875,7 @@ function bindEvents() {
       const card = el.closest(".harness-card");
       const slot = card ? card.querySelector(".export-result-slot") : null;
       if (slot) slot.innerHTML = "";
+      updateHarnessCodexGuide(card, el.value);
     });
     harnessRoot.addEventListener("click", (ev) => {
       const el = ev.target.closest("[data-action]");

@@ -123,6 +123,21 @@ func (rt *Runtime) APIKeyValue() string {
 	return ""
 }
 
+// APIKeyStatus 返回有效密钥是否已配置；当密钥来自环境变量回退时同时返回变量名。
+func (rt *Runtime) APIKeyStatus() (bool, string) {
+	if rt.Cfg.APIKey != "" {
+		if v := config.ExpandEnv(rt.Cfg.APIKey); v != "" {
+			return true, ""
+		}
+	}
+	for _, env := range rt.KeyEnvs {
+		if os.Getenv(env) != "" {
+			return true, env
+		}
+	}
+	return false, ""
+}
+
 // URLFor 按模型的原生 wire 格式拼上游请求 URL。
 func (rt *Runtime) URLFor(m *registry.Model) string {
 	return rt.URLForFormat(m, m.Format)

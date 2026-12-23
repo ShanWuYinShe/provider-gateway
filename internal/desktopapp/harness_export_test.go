@@ -40,8 +40,14 @@ func TestHarnessExportViews(t *testing.T) {
 	if codex.Name != "Codex" || codex.Format != "JSON" || codex.DefaultPath != filepath.Join(codexHome, defaultCodexCatalogFileName) || codex.FileName != defaultCodexCatalogFileName {
 		t.Fatalf("codex harness view = %+v", codex)
 	}
-	if !strings.Contains(codex.Hint, "~/.codex/"+defaultCodexCatalogFileName) {
-		t.Fatalf("codex hint should show a config.toml-compatible path, got %q", codex.Hint)
+	if codex.ConfigPath != filepath.Join(codexHome, "config.toml") {
+		t.Fatalf("codex config path = %q, want %q", codex.ConfigPath, filepath.Join(codexHome, "config.toml"))
+	}
+	if !strings.Contains(codex.Hint, codex.DefaultPath) || !strings.Contains(codex.Hint, codex.ConfigPath) {
+		t.Fatalf("codex hint should use the resolved OS paths, got %q", codex.Hint)
+	}
+	if strings.Contains(codex.Hint, "~/.codex") {
+		t.Fatalf("codex view should not mix hardcoded unix paths: %q", codex.Hint)
 	}
 	if codex.ModelCount != st.EnabledCount {
 		t.Fatalf("codex model count = %d, enabled = %d", codex.ModelCount, st.EnabledCount)
@@ -55,6 +61,31 @@ func TestHarnessExportViews(t *testing.T) {
 	}
 	if dsh.ModelCount != st.EnabledCount {
 		t.Fatalf("dsh model count = %d, enabled = %d", dsh.ModelCount, st.EnabledCount)
+	}
+}
+
+func TestHarnessExportViewsFollowCustomConfiguredCatalog(t *testing.T) {
+	app, codexHome, _ := setupHarnessTestApp(t)
+	custom := filepath.Join(codexHome, "custom-catalog.json")
+	configToml := "model_catalog_json = " + codexTOMLPath(custom) + "\n"
+	if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte(configToml), 0644); err != nil {
+		t.Fatal(err)
+	}
+	st := app.GetState()
+	var codex HarnessExportView
+	for _, h := range st.Harnesses {
+		if h.ID == "codex" {
+			codex = h
+		}
+	}
+	if codex.DefaultPath != custom || codex.FileName != filepath.Base(custom) {
+		t.Fatalf("codex custom view = %+v, want default %s", codex, custom)
+	}
+	if codex.ConfigPath != filepath.Join(codexHome, "config.toml") {
+		t.Fatalf("codex config path = %q", codex.ConfigPath)
+	}
+	if !strings.Contains(codex.Hint, custom) || !strings.Contains(codex.Hint, filepath.Join(codexHome, defaultCodexCatalogFileName)) {
+		t.Fatalf("codex custom hint = %q", codex.Hint)
 	}
 }
 
@@ -308,12 +339,12 @@ func minInt(a, b int) int {
 
 // 防止 JSON 导出结果字段在未来被误删。
 func TestHarnessExportViewJSONShape(t *testing.T) {
-	v := HarnessExportView{ID: "codex", Name: "Codex", Format: "JSON", ModelCount: 1}
+	v := HarnessExportView{ID: "codex", Name: "Codex", Format: "JSON", ModelCount: 1, ConfigPath: "/tmp/config.toml"}
 	raw, err := json.Marshal(v)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{`"id"`, `"name"`, `"format"`, `"defaultPath"`, `"modelCount"`} {
+	for _, key := range []string{`"id"`, `"name"`, `"format"`, `"defaultPath"`, `"modelCount"`, `"configPath"`} {
 		if !strings.Contains(string(raw), key) {
 			t.Fatalf("HarnessExportView JSON missing %s: %s", key, raw)
 		}
