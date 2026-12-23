@@ -2,10 +2,12 @@
   "name": "provider-gateway",
   "outputfilename": "provider-gateway",
   "frontend": {
-    "install": "",
-    "build": "cd frontend && npm run build",
+    "install": "npm install",
+    "build": "npm run build",
     "dist": "./frontend/dist"
   },
+  "frontend:install": "npm install",
+  "frontend:build": "npm run build",
   "author": {
     "name": "provider-gateway contributors",
     "email": ""
