@@ -21,6 +21,7 @@ func (a *App) startup(ctx context.Context) {
 	windowVisible.mu.Lock()
 	windowVisible.ok = true
 	windowVisible.mu.Unlock()
+	go a.core.RunQuotaAutoRefresh(ctx)
 	a.ctxMu.Lock()
 	a.ctx = ctx
 	a.ctxMu.Unlock()

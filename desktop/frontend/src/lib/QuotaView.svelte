@@ -56,6 +56,9 @@
     </div>
     <div class="quota-hero-actions">
       <span class="hero-chip" id="quotaUpdatedText">更新于 {fmtQuotaTime(ui.state?.quotaUpdatedAt)}</span>
+      {#if ui.state?.quotaRefreshIntervalSeconds}
+        <span class="hero-chip" title="桌面端后台定时刷新全部 Provider 额度">每 {Math.round(ui.state.quotaRefreshIntervalSeconds / 60)} 分钟自动刷新</span>
+      {/if}
       <button id="btnRefreshQuotas" type="button" class="btn btn-small btn-primary" onclick={refreshQuotas}>刷新额度</button>
     </div>
   </header>

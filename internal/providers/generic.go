@@ -42,13 +42,15 @@ func newGenericProvider(name string, pc config.ProviderConfig, providerType stri
 		p.protocols = customProtocolFormats(pc.Protocols)
 	}
 	catalogEntries := pc.Catalog
-	// 内置 provider 的静态目录来自代码（预设），用户显式 catalog 优先。
-	if _, isPreset := config.BuiltinPresets[name]; isPreset {
-		p.modelsURL = "-"
+	// 内置 provider 的目录来自代码（预设），用户显式 catalog 优先。
+	// 只有未配置 ModelsURL 且自带静态目录的预设才禁止发现；OpenRouter 等
+	// 显式提供 ModelsURL 的预设需要继续从上游刷新并合并新模型。
+	if preset, isPreset := config.PresetForConfig(name, pc); isPreset && preset.Type == "custom" {
 		if catalogEntries == nil {
-			if preset, ok := config.PresetForConfig(name, pc); ok && preset.Type == "custom" {
-				catalogEntries = config.PresetCatalog(preset)
-			}
+			catalogEntries = config.PresetCatalog(preset)
+		}
+		if len(catalogEntries) > 0 && strings.TrimSpace(preset.ModelsURL) == "" && strings.TrimSpace(pc.ModelsURL) == "" {
+			p.modelsURL = "-"
 		}
 	}
 	for _, e := range catalogEntries {

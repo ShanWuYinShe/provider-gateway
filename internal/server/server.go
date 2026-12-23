@@ -13,8 +13,10 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"providergateway/internal/config"
+	"providergateway/internal/monitor"
 	"providergateway/internal/providers"
 	"providergateway/internal/registry"
 	"providergateway/internal/translate"
@@ -25,10 +27,19 @@ type Server struct {
 	cfg      *config.Config
 	reg      *registry.Registry
 	runtimes map[string]*providers.Runtime
+	monitor  *monitor.Store
 }
 
 func New(cfg *config.Config, reg *registry.Registry, runtimes map[string]*providers.Runtime) *Server {
-	return &Server{cfg: cfg, reg: reg, runtimes: runtimes}
+	return NewWithMonitor(cfg, reg, runtimes, monitor.New(monitor.DefaultRecentLimit))
+}
+
+// NewWithMonitor 允许桌面端在网关重启和监听地址切换后共享同一份有界监控数据。
+func NewWithMonitor(cfg *config.Config, reg *registry.Registry, runtimes map[string]*providers.Runtime, metrics *monitor.Store) *Server {
+	if metrics == nil {
+		metrics = monitor.New(monitor.DefaultRecentLimit)
+	}
+	return &Server{cfg: cfg, reg: reg, runtimes: runtimes, monitor: metrics}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -158,6 +169,35 @@ func (s *Server) handleModel(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCompletion(inbound registry.Format) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		started := time.Now()
+		capture := &captureResponseWriter{ResponseWriter: w}
+		w = capture
+		event := monitor.Event{
+			StartedAt: started,
+			Client:    clientFromRequest(r),
+			Protocol:  string(inbound),
+		}
+		usage := &usageTracker{format: inbound}
+		defer func() {
+			status := capture.statusCode()
+			errText := capture.errorText()
+			if capture.status == 0 && r.Context().Err() != nil {
+				status = 499
+				if errText == "" {
+					errText = "客户端已断开"
+				}
+			}
+			input, output, cached, cacheReported := usage.Result()
+			event.Status = status
+			event.Duration = time.Since(started)
+			event.InputTokens = input
+			event.OutputTokens = output
+			event.CachedTokens = cached
+			event.CacheReported = cacheReported
+			event.Error = errText
+			s.monitor.Record(event)
+		}()
+
 		bodyBytes, err := io.ReadAll(io.LimitReader(r.Body, 64<<20))
 		if err != nil {
 			writeError(w, inbound, 400, "read body: "+err.Error(), "invalid_request_error")
@@ -171,6 +211,7 @@ func (s *Server) handleCompletion(inbound registry.Format) http.HandlerFunc {
 			return
 		}
 		modelName, _ := req["model"].(string)
+		event.Model = modelName
 		if modelName == "" {
 			writeError(w, inbound, 400, "model is required", "invalid_request_error")
 			return
@@ -180,17 +221,21 @@ func (s *Server) handleCompletion(inbound registry.Format) http.HandlerFunc {
 			writeError(w, inbound, 404, err.Error(), "model_not_found")
 			return
 		}
+		event.Provider = m.Provider
+		event.Model = m.PublicID()
 		rt := s.runtimes[m.Provider]
 		if rt == nil {
 			writeError(w, inbound, 500, "provider runtime missing for "+m.Provider, "server_error")
 			return
 		}
 		stream, _ := req["stream"].(bool)
+		event.Stream = stream
 		// 选路：真实上游支持入站协议时同协议直转，否则翻译到模型原生格式。
 		upstreamFormat := m.Format
 		if m.Supports(inbound) {
 			upstreamFormat = inbound
 		}
+		usage.format = upstreamFormat
 		sameFormat := inbound == upstreamFormat
 		var upBody map[string]any
 		if sameFormat {
@@ -279,17 +324,17 @@ func (s *Server) handleCompletion(inbound registry.Format) http.HandlerFunc {
 		}
 		structured := wantsStructuredJSON(upBody, upstreamFormat)
 		if collectMode {
-			s.writeCollected(w, resp, inbound, upstreamFormat, m, modelName, structured)
+			s.writeCollected(w, resp, inbound, upstreamFormat, m, modelName, structured, usage)
 			return
 		}
 		if sameFormat {
-			s.pipePassthrough(w, resp, stream, modelName)
+			s.pipePassthrough(w, resp, stream, modelName, usage)
 			return
 		}
 		if stream {
-			s.pipeConverted(w, resp, inbound, upstreamFormat, m, modelName, structured)
+			s.pipeConverted(w, resp, inbound, upstreamFormat, m, modelName, structured, usage)
 		} else {
-			s.writeConverted(w, resp, inbound, upstreamFormat, m, modelName, structured)
+			s.writeConverted(w, resp, inbound, upstreamFormat, m, modelName, structured, usage)
 		}
 	}
 }
@@ -344,7 +389,7 @@ func rewriteModelFields(m map[string]any, clientModel string) {
 	}
 }
 
-func (s *Server) pipePassthrough(w http.ResponseWriter, resp *http.Response, stream bool, clientModel string) {
+func (s *Server) pipePassthrough(w http.ResponseWriter, resp *http.Response, stream bool, clientModel string, usage *usageTracker) {
 	ct := resp.Header.Get("Content-Type")
 	if ct == "" {
 		if stream {
@@ -362,6 +407,7 @@ func (s *Server) pipePassthrough(w http.ResponseWriter, resp *http.Response, str
 			if raw == "[DONE]" {
 				_, _ = io.WriteString(w, "data: [DONE]\n\n")
 			} else if data != nil {
+				usage.Observe(data)
 				rewriteModelFields(data, clientModel)
 				if name != "" {
 					_, _ = fmt.Fprintf(w, "event: %s\n", name)
@@ -386,6 +432,7 @@ func (s *Server) pipePassthrough(w http.ResponseWriter, resp *http.Response, str
 	dec.UseNumber()
 	var obj map[string]any
 	if err := dec.Decode(&obj); err == nil && obj != nil {
+		usage.Observe(obj)
 		rewriteModelFields(obj, clientModel)
 		b, err := json.Marshal(obj)
 		if err == nil {
@@ -407,7 +454,7 @@ func (fw flushWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (s *Server) writeConverted(w http.ResponseWriter, resp *http.Response, inbound, upstreamFormat registry.Format, m *registry.Model, clientModel string, structured bool) {
+func (s *Server) writeConverted(w http.ResponseWriter, resp *http.Response, inbound, upstreamFormat registry.Format, m *registry.Model, clientModel string, structured bool, usage *usageTracker) {
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
 		writeError(w, inbound, 502, "read upstream: "+err.Error(), "upstream_error")
@@ -420,6 +467,7 @@ func (s *Server) writeConverted(w http.ResponseWriter, resp *http.Response, inbo
 		writeError(w, inbound, 502, "invalid upstream JSON: "+err.Error(), "upstream_error")
 		return
 	}
+	usage.Observe(upResp)
 	out, err := translate.ConvertResponse(inbound, upstreamFormat, upResp, m, clientModel)
 	if err != nil {
 		writeError(w, inbound, 502, "convert response: "+err.Error(), "upstream_error")
@@ -432,12 +480,13 @@ func (s *Server) writeConverted(w http.ResponseWriter, resp *http.Response, inbo
 }
 
 // writeCollected 处理强制流式上游在客户端要非流式时的聚合：收 SSE chunks，拼成完整响应后按入站格式返回。
-func (s *Server) writeCollected(w http.ResponseWriter, resp *http.Response, inbound, upstreamFormat registry.Format, m *registry.Model, clientModel string, structured bool) {
+func (s *Server) writeCollected(w http.ResponseWriter, resp *http.Response, inbound, upstreamFormat registry.Format, m *registry.Model, clientModel string, structured bool, usage *usageTracker) {
 	collector := translate.NewChatCollector()
 	err := readSSE(resp.Body, func(name string, data map[string]any, raw string) error {
 		if raw == "[DONE]" || data == nil {
 			return nil
 		}
+		usage.Observe(data)
 		collector.Push(data)
 		return nil
 	})
@@ -464,7 +513,7 @@ func (s *Server) writeCollected(w http.ResponseWriter, resp *http.Response, inbo
 	writeJSON(w, 200, out)
 }
 
-func (s *Server) pipeConverted(w http.ResponseWriter, resp *http.Response, inbound, upstreamFormat registry.Format, m *registry.Model, clientModel string, structured bool) {
+func (s *Server) pipeConverted(w http.ResponseWriter, resp *http.Response, inbound, upstreamFormat registry.Format, m *registry.Model, clientModel string, structured bool, usage *usageTracker) {
 	conv, err := translate.NewStreamConverter(inbound, upstreamFormat, m, clientModel)
 	if err != nil {
 		writeError(w, inbound, 500, err.Error(), "server_error")
@@ -500,6 +549,7 @@ func (s *Server) pipeConverted(w http.ResponseWriter, resp *http.Response, inbou
 			writeOuts(outs)
 			return e
 		}
+		usage.Observe(data)
 		outs, e := conv.Push(name, data)
 		writeOuts(outs)
 		return e

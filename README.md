@@ -390,6 +390,8 @@ Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原
 
 「额度总览」页以紧凑卡片集中展示每个 provider 的剩余额度（WorkBuddy 显示剩余 credits、DeepSeek 显示剩余金额、OpenCode Go 显示日/周/月余额，均由额度 JSON 的 `quotaFormat` 统一配置），自动刷新并支持手动「刷新额度」；未设置密钥显示「未设置密钥」，未配置额度接口显示「不支持」，不伪造数据。渠道卡片顶部也显示额度状态徽标。
 
+桌面端会在后台每 5 分钟自动刷新一次全部渠道额度（首次启动时立即刷新，也可在「额度总览」页手动刷新）。「调用监控」页展示当前进程内的 Provider 调用状态：请求数、成功率、平均耗时、输入/输出 Token、缓存命中率和最近请求；客户端使用情况根据 `User-Agent` 归类，也可以通过 `X-Client-Name` 或 `X-Provider-Gateway-Client` 显式指定。为控制内存，最近请求只保留最多 100 条的固定环形缓冲，Provider 累计指标仅按已配置渠道聚合，客户端统计从最近请求窗口实时派生；不保存请求正文或提示词，重启后内存指标清空。
+
 关闭主窗口时应用只隐藏到系统托盘（Windows 通知区域、macOS 菜单栏、Linux StatusNotifierItem / AppIndicator 区域），网关继续在后台运行；左键单击托盘图标显示主窗口，右键打开托盘菜单（「显示主窗口」「启动网关」「停止网关」「退出」），只有「退出」（或系统应用菜单的退出）会真正停止网关并结束进程。Linux 托盘通过 D-Bus StatusNotifierItem 实现（`fyne.io/systray`，无需编译期安装 `libayatana-appindicator`），桌面环境需提供 StatusNotifierItem 宿主（KDE Plasma 自带；Ubuntu/GNOME 需启用 AppIndicator 扩展等）。
 
 配置保存优先写同目录唯一临时文件后原子替换；若目标 `config.json` 被编辑器以共享写方式占用（Windows 上常见 `Access is denied`）导致替换失败，会回退为保留原文件权限的原地覆盖写入。

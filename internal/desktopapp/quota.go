@@ -11,6 +11,30 @@ import (
 )
 
 const quotaQueryTimeout = 20 * time.Second
+const quotaAutoRefreshInterval = 5 * time.Minute
+
+func runPeriodic(ctx context.Context, interval time.Duration, fn func()) {
+	if ctx == nil || interval <= 0 {
+		return
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			fn()
+		}
+	}
+}
+
+// RunQuotaAutoRefresh 在桌面应用存活期间定时刷新额度缓存；首次刷新已由 New 启动。
+func (a *App) RunQuotaAutoRefresh(ctx context.Context) {
+	runPeriodic(ctx, quotaAutoRefreshInterval, func() {
+		_, _ = a.RefreshQuotas()
+	})
+}
 
 // QuotaView 在 desktopapp.go 中定义，这里负责查询与归一化。
 func quotaViewFromResult(r providers.QuotaResult) QuotaView {

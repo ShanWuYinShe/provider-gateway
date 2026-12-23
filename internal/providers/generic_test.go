@@ -120,6 +120,45 @@ func TestGenericDiscoveryFailureKeepsStatic(t *testing.T) {
 	}
 }
 
+func TestOpenRouterPresetRefreshDiscoversModels(t *testing.T) {
+	up := discoveryServer(t, http.StatusOK)
+	cfg := &config.Config{
+		Listen: "127.0.0.1:0",
+		Providers: map[string]config.ProviderConfig{
+			"openrouter": {
+				Type:      "custom",
+				BaseURL:   up.URL,
+				ModelsURL: up.URL + "/models",
+				Protocols: []string{"openai"},
+				Catalog:   []config.ModelCatalogEntry{{ID: "meta/muse-ember-1.1:free"}},
+			},
+		},
+	}
+	_, runtimes, err := Build(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := runtimes["openrouter"]
+	t.Cleanup(rt.Stop)
+	n, err := rt.RefreshCatalog()
+	if err != nil {
+		t.Fatalf("refresh OpenRouter catalog: %v", err)
+	}
+	if n < 3 {
+		t.Fatalf("OpenRouter catalog count = %d, want seed + discovered models", n)
+	}
+	found := false
+	for _, m := range rt.AllModels() {
+		if m.ID == "test/new-one" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("discovered OpenRouter model missing: %+v", rt.AllModels())
+	}
+}
+
 func TestGenericEntryDefaults(t *testing.T) {
 	m := genericEntryModel("genx", "https://example.com/v1/", config.ModelCatalogEntry{ID: "a/b"})
 	if m.Format != registry.FormatOpenAI || m.BaseURL != "https://example.com/v1" || len(m.Input) != 1 || m.Input[0] != "text" {
