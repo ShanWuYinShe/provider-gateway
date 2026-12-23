@@ -4,14 +4,10 @@
   "providers": {
     "deepseek": {
       "type": "deepseek",
-      "apiKeyEnv": "DEEPSEEK_API_KEY",
-      "baseUrl": "https://api.deepseek.com",
       "enabled": true
     },
     "opencode-go": {
       "type": "opencode-go",
-      "apiKeyEnv": "OPENCODE_GO_API_KEY",
-      "baseUrl": "https://opencode.ai/inference/go",
       "enabled": true
     },
     "workbuddy": {
@@ -22,38 +18,21 @@
       "type": "workbuddy",
       "enabled": true
     },
-    "openrouter": {
-      "type": "openai-compatible",
-      "apiKeyEnv": "OPENROUTER_API_KEY",
-      "baseUrl": "https://openrouter.ai/api/v1",
-      "enabled": false,
-      "catalog": [
-        { "id": "meta/muse-ember-1.1:free" }
-      ]
-    },
     "openai": {
       "type": "custom",
-      "apiKeyEnv": "OPENAI_API_KEY",
-      "baseUrl": "https://api.openai.com/v1",
-      "protocols": ["responses"],
-      "enabled": false,
-      "models": ["gpt-6.3-astra"],
-      "catalog": [
-        {
-          "id": "gpt-6.3-astra",
-          "format": "responses",
-          "reasoning": true,
-          "reasoningLevels": [
-            "low",
-            "medium",
-            "high",
-            "xhigh",
-            "max",
-            "ultra",
-            "persistent"
-          ]
-        }
-      ]
+      "enabled": false
+    },
+    "openrouter": {
+      "type": "openai-compatible",
+      "enabled": false
+    },
+    "anthropic": {
+      "type": "custom",
+      "enabled": false
+    },
+    "gemini": {
+      "type": "custom",
+      "enabled": false
     }
   },
   "aliases": {

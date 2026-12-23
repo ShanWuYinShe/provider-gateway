@@ -25,6 +25,16 @@
         <span class="section-hint" id="providerCountText"></span>
       </div>
       <nav id="providerTabs" class="provider-tabs" role="tablist" aria-label="Provider 渠道" aria-orientation="vertical"></nav>
+      <button id="btnOpenQuotas" type="button" class="sidebar-nav-btn" aria-label="打开各 Provider 额度总览">
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><path d="M7 15h4"/></svg>
+        </span>
+        <span class="add-text">
+          <span class="add-title">额度总览</span>
+          <span class="add-sub">各 Provider 余额与用量</span>
+        </span>
+        <span id="quotaOkCount" class="nav-count" title="当前可查询额度的渠道数">0</span>
+      </button>
       <button id="btnAddEndpoint" type="button" class="btn-add-endpoint" aria-label="添加自定义 API 端点">
         <span class="add-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
@@ -116,6 +126,20 @@
       </div>
       <div id="providerPanel" class="provider-panel" role="tabpanel"></div>
     </main>
+    <section id="quotaView" class="quota-view hidden" aria-labelledby="quotaViewTitle">
+      <header class="export-hero">
+        <div class="export-hero-text">
+          <h1 id="quotaViewTitle">Provider 额度总览</h1>
+          <p class="export-lead">实时查询各渠道的余额、用量与限流窗口。内置 provider 已预置额度接口与解析规则；未配置额度接口的渠道会显示「不支持」，不会伪造数据。</p>
+        </div>
+        <div class="quota-hero-actions">
+          <span class="chip chip-muted" id="quotaUpdatedText">尚未刷新</span>
+          <button id="btnRefreshQuotas" type="button" class="btn btn-small btn-primary">刷新额度</button>
+        </div>
+      </header>
+      <div id="presetCards" class="preset-grid" aria-label="一键启用内置 Provider"></div>
+      <div id="quotaGrid" class="quota-grid" aria-live="polite"></div>
+    </section>
     <section id="harnessExports" class="harness-exports hidden" aria-labelledby="harnessExportsTitle">
       <header class="export-hero">
         <div class="export-hero-text">

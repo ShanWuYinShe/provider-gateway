@@ -331,6 +331,8 @@ svg { flex: 0 0 auto; }
 .chip-info { color: var(--info); border-color: rgba(74,115,145,.22); background: var(--info-soft); }
 .chip-warn { color: var(--warn); border-color: rgba(166,124,26,.26); background: var(--warn-soft); }
 .chip-muted { color: var(--ink-4); }
+.chip-success { color: var(--success); border-color: rgba(63,125,90,.24); background: var(--success-soft); }
+.chip-danger { color: var(--danger); border-color: rgba(192,69,59,.24); background: var(--danger-soft); }
 .chip-code { font-family: var(--mono); font-size: 11px; }
 
 .switch {
@@ -448,6 +450,35 @@ svg { flex: 0 0 auto; }
 .empty-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 6px 20px rgba(38,36,31,.03); }
 
 /* ============ Harness 导出页 ============ */
+.quota-view { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 30px 32px; }
+.quota-hero-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.preset-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 10px; margin-bottom: 18px; }
+.preset-grid.hidden { display: none; }
+.preset-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 14px; border: 1px solid rgba(218,119,86,.25); border-radius: var(--radius);
+  background: var(--accent-soft);
+}
+.preset-card.is-added { border-color: var(--line); background: var(--surface-2); }
+.preset-name { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: var(--ink); }
+.preset-desc { color: var(--ink-3); font-size: 11.5px; margin-top: 2px; line-height: 1.5; }
+.quota-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+.quota-card { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; min-width: 0; }
+.quota-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.quota-provider { font-family: var(--serif); font-size: 16px; font-weight: 500; color: var(--ink); }
+.quota-type { color: var(--ink-4); font-size: 11.5px; margin-top: 2px; }
+.quota-metrics { display: flex; flex-direction: column; gap: 10px; }
+.quota-metric { min-width: 0; }
+.quota-metric-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.quota-metric-label { color: var(--ink-3); font-size: 12px; }
+.quota-metric-text { color: var(--ink); font-size: 13px; font-family: var(--mono); font-weight: 600; text-align: right; word-break: break-word; }
+.quota-bar { height: 5px; border-radius: 99px; background: var(--surface-3); overflow: hidden; margin-top: 6px; }
+.quota-bar span { display: block; height: 100%; border-radius: 99px; background: var(--accent); }
+.quota-metric-sub { color: var(--ink-4); font-size: 11px; margin-top: 3px; }
+.quota-error, .quota-unsupported { color: var(--ink-3); font-size: 12px; line-height: 1.6; word-break: break-word; }
+.quota-error { color: var(--danger); }
+.quota-values { display: flex; flex-wrap: wrap; gap: 5px; }
+.quota-card-foot { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--line-soft); padding-top: 10px; margin-top: auto; color: var(--ink-4); font-size: 11.5px; }
 .harness-exports { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 30px 32px; }
 .export-hero { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 24px 0 18px; border-bottom: 1px solid var(--line); margin-bottom: 22px; }
 .export-hero-text { min-width: 0; }
@@ -554,7 +585,7 @@ svg { flex: 0 0 auto; }
 @media (max-width: 1080px) {
   .sidebar { width: 248px; flex-basis: 248px; }
   .topbar { padding: 13px 20px; }
-  .providers, .harness-exports { padding-left: 20px; padding-right: 20px; }
+  .providers, .harness-exports, .quota-view { padding-left: 20px; padding-right: 20px; }
   .banner { margin-left: 20px; margin-right: 20px; }
   .api-label { display: none; }
 }
@@ -562,7 +593,7 @@ svg { flex: 0 0 auto; }
   .sidebar { width: 226px; flex-basis: 226px; padding: 14px 11px 12px; }
   .brand { padding: 0 4px 2px; }
   .topbar { padding: 11px 15px; flex-wrap: wrap; }
-  .providers, .harness-exports { padding-left: 15px; padding-right: 15px; }
+  .providers, .harness-exports, .quota-view { padding-left: 15px; padding-right: 15px; }
   .card-head, .card-actions, .key-row, .endpoint-panel, .harness-card-head, .harness-body { padding-left: 15px; padding-right: 15px; }
   .model-row { padding-left: 15px; padding-right: 15px; }
   .notice { margin-left: 15px; margin-right: 15px; }
@@ -582,7 +613,7 @@ svg { flex: 0 0 auto; }
   .export-hero { flex-direction: column; gap: 10px; padding-top: 16px; }
   .harness-grid { grid-template-columns: 1fr; }
   .main { min-height: 0; }
-  .providers, .harness-exports { overflow: visible; }
+  .providers, .harness-exports, .quota-view { overflow: visible; }
   .form-grid, .protocol-options { grid-template-columns: 1fr; }
   .endpoint-dialog { width: calc(100vw - 16px); max-height: calc(100vh - 16px); }
   .endpoint-dialog form { max-height: calc(100vh - 16px); }

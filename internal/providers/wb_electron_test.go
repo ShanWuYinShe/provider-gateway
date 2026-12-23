@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -141,8 +142,12 @@ func TestIsElectronAppBinaryRejectsBrokenLayouts(t *testing.T) {
 }
 
 func TestResolveDesktopAuthFilePrefersMigratedDataDir(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("CodeBuddyExtension fallback layout differs on macOS/Windows")
+	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("WORKBUDDY_AUTH_FILE", "")
 	t.Setenv("WORKBUDDY_AI_AUTH_FILE", "")
 	t.Setenv("LOCALAPPDATA", "")
@@ -246,6 +251,9 @@ func TestParseAtRestPayloadErrors(t *testing.T) {
 }
 
 func TestWbHelperEnvFiltersSecretsAndForwardsWslEnv(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("WSLENV forwarding applies to the Linux/WSL side only")
+	}
 	t.Setenv("WSL_DISTRO_NAME", "Arch")
 	t.Setenv("WSLENV", "FOO/w")
 	t.Setenv("MY_SECRET_TOKEN", "super-secret-value")

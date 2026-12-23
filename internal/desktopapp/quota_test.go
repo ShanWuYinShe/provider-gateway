@@ -1,0 +1,121 @@
+package desktopapp
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestAddBuiltinProviderAndQuotaState(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PROVIDER_GATEWAY_HOME", filepath.Join(dir, "state"))
+	t.Setenv("CODEX_HOME", t.TempDir())
+	cfgPath := filepath.Join(dir, "config.json")
+	data, _ := json.Marshal(map[string]any{
+		"listen": "127.0.0.1:11438",
+		"providers": map[string]any{
+			"deepseek": map[string]any{"enabled": false},
+		},
+	})
+	if err := os.WriteFile(cfgPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app, err := New(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := app.GetState()
+	presetFound := false
+	for _, pr := range st.Presets {
+		if pr.Name == "openai" {
+			presetFound = true
+			if pr.Added || pr.APIKeyEnv != "OPENAI_API_KEY" {
+				t.Fatalf("openai preset = %+v", pr)
+			}
+		}
+	}
+	if !presetFound {
+		t.Fatal("openai preset missing from state")
+	}
+	if err := app.AddBuiltinProvider("openai"); err != nil {
+		t.Fatal(err)
+	}
+	st = app.GetState()
+	pv := findProvider(t, st, "openai")
+	if !pv.IsBuiltin || pv.Label != "OpenAI" || pv.Endpoint == nil {
+		t.Fatalf("openai provider view = %+v", pv)
+	}
+
+	if pv.Endpoint.QuotaURL != "https://api.openai.com/v1/dashboard/billing/subscription" || pv.Endpoint.QuotaFormat == nil {
+		t.Fatalf("built-in quota config missing: %+v", pv.Endpoint)
+	}
+	if len(pv.Models) != 1 || pv.Models[0].ID != "gpt-6.3-astra" {
+		t.Fatalf("built-in catalog missing: %+v", pv.Models)
+	}
+	// Ensure built-in provider persisted to config with all quota fields.
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	providers := doc["providers"].(map[string]any)
+	oa := providers["openai"].(map[string]any)
+	if oa["quotaUrl"] == nil || oa["quotaFormat"] == nil {
+		t.Fatalf("persisted openai config incomplete: %+v", oa)
+	}
+	if err := app.AddBuiltinProvider("openai"); err != nil {
+		t.Fatalf("idempotent add failed: %v", err)
+	}
+}
+
+func TestRefreshQuotasPopulatesViews(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"42.00"}]}`)
+	}))
+	defer up.Close()
+	dir := t.TempDir()
+	t.Setenv("PROVIDER_GATEWAY_HOME", filepath.Join(dir, "state"))
+	t.Setenv("CODEX_HOME", t.TempDir())
+	cfgPath := filepath.Join(dir, "config.json")
+	data, _ := json.Marshal(map[string]any{
+		"listen": "127.0.0.1:11439",
+		"providers": map[string]any{
+			"deepseek": map[string]any{
+				"enabled": true, "baseUrl": up.URL, "apiKey": "ds-test",
+				"quotaUrl": up.URL + "/user/balance",
+				"quotaFormat": map[string]any{
+					"remaining": "balance_infos[0].total_balance",
+				},
+			},
+			"opencode-go":  map[string]any{"enabled": false},
+			"workbuddy":    map[string]any{"enabled": false},
+			"workbuddy-ai": map[string]any{"enabled": false},
+		},
+	})
+	if err := os.WriteFile(cfgPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app, err := New(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	views, err := app.RefreshQuotas()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds := views["deepseek"]
+	if ds.Status != "ok" || len(ds.Metrics) != 1 || ds.Metrics[0].Text != "42" {
+		t.Fatalf("deepseek quota view = %+v", ds)
+	}
+	pv := findProvider(t, app.GetState(), "deepseek")
+	if pv.Quota == nil || pv.Quota.Status != "ok" {
+		t.Fatalf("state provider quota = %+v", pv.Quota)
+	}
+}

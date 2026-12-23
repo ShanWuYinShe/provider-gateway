@@ -477,17 +477,106 @@ function renderHarnesses(st) {
   const current = harnesses.find((h) => h.id === activeHarness) || harnesses[0];
   cards.innerHTML = harnessCard(current);
 }
+function quotaChip(q) {
+  if (!q) return "";
+  if (q.status === "ok") return '<span class="chip chip-success" title="' + esc(q.summary || q.error || "") + '">额度可用</span>';
+  if (q.status === "error") return '<span class="chip chip-danger" title="' + esc(q.error || "") + '">额度异常</span>';
+  return "";
+}
+function fmtQuotaTime(s) {
+  if (!s) return "尚未刷新";
+  const d = new Date(s);
+  if (isNaN(d.getTime())) return s;
+  return d.toLocaleTimeString();
+}
+function quotaCard(p) {
+  const q = p.quota || { status: "loading" };
+  const statusMap = {
+    ok: ["正常", "chip-success"],
+    error: ["查询失败", "chip-danger"],
+    unsupported: ["不支持", "chip-muted"],
+    loading: ["查询中…", "chip-muted"],
+  };
+  const [statusText, statusClass] = statusMap[q.status] || [q.status || "未知", "chip-muted"];
+  const metrics = q.metrics || [];
+  let body;
+  if (metrics.length) {
+    body = '<div class="quota-metrics">' + metrics.map((m) => {
+      const pct = typeof m.percent === "number" ? Math.max(0, Math.min(100, m.percent)) : null;
+      const bar = pct !== null
+        ? '<div class="quota-bar" role="img" aria-label="已用 ' + Math.round(pct) + '%"><span style="width:' + pct + '%"></span></div>'
+        : "";
+      return '<div class="quota-metric">' +
+        '<div class="quota-metric-top"><span class="quota-metric-label">' + esc(m.label || m.kind) + '</span>' +
+        '<b class="quota-metric-text">' + esc(m.text) + '</b></div>' +
+        bar +
+        (m.resetsAt ? '<div class="quota-metric-sub">重置：' + esc(m.resetsAt) + '</div>' : "") +
+        (m.detail ? '<div class="quota-metric-sub">' + esc(m.detail) + '</div>' : "") +
+        '</div>';
+    }).join("") + '</div>';
+  } else if (q.status === "ok") {
+    body = '<div class="quota-metric"><b class="quota-metric-text">' + esc(q.summary || "HTTP 200（无明细）") + '</b></div>';
+  } else if (q.status === "error") {
+    body = '<div class="quota-error">' + esc(q.error || "额度查询失败") + '</div>';
+  } else if (q.status === "unsupported") {
+    body = '<div class="quota-unsupported">' + esc(q.error || "该渠道没有配置额度接口") + '</div>';
+  } else {
+    body = '<div class="quota-unsupported">正在查询额度…</div>';
+  }
+  const values = q.values ? Object.entries(q.values).slice(0, 8) : [];
+  const valuesHtml = values.length
+    ? '<div class="quota-values">' + values.map(([k, v]) => '<span class="chip chip-code">' + esc(k) + ": " + esc(typeof v === "object" ? JSON.stringify(v) : v) + '</span>').join("") + '</div>'
+    : "";
+  return '<article class="card quota-card" aria-label="' + esc(p.name) + ' 额度">' +
+    '<div class="quota-card-head"><div><div class="quota-provider">' + esc(p.name) + '</div>' +
+    '<div class="quota-type">' + esc(p.label || providerTypeLabel(p)) + ' · ' + esc(q.kind || p.type) + '</div></div>' +
+    '<span class="chip ' + statusClass + '">' + esc(statusText) + '</span></div>' +
+    body + valuesHtml +
+    '<div class="quota-card-foot"><span>' + (p.enabled ? "渠道已启用" : "渠道已停用") + '</span>' +
+    '<button class="btn btn-small btn-ghost" data-action="select-provider" data-provider="' + esc(p.name) + '">管理渠道</button></div>' +
+    '</article>';
+}
+function presetCard(pr) {
+  const done = pr.added;
+  return '<div class="preset-card' + (done ? ' is-added' : '') + '">' +
+    '<div class="preset-info"><div class="preset-name">' + esc(pr.label || pr.name) +
+    (done ? '<span class="chip chip-success">已添加</span>' : '') + '</div>' +
+    '<div class="preset-desc">' + esc(pr.description || "") + '</div></div>' +
+    (done ? '' : '<button class="btn btn-small btn-primary" data-action="add-preset" data-preset="' + esc(pr.name) + '">一键启用</button>') +
+    '</div>';
+}
+function renderQuotas(st) {
+  const providers = st.providers || [];
+  const grid = document.getElementById("quotaGrid");
+  if (grid) grid.innerHTML = providers.map(quotaCard).join("");
+  const presetsEl = document.getElementById("presetCards");
+  if (presetsEl) {
+    const pending = (st.presets || []).filter((pr) => !pr.added);
+    presetsEl.innerHTML = pending.length ? pending.map(presetCard).join("") : "";
+    presetsEl.classList.toggle("hidden", !pending.length);
+  }
+  const okCount = providers.filter((p) => p.quota && p.quota.status === "ok").length;
+  const countEl = document.getElementById("quotaOkCount");
+  if (countEl) countEl.textContent = String(okCount);
+  const updatedEl = document.getElementById("quotaUpdatedText");
+  if (updatedEl) updatedEl.textContent = "更新于 " + fmtQuotaTime(st.quotaUpdatedAt);
+}
 function applyViewVisibility() {
   const isExports = activeView === "exports";
+  const isQuotas = activeView === "quotas";
   const providersEl = document.getElementById("providersEl");
   const exportsEl = document.getElementById("harnessExports");
-  if (providersEl) providersEl.classList.toggle("hidden", isExports);
+  const quotasEl = document.getElementById("quotaView");
+  if (providersEl) providersEl.classList.toggle("hidden", isExports || isQuotas);
   if (exportsEl) exportsEl.classList.toggle("hidden", !isExports);
-  const btn = document.getElementById("btnOpenExports");
-  if (btn) {
-    btn.classList.toggle("is-active", isExports);
-    if (isExports) btn.setAttribute("aria-current", "page");
-    else btn.removeAttribute("aria-current");
+  if (quotasEl) quotasEl.classList.toggle("hidden", !isQuotas);
+  for (const [id, view] of [["btnOpenExports", "exports"], ["btnOpenQuotas", "quotas"]]) {
+    const btn = document.getElementById(id);
+    if (btn) {
+      btn.classList.toggle("is-active", activeView === view);
+      if (activeView === view) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
+    }
   }
 }
 async function exportHarness(id, button) {
@@ -510,6 +599,7 @@ function render(st) {
   const providers = st.providers || [];
   applyViewVisibility();
   renderHarnesses(st);
+  renderQuotas(st);
   document.getElementById("statsText").textContent = providers.length + " 个渠道 · 已启用 " + st.enabledCount + " / " + st.totalCount + " 个模型";
   const providerCountText = document.getElementById("providerCountText");
   if (providerCountText) providerCountText.textContent = "共 " + providers.length + " 个";
@@ -732,6 +822,17 @@ async function onActionClick(ev) {
   const action = el.getAttribute("data-action");
   const provider = el.getAttribute("data-provider");
   if (action === "select-provider") { selectProvider(provider); return; }
+  if (action === "add-preset") {
+    const name = el.getAttribute("data-preset");
+    el.disabled = true;
+    try {
+      await api().AddBuiltinProvider(name);
+      await refresh();
+      selectProvider(name);
+      try { credText[name] = "已按内置预设启用 " + name + "（协议、目录与额度配置已自动内置）"; } catch (e) {}
+    } catch (e) { alert("启用内置 Provider 失败: " + e); el.disabled = false; }
+    return;
+  }
   if (action === "show-more") { modelLimit += MODEL_PAGE; render(stateCache); return; }
   if (action === "clear-search") { clearProviderSearch(); return; }
   if (action === "clear-enabled-filter") {
@@ -863,6 +964,20 @@ function bindEvents() {
     render(stateCache);
     const section = document.getElementById("harnessExports");
     if (section) section.scrollTop = 0;
+  });
+  const btnQuotas = document.getElementById("btnOpenQuotas");
+  if (btnQuotas) btnQuotas.addEventListener("click", () => {
+    activeView = "quotas";
+    render(stateCache);
+    const section = document.getElementById("quotaView");
+    if (section) section.scrollTop = 0;
+  });
+  const btnRefreshQuotas = document.getElementById("btnRefreshQuotas");
+  if (btnRefreshQuotas) btnRefreshQuotas.addEventListener("click", async () => {
+    btnRefreshQuotas.disabled = true;
+    try { await api().RefreshQuotas(); } catch (e) { alert("刷新额度失败: " + e); }
+    btnRefreshQuotas.disabled = false;
+    await refresh();
   });
   const harnessRoot = document.getElementById("harnessExports");
   if (harnessRoot) {
