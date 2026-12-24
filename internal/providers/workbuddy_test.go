@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"providergateway/internal/config"
@@ -156,6 +157,41 @@ func TestRegionDetection(t *testing.T) {
 		c := &wbCredential{Domain: domain}
 		if c.region() != want {
 			t.Fatalf("domain %q region=%s want %s", domain, c.region(), want)
+		}
+	}
+}
+
+func TestPrepareBodyDropsEmptyContentMessages(t *testing.T) {
+	p := newTestWB(t, "workbuddy")
+	msgs := []any{
+		map[string]any{"role": "system", "content": "sys"},
+		map[string]any{"role": "user", "content": "hi"},
+		map[string]any{"role": "assistant", "content": ""},
+		map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": ""}}},
+		map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{map[string]any{"id": "call_1", "type": "function", "function": map[string]any{"name": "get_weather", "arguments": "{}"}}}},
+		map[string]any{"role": "tool", "tool_call_id": "call_1", "content": "sunny"},
+		map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64,AAAA"}}}},
+		map[string]any{"role": "user", "content": "again"},
+	}
+	body := map[string]any{"model": "kimi-k3.2-flash", "messages": msgs}
+	if err := p.prepareBody(body); err != nil {
+		t.Fatal(err)
+	}
+	got := body["messages"].([]any)
+	want := []any{
+		map[string]any{"role": "system", "content": "sys"},
+		map[string]any{"role": "user", "content": "hi"},
+		msgs[4],
+		msgs[5],
+		msgs[6],
+		map[string]any{"role": "user", "content": "again"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("messages len = %d, want %d: %#v", len(got), len(want), got)
+	}
+	for i := range want {
+		if fmt.Sprint(got[i]) != fmt.Sprint(want[i]) {
+			t.Fatalf("messages[%d] = %#v, want %#v", i, got[i], want[i])
 		}
 	}
 }

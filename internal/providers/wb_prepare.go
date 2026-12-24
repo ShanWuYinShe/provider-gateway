@@ -108,31 +108,75 @@ func sanitizeWbText(text string) string {
 	return text
 }
 
+// hasWbMessageContent 判断上游 OpenAI 形消息的 content 是否含非空文本或图片部分。
+// WorkBuddy（尤其 kimi-k3.2-flash）会拒绝历史里 content 为空串/空数组的消息，
+// 报 "a message has empty content"；仅带 tool_calls 的 assistant 消息是合法的例外。
+func hasWbMessageContent(content any) bool {
+	switch c := content.(type) {
+	case string:
+		return c != ""
+	case []any:
+		for _, pv := range c {
+			pm, ok := pv.(map[string]any)
+			if !ok {
+				continue
+			}
+			switch pm["type"] {
+			case "text", "input_text", "output_text":
+				if t, ok := pm["text"].(string); ok && t != "" {
+					return true
+				}
+			case "image_url", "image":
+				return true
+			}
+		}
+		return false
+	}
+	return false
+}
+
+// sanitizeWbMessage 去掉会让上游拒绝的空内容消息；保留带 tool_calls 的纯工具调用消息。
+func sanitizeWbMessage(m map[string]any) (map[string]any, bool) {
+	if calls, ok := m["tool_calls"].([]any); ok && len(calls) > 0 {
+		return m, true
+	}
+	if m["function_call"] != nil {
+		return m, true
+	}
+	return m, hasWbMessageContent(m["content"])
+}
+
 func (p *workBuddyProvider) prepareBody(body map[string]any) error {
 	body["stream"] = true
-	msgs, _ := body["messages"].([]any)
-	for _, mv := range msgs {
-		mm, ok := mv.(map[string]any)
-		if !ok {
-			continue
-		}
-		if mm["role"] == "developer" {
-			mm["role"] = "system"
-		}
-		if mm["role"] == "system" {
-			switch c := mm["content"].(type) {
-			case string:
-				mm["content"] = sanitizeWbText(c)
-			case []any:
-				for _, pv := range c {
-					if pm, ok := pv.(map[string]any); ok {
-						if t, ok := pm["text"].(string); ok {
-							pm["text"] = sanitizeWbText(t)
+	if arr, ok := body["messages"].([]any); ok {
+		msgs := make([]any, 0, len(arr))
+		for _, mv := range arr {
+			mm, ok := mv.(map[string]any)
+			if !ok {
+				continue
+			}
+			if mm["role"] == "developer" {
+				mm["role"] = "system"
+			}
+			if mm["role"] == "system" {
+				switch c := mm["content"].(type) {
+				case string:
+					mm["content"] = sanitizeWbText(c)
+				case []any:
+					for _, pv := range c {
+						if pm, ok := pv.(map[string]any); ok {
+							if t, ok := pm["text"].(string); ok {
+								pm["text"] = sanitizeWbText(t)
+							}
 						}
 					}
 				}
 			}
+			if kept, ok := sanitizeWbMessage(mm); ok {
+				msgs = append(msgs, kept)
+			}
 		}
+		body["messages"] = msgs
 	}
 	normalizeWbToolChoice(body)
 	modelID, _ := body["model"].(string)
