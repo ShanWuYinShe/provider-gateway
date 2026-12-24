@@ -7,7 +7,7 @@ export default defineConfig({
   publicDir: false,
   build: {
     outDir: 'dist',
-    emptyOutDir: true,
+    emptyOutDir: false,
     assetsDir: 'assets',
     rollupOptions: {
       input: 'index.html'

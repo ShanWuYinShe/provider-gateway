@@ -2,9 +2,10 @@
 /provider-gateway
 /dist/
 
-# 前端依赖与构建产物（由 npm / Wails 生成）
+# 前端依赖与构建产物（保留 desktop/frontend/dist/.gitkeep 供 go:embed 使用）
 desktop/frontend/node_modules/
-desktop/frontend/dist/
+desktop/frontend/dist/*
+!desktop/frontend/dist/.gitkeep
 desktop/frontend/package.json.md5
 desktop/frontend/vite.config.js.timestamp-*
 desktop/frontend/*.log
