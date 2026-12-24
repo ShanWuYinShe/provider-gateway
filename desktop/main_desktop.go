@@ -13,13 +13,6 @@ import (
 )
 
 func run() {
-	ok, err := acquireSingleInstance()
-	if err != nil {
-		log.Printf("single instance check: %v", err)
-	}
-	if !ok {
-		return
-	}
 	core, err := desktopapp.New("")
 	if err != nil {
 		log.Fatalf("init app: %v", err)
@@ -37,9 +30,19 @@ func run() {
 		HideWindowOnClose: true,
 		AssetServer:       &assetserver.Options{Assets: assets},
 		BackgroundColour:  &options.RGBA{R: 18, G: 20, B: 26, A: 1},
-		OnStartup:         app.startup,
-		OnShutdown:        app.shutdown,
-		Bind:              []interface{}{app},
+		SingleInstanceLock: &options.SingleInstanceLock{
+			UniqueId: "provider-gateway-desktop",
+			// 三平台统一：重复启动时唤起已有窗口（而非静默退出），
+			// 便于日常使用及自动化截图采集。
+			OnSecondInstanceLaunch: func(options.SecondInstanceData) {
+				if app.tray != nil {
+					app.tray.showWindow()
+				}
+			},
+		},
+		OnStartup:  app.startup,
+		OnShutdown: app.shutdown,
+		Bind:       []interface{}{app},
 	})
 	if err != nil {
 		log.Fatalf("run wails app: %v", err)
