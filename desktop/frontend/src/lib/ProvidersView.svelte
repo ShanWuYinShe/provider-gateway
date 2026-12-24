@@ -24,13 +24,14 @@
   let allEnabled = $derived(noModels || enabled === all.length);
   let noneEnabled = $derived(noModels || enabled === 0);
   let typeLabel = $derived(p ? providerTypeLabel(p) : '');
-  let showKeyRow = $derived(Boolean(p && ((p.keyEnvs && p.keyEnvs.length) || p.type === 'custom' || p.apiKeySet)));
+  let showKeyRow = $derived(Boolean(p && !p.isWorkBuddy && ((p.keyEnvs && p.keyEnvs.length) || p.type === 'custom' || p.apiKeySet)));
   let keyText = $derived(!p?.apiKeySet ? '未配置' : (p.apiKeyFromEnv ? '已配置 · 环境变量' : '已配置'));
   let keyVisibleNow = $derived(Boolean(p && ui.keyVisible[p.name]));
   let infos = $derived(p ? endpointInfo(p) : null);
   let query = $derived(p ? (ui.providerSearchText[p.name] || '').trim() : '');
   let models = $derived(p ? shownModels(p) : []);
   let remaining = $derived(p ? remainingModels(p) : 0);
+  let wbChecking = $derived(p ? isBusy(p.name, 'checkCred') : false);
 
   function shownModels(p) {
     return providerVisibleModels(p).slice(0, ui.modelLimit);
@@ -81,8 +82,11 @@
     await refresh();
   }
   async function checkCred(p) {
-    try { ui.credText[p.name] = await window.go.main.App.CheckCredential(p.name); }
-    catch (e) { ui.credText[p.name] = '登录态异常: ' + (e?.message || e); }
+    const key = busyKey(p.name, 'checkCred');
+    ui.busy[key] = true;
+    try { ui.credText[p.name] = '登录状态正常：' + await window.go.main.App.CheckCredential(p.name); }
+    catch (e) { ui.credText[p.name] = '登录态异常（请在 WorkBuddy 桌面 App 中检查登录）：' + (e?.message || e); }
+    finally { delete ui.busy[key]; }
   }
   async function deleteEndpoint(p) {
     if (!(await confirmDialog('删除自定义端点 ' + p.name + '？其模型与 URL 配置一并移除。', { title: '删除自定义端点', confirmLabel: '删除' }))) return;
@@ -121,13 +125,13 @@
     };
     ui.endpointDialogOpen = true;
   }
-  function publicId(p, m) {
-    const full = String(m.displayName || m.publicId || (p.name + '/' + m.id));
+  function bareId(p, m) {
     const prefix = p.name + '/';
-    return full.startsWith(prefix) ? full.slice(prefix.length) : full;
+    const id = String(m.publicId || (prefix + m.id));
+    return id.startsWith(prefix) ? id.slice(prefix.length) : id;
   }
-  function copyModelName(p, m) {
-    return m.displayName || m.publicId || (p.name + '/' + m.id);
+  function routeId(p, m) {
+    return m.publicId || (p.name + '/' + m.id);
   }
   function openAliasDialog(p, m) {
     ui.aliasEditing = { provider: p.name, publicId: m.publicId, id: m.id, price: m.price || '' };
@@ -144,11 +148,8 @@
     if (!ep) return null;
     const labels = { openai: 'OpenAI', anthropic: 'Anthropic', responses: 'Responses' };
     const protos = (ep.protocols || []).map((x) => labels[x] || x).join(' · ') || '—';
-    const base = (ep.baseUrl || '').replace(/\/+$/, '');
-    const modelUrl = ep.modelsUrl || (base + '/models');
     const overrides = Object.entries(ep.protocolUrls || {}).map(([x, u]) => (labels[x] || x) + ' · ' + u).join('；');
-    const keys = ep.quotaFormat ? Object.keys(ep.quotaFormat).filter((k) => k !== 'label' && k !== 'unit') : [];
-    return { protos, modelUrl, overrides, quota: ep.quotaFormat ? '已配置 · ' + keys.join(' / ') : '未配置' };
+    return { protos, overrides };
   }
 </script>
 
@@ -199,19 +200,14 @@
           <div class="p-name-row">
             <span class="p-name">{p.name}</span>
             <span class={"chip " + (p.enabled ? "chip-accent" : "chip-muted")}>{p.enabled ? '已启用' : '已停用'}</span>
+            <span class="chip chip-muted">模型 {enabled} / {all.length}</span>
           </div>
           <div class="p-sub">
             <span>{typeLabel}</span>
+            {#if p.isWorkBuddy}<span>· 使用桌面 App 登录态</span>{/if}
             {#each p.keyEnvs || [] as env}
-              <span class="chip chip-code" title={'环境变量回退: ' + env}>{env}</span>
+              {#if !p.isWorkBuddy}<span class="chip chip-code" title={'环境变量回退: ' + env}>{env}</span>{/if}
             {/each}
-            {#if showKeyRow}
-              <span class={"chip " + (p.apiKeySet ? "chip-accent" : "chip-muted")} title={p.apiKeyFromEnv ? '由环境变量 ' + p.apiKeyFromEnv + ' 提供' : ''}>{p.apiKeySet ? '密钥已设' : '未设密钥'}</span>
-            {/if}
-            <span class="chip chip-muted">已启用 {enabled} / {all.length}</span>
-          </div>
-          <div class="p-progress" role="img" aria-label={'已启用 ' + enabled + ' 个，共 ' + all.length + ' 个模型，' + (all.length ? Math.round(enabled / all.length * 100) : 0) + '%'}>
-            <span style={'width:' + (all.length ? Math.round(enabled / all.length * 100) : 0) + '%'}></span>
           </div>
         </div>
         <span class="spacer"></span>
@@ -226,26 +222,15 @@
       {#if p.type === 'custom' || p.isWorkBuddy || p.type === 'openai-compatible'}
         <div class="card-actions">
           <div class="actions-left">
+            {#if p.isWorkBuddy}
+              <button class="btn btn-small" disabled={wbChecking} onclick={() => checkCred(p)}><Icon name="key" size={13} />{wbChecking ? '检查中…' : '检查登录状态'}</button>
+            {/if}
+            <button class="btn btn-small" disabled={isBusy(p.name, 'refreshCatalog')} onclick={() => refreshCatalog(p)}><Icon name="refresh" size={13} />{isBusy(p.name, 'refreshCatalog') ? '刷新中…' : '刷新模型列表'}</button>
             {#if p.type === 'custom'}
               <button class="btn btn-small" onclick={() => openEndpointDialog(p)}><Icon name="edit" size={13} />编辑端点</button>
-            {/if}
-            {#if p.isWorkBuddy || p.type === 'openai-compatible' || p.type === 'custom'}
-              <button class="btn btn-small" disabled={isBusy(p.name, 'refreshCatalog')} onclick={() => refreshCatalog(p)}><Icon name="refresh" size={13} />{isBusy(p.name, 'refreshCatalog') ? '刷新中…' : '刷新模型列表'}</button>
-            {/if}
-            {#if p.isWorkBuddy}
-              <button class="btn btn-small" onclick={() => checkCred(p)}><Icon name="key" size={13} />检查登录状态</button>
-            {/if}
-            {#if p.type === 'custom'}
               <button class="btn btn-small btn-danger" onclick={() => deleteEndpoint(p)}><Icon name="trash" size={13} />删除</button>
             {/if}
           </div>
-          <div class="actions-right">
-            <button class="btn btn-small" disabled={allEnabled} onclick={() => call(() => window.go.main.App.SetAllModelsEnabled(p.name, true))}>全部启用</button>
-            <button class="btn btn-small" disabled={noneEnabled} onclick={() => call(() => window.go.main.App.SetAllModelsEnabled(p.name, false))}>全部停用</button>
-          </div>
-        </div>
-      {:else}
-        <div class="card-actions card-actions-slim">
           <div class="actions-right">
             <button class="btn btn-small" disabled={allEnabled} onclick={() => call(() => window.go.main.App.SetAllModelsEnabled(p.name, true))}>全部启用</button>
             <button class="btn btn-small" disabled={noneEnabled} onclick={() => call(() => window.go.main.App.SetAllModelsEnabled(p.name, false))}>全部停用</button>
@@ -277,11 +262,14 @@
       {/if}
 
       {#if infos}
-        <div class="endpoint-panel">
-          <div class="endpoint-item"><span class="endpoint-label">服务地址</span><span class="endpoint-value">{p.endpoint.baseUrl || ''}</span></div>
-          <div class="endpoint-item"><span class="endpoint-label">支持协议</span><span class="endpoint-value plain">{infos.protos}</span></div>
-          {#if infos.overrides}<div class="endpoint-item endpoint-item-wide"><span class="endpoint-label">独立接口地址</span><span class="endpoint-value">{infos.overrides}</span></div>{/if}
-        </div>
+        <details class="endpoint-details">
+          <summary>服务端点信息 · {p.endpoint.baseUrl || ''}</summary>
+          <div class="endpoint-panel">
+            <div class="endpoint-item"><span class="endpoint-label">服务地址</span><span class="endpoint-value">{p.endpoint.baseUrl || ''}</span></div>
+            <div class="endpoint-item"><span class="endpoint-label">支持协议</span><span class="endpoint-value plain">{infos.protos}</span></div>
+            {#if infos.overrides}<div class="endpoint-item endpoint-item-wide"><span class="endpoint-label">独立接口地址</span><span class="endpoint-value">{infos.overrides}</span></div>{/if}
+          </div>
+        </details>
       {/if}
 
       {#if p.catalogErr}
@@ -293,17 +281,21 @@
 
       <div class="model-section">
         {#if models.length}
+          <div class="model-list-bar">
+            <span>勾选即对网关启用该模型；点击「复制 ID」可复制可路由的模型标识。</span>
+          </div>
           <div class="model-list">
             {#each models as m (m.id)}
               <div class={"model-row " + (m.enabled ? "is-enabled" : "disabled")}>
                 <input type="checkbox" class="row-check" checked={m.enabled} aria-label={'启用模型 ' + m.publicId}
                   onchange={(ev) => call(() => window.go.main.App.SetModelEnabled(p.name, m.id, ev.currentTarget.checked))} />
                 <div class="m-main">
-                  <div class="m-id" title={copyModelName(p, m)}>
-                    <span class="m-model-name">{publicId(p, m)}</span>
+                  <div class="m-id" title={'模型 ID：' + routeId(p, m)}>
+                    <span class="m-model-name">{bareId(p, m)}</span>
+                    {#if m.price}<span class="chip chip-price">{m.price}</span>{/if}
                   </div>
                   <div class="m-meta">
-                    {#if m.displayAlias}<span class="chip chip-code" title={'实际模型 ID: ' + m.publicId}>ID {m.publicId}</span>{/if}
+                    {#if m.displayAlias}<span class="m-alias-line"><span class="m-alias-name">{m.displayAlias}</span><span class="chip chip-muted">别名</span></span>{/if}
                     <span class="meta-item">上下文 <b>{fmtCtx(m.contextWindow)}</b></span>
                     <span class="meta-item">最大输出 <b>{fmtCtx(m.maxTokens)}</b></span>
                     {#if (m.input || []).includes('image')}<span class="chip">图片输入</span>{/if}
@@ -314,8 +306,8 @@
                   </div>
                 </div>
                 <div class="m-actions">
-                  <button class="btn btn-small btn-ghost" aria-label={'设置模型别名 ' + m.publicId} title="设置展示别名" onclick={() => openAliasDialog(p, m)}><Icon name="edit" size={13} />别名</button>
-                  <button class="btn btn-small btn-ghost" aria-label={'复制模型名 ' + copyModelName(p, m)} title="复制模型名" onclick={(ev) => copyText(copyModelName(p, m), 'model:' + p.name + ':' + m.id)}><Icon name="copy" size={13} />{ui.copied['model:' + p.name + ':' + m.id] ? '已复制' : '复制'}</button>
+                  <button class="btn btn-small btn-ghost" aria-label={'设置模型别名 ' + m.publicId} title="设置展示别名（不影响路由 ID）" onclick={() => openAliasDialog(p, m)}><Icon name="edit" size={13} />别名</button>
+                  <button class="btn btn-small btn-ghost" aria-label={'复制模型 ID ' + routeId(p, m)} title={'复制模型 ID：' + routeId(p, m)} onclick={() => copyText(routeId(p, m), 'model:' + p.name + ':' + m.id)}><Icon name="copy" size={13} />{ui.copied['model:' + p.name + ':' + m.id] ? '已复制' : '复制 ID'}</button>
                 </div>
               </div>
             {/each}
@@ -351,7 +343,7 @@
     <div class="empty empty-card">
       <div class="empty-icon"><Icon name="layers" size={18} /></div>
       <div class="empty-title">没有可用的渠道</div>
-      <div class="empty-sub">点击左侧「添加自定义端点」接入一个 API 端点。</div>
+      <div class="empty-sub">点击左侧「添加渠道」接入内置预设或自定义 API 端点。</div>
     </div>
   {/if}
 </div>

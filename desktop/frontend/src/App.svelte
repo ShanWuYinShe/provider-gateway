@@ -8,6 +8,7 @@
   import MonitoringView from './lib/MonitoringView.svelte';
   import HarnessView from './lib/HarnessView.svelte';
   import EndpointDialog from './lib/EndpointDialog.svelte';
+  import PresetDialog from './lib/PresetDialog.svelte';
   import MessageDialog from './lib/MessageDialog.svelte';
   import AliasDialog from './lib/AliasDialog.svelte';
   import Icon from './lib/Icon.svelte';
@@ -19,7 +20,7 @@
     }
     await refresh();
     setInterval(() => {
-      if (ui.appFocus || ui.endpointDialogOpen) return;
+      if (ui.appFocus || ui.endpointDialogOpen || ui.presetDialogOpen || ui.aliasDialogOpen || ui.dialog) return;
       refresh();
     }, 4000);
   });
@@ -77,6 +78,7 @@
     {/if}
   </div>
 </div>
+<PresetDialog />
 <EndpointDialog />
 <AliasDialog />
 <MessageDialog />

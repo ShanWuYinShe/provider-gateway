@@ -31,6 +31,8 @@ export const ui = $state({
   endpointEditingName: null,
   endpointError: '',
   endpointDialogOpen: false,
+  presetDialogOpen: false,
+  presetAddingName: '',
   aliasDialogOpen: false,
   aliasEditing: null,
   aliasValue: '',
@@ -104,6 +106,48 @@ export async function call(fn) {
   await refresh();
 }
 
+export function openPresetDialog() {
+  ui.endpointEditingName = null;
+  ui.endpointError = '';
+  ui.endpointForm = {
+    name: '', baseUrl: '', protocols: ['openai'], protocolUrls: {},
+    modelsUrl: '', quotaUrl: '', quotaFormat: '', apiKey: ''
+  };
+  ui.presetDialogOpen = true;
+}
+
+export function closePresetDialog() {
+  ui.presetDialogOpen = false;
+  ui.presetAddingName = '';
+}
+
+export function openCustomEndpointDialog() {
+  ui.presetDialogOpen = false;
+  ui.presetAddingName = '';
+  ui.endpointEditingName = null;
+  ui.endpointError = '';
+  ui.endpointForm = {
+    name: '', baseUrl: '', protocols: ['openai'], protocolUrls: {},
+    modelsUrl: '', quotaUrl: '', quotaFormat: '', apiKey: ''
+  };
+  ui.endpointDialogOpen = true;
+}
+
+export async function addBuiltinPreset(name) {
+  if (!name || ui.presetAddingName) return;
+  ui.presetAddingName = name;
+  try {
+    await api().AddBuiltinProvider(name);
+    ui.presetDialogOpen = false;
+    ui.presetAddingName = '';
+    await refresh();
+    selectProvider(name);
+  } catch (e) {
+    ui.presetAddingName = '';
+    await showError('添加预设渠道失败', e);
+  }
+}
+
 export function setView(view) {
   ui.activeView = view;
   writeLocal('providerGateway.activeView', view);
@@ -166,7 +210,7 @@ export function firstEnabledModel(st) {
   if (!st) return '';
   for (const p of (st.providers || [])) {
     for (const m of (p.models || [])) {
-      if (m.enabled) return m.displayName || m.publicId || (p.name + '/' + m.id);
+      if (m.enabled) return m.publicId || (p.name + '/' + m.id);
     }
   }
   return '';
