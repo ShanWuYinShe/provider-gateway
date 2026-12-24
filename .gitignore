@@ -1,7 +1,26 @@
 # 构建产物
 /provider-gateway
-desktop/build/bin/
 /dist/
+
+# 前端依赖与构建产物（由 npm / Wails 生成）
+desktop/frontend/node_modules/
+desktop/frontend/dist/
+desktop/frontend/package.json.md5
+desktop/frontend/vite.config.js.timestamp-*
+desktop/frontend/*.log
+
+# Wails 桌面构建产物与中间文件（保留 desktop/build 下受版本控制的图标/清单等资源）
+desktop/build/bin/
+desktop/build/windows/
+desktop/build/darwin/*.make-bak
+desktop/build/darwin/*.bak
+desktop/desktop.exe
+desktop/*.exe
+desktop/*.dll
+desktop/wails.json.make-bak
+desktop/wails.json.bak
+
+# 测试与覆盖率中间文件
 *.test
 coverage.out
 
@@ -9,16 +28,9 @@ coverage.out
 /config.json
 .provider-gateway/
 
+# 编辑器 / 系统 / 工作区临时文件
 .DS_Store
+*.log
 .agents/worktrees/
 .worktrees/
-
 .workwork/
-
-# 前端依赖与构建产物（dist 由 Svelte 构建生成并嵌入 Wails）
-desktop/frontend/node_modules/
-desktop/frontend/dist/
-desktop/build/windows/
-desktop/desktop.exe
-desktop/frontend/package.json.md5
-desktop/frontend/dist/index.html
