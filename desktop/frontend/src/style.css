@@ -88,16 +88,29 @@ svg { flex: 0 0 auto; }
 
 .sidebar {
   width: 280px; flex: 0 0 280px; min-height: 0;
-  display: flex; flex-direction: column; gap: 22px;
-  padding: 24px 14px 18px;
+  display: flex; flex-direction: column; gap: 0;
+  padding: 0; margin: 0;
   background: var(--sidebar);
   border-right: 1px solid #e4e0d4;
-  overflow-y: auto; overflow-x: hidden; /* 空间不足时整体滚动，避免区块互相挤压重叠 */
+  overflow: hidden; /* 侧边栏自身不滚动，由下方导航区独立滚动 */
 }
-.sidebar::-webkit-scrollbar { width: 8px; }
-.sidebar::-webkit-scrollbar-thumb { background: #d3cec0; border-radius: 99px; border: 2px solid transparent; background-clip: padding-box; }
-.sidebar > * { flex-shrink: 0; } /* 所有区块保持自身高度，不被压缩 */
-.brand { display: flex; align-items: center; gap: 12px; padding: 2px 8px 6px; min-width: 0; flex-shrink: 0; }
+.sidebar > * { flex-shrink: 0; }
+.sidebar-scroll {
+  flex: 1 1 auto; min-height: 0;
+  display: flex; flex-direction: column; gap: 22px;
+  padding: 0 14px 18px;
+  overflow-y: auto; overflow-x: hidden;
+}
+.sidebar-scroll > .sidebar-block:first-child { padding-top: 24px; }
+.sidebar-scroll::-webkit-scrollbar { width: 8px; }
+.sidebar-scroll::-webkit-scrollbar-thumb { background: #d3cec0; border-radius: 99px; border: 2px solid transparent; background-clip: padding-box; }
+.brand {
+  flex: 0 0 auto;
+  display: flex; align-items: center; gap: 12px;
+  padding: 24px 22px 16px;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
 .logo {
   width: 40px; height: 40px; border-radius: 11px; flex: 0 0 auto;
   display: grid; place-items: center; color: #052e2b;
@@ -112,6 +125,12 @@ svg { flex: 0 0 auto; }
 .sidebar-block { min-width: 0; flex-shrink: 0; }
 .providers-block { display: flex; flex-direction: column; gap: 10px; }
 .section-head { display: flex; align-items: center; justify-content: space-between; padding: 0 8px; min-height: 18px; }
+.sidebar-scroll .section-head {
+  position: sticky; top: 0; z-index: 10;
+  background: var(--sidebar);
+  margin: 0 -14px; padding: 6px 22px;
+  font-size: 11px; font-weight: 600; color: var(--ink-2);
+}
 .section-title {
   color: var(--ink-4); font-size: 11px; font-weight: 600; letter-spacing: 0;
 }
@@ -667,8 +686,11 @@ svg { flex: 0 0 auto; }
   .api-label { display: none; }
 }
 @media (max-width: 880px) {
-  .sidebar { width: 226px; flex-basis: 226px; padding: 14px 11px 12px; }
-  .brand { padding: 0 4px 2px; }
+  .sidebar { width: 226px; flex-basis: 226px; }
+  .sidebar-scroll { padding: 0 11px 12px; }
+  .sidebar-scroll > .sidebar-block:first-child { padding-top: 14px; }
+  .sidebar-scroll .section-head { margin: 0 -11px; padding: 6px 15px; }
+  .brand { padding: 14px 14px 12px; }
   .topbar { padding: 11px 15px; flex-wrap: wrap; }
   .providers, .harness-exports, .quota-view, .monitor-view { padding-left: 15px; padding-right: 15px; }
   .quota-grid { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
@@ -682,7 +704,10 @@ svg { flex: 0 0 auto; }
 @media (max-width: 760px) {
   body { overflow: auto; }
   .app-shell { flex-direction: column; height: auto; min-height: 100vh; }
-  .sidebar { width: 100%; flex: 0 0 auto; border-right: none; border-bottom: 1px solid var(--line); gap: 10px; padding-bottom: 10px; overflow: visible; }
+  .sidebar { width: 100%; flex: 0 0 auto; border-right: none; border-bottom: 1px solid var(--line); overflow: visible; }
+  .sidebar-scroll { gap: 10px; padding: 0 14px 10px; overflow: visible; }
+  .sidebar-scroll > .sidebar-block:first-child { padding-top: 0; }
+  .sidebar-scroll .section-head { position: static; margin: 0; padding: 0 8px; }
   .providers-block { overflow: visible; }
   .provider-tabs { flex-direction: row; flex-wrap: wrap; overflow: visible; }
   .provider-tab { flex: 1 1 170px; width: auto; }

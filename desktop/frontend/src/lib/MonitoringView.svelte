@@ -1,5 +1,5 @@
 <script>
-  import { ui } from './store.svelte.js';
+  import { ui, displayModelName } from './store.svelte.js';
   import { providerTypeLabel } from './utils.js';
 
   const empty = { recentLimit: 100, totalRequests: 0, providers: [], clients: [], recent: [] };
@@ -67,11 +67,6 @@
   }
   function protocolLabel(p) {
     return ({ openai: 'Chat', anthropic: 'Anthropic', responses: 'Responses' })[p] || p || '—';
-  }
-  function requestModel(r) {
-    if (!r.model) return '—';
-    if (r.provider && !r.model.startsWith(r.provider + '/')) return r.provider + '/' + r.model;
-    return r.model;
   }
 </script>
 
@@ -235,7 +230,7 @@
               <tr>
                 <td class="mono">{fmtAt(r.startedAt)}</td>
                 <td>
-                  <div class="monitor-primary"><span class="mono">{requestModel(r)}</span></div>
+                  <div class="monitor-primary" title={r.model || ''}><span class="mono">{displayModelName(ui.state, r.provider, r.model)}</span></div>
                   <div class="monitor-secondary">{r.stream ? '流式' : '非流式'}</div>
                 </td>
                 <td>{r.client}</td>

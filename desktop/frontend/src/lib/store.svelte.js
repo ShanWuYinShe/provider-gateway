@@ -127,6 +127,19 @@ export function enabledCountOf(p) {
   return (p.models || []).filter((m) => m.enabled).length;
 }
 
+// 按监控记录的 provider/model 查找展示别名（未返回别名时保持原 ID）。
+export function displayModelName(state, provider, model) {
+  if (!provider || !model) return model || '—';
+  const publicId = provider && !model.startsWith(provider + '/') ? provider + '/' + model : model;
+  for (const p of (state?.providers || [])) {
+    if (p.name !== provider) continue;
+    for (const m of (p.models || [])) {
+      if (m.publicId === publicId || m.id === model) return m.displayName || m.displayAlias || publicId;
+    }
+  }
+  return publicId;
+}
+
 export function providerSearchMatches(p) {
   const q = (ui.providerSearchText[p.name] || '').trim();
   const all = p.models || [];

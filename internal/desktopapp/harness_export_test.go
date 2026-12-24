@@ -350,3 +350,24 @@ func TestHarnessExportViewJSONShape(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderDSHExportUsesDisplayAlias(t *testing.T) {
+	models := []*registry.Model{
+		{Provider: "deepseek", ID: "deepseek-flash", Format: registry.FormatOpenAI,
+			Price:        registry.ParsePriceTag(map[string]any{"credits": "x0.03", "free": false}),
+			DisplayAlias: "主力快闪"},
+	}
+	raw, err := renderDSHExport(models, &config.Config{Listen: "127.0.0.1:11435"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	for _, want := range []string{
+		`id: "deepseek/deepseek-flash"`,
+		`name: "主力快闪 (x0.03)"`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("render missing %q:\n%s", want, text)
+		}
+	}
+}

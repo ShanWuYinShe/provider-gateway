@@ -91,6 +91,7 @@
     </div>
   </div>
 
+  <div class="sidebar-scroll">
   <div class="sidebar-block providers-block">
     <div class="section-head">
       <span class="section-title">渠道</span>
@@ -197,5 +198,6 @@
       <div class="protocol-note">入站协议：Chat · Anthropic · Responses</div>
       <div class="footer" id="configPathText" title={footerText()}>{footerText()}</div>
     </div>
+  </div>
   </div>
 </aside>
