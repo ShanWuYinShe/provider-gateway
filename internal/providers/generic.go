@@ -269,6 +269,12 @@ func (p *genericProvider) refreshOnce(force bool) (int, error) {
 	return len(merged), nil
 }
 
+func (p *genericProvider) setModelsForTest(models []registry.Model) {
+	p.catalogMu.Lock()
+	defer p.catalogMu.Unlock()
+	p.catalog = models
+}
+
 func (p *genericProvider) setCatalogChangeHook(fn func()) {
 	p.catalogMu.Lock()
 	p.onCatalogChange = fn

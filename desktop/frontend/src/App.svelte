@@ -9,6 +9,7 @@
   import HarnessView from './lib/HarnessView.svelte';
   import EndpointDialog from './lib/EndpointDialog.svelte';
   import MessageDialog from './lib/MessageDialog.svelte';
+  import AliasDialog from './lib/AliasDialog.svelte';
   import Icon from './lib/Icon.svelte';
 
   onMount(async () => {
@@ -77,4 +78,5 @@
   </div>
 </div>
 <EndpointDialog />
+<AliasDialog />
 <MessageDialog />

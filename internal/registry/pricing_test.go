@@ -60,3 +60,27 @@ func TestPublicIDWithPriceAndResolve(t *testing.T) {
 		t.Fatalf("canonical id must resolve: %v", err)
 	}
 }
+
+func TestDisplayNameWithDisplayAliasKeepsPriceSuffix(t *testing.T) {
+	m := Model{
+		Provider:     "workbuddy-ai",
+		ID:           "glm-5.3",
+		Price:        ParsePriceTag(map[string]any{"credits": "x0.69", "free": false}),
+		DisplayAlias: "  主力模型  ",
+	}
+	if got := m.DisplayName(); got != "主力模型 (x0.69)" {
+		t.Fatalf("DisplayName = %q", got)
+	}
+	if got := m.PublicID(); got != "workbuddy-ai/glm-5.3" {
+		t.Fatalf("PublicID changed: %q", got)
+	}
+	free := Model{
+		Provider:     "workbuddy",
+		ID:           "hy4flash-free",
+		Price:        ParsePriceTag(map[string]any{"credits": "x0.00", "free": true}),
+		DisplayAlias: "免费快闪",
+	}
+	if got := free.DisplayName(); got != "免费快闪 (免费)" {
+		t.Fatalf("free DisplayName = %q", got)
+	}
+}

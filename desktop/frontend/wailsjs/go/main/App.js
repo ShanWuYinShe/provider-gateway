@@ -78,6 +78,10 @@ export function SetListen(arg1) {
   return window['go']['main']['App']['SetListen'](arg1);
 }
 
+export function SetModelDisplayName(arg1, arg2) {
+  return window['go']['main']['App']['SetModelDisplayName'](arg1, arg2);
+}
+
 export function SetModelEnabled(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetModelEnabled'](arg1, arg2, arg3);
 }

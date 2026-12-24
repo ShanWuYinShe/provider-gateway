@@ -517,3 +517,86 @@ func TestHarnessAutoSyncOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestModelDisplayNameAliasKeepsIDRoutingAndPrice(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PROVIDER_GATEWAY_HOME", filepath.Join(dir, "state"))
+	t.Setenv("CODEX_HOME", t.TempDir())
+	cfgPath := filepath.Join(dir, "config.json")
+	doc := map[string]any{
+		"listen": "127.0.0.1:11437",
+		"providers": map[string]any{
+			"workbuddy":    map[string]any{"enabled": true, "models": []string{"glm-5.3"}},
+			"deepseek":     map[string]any{"enabled": false},
+			"opencode-go":  map[string]any{"enabled": false},
+			"workbuddy-ai": map[string]any{"enabled": false},
+		},
+	}
+	data, _ := json.Marshal(doc)
+	if err := os.WriteFile(cfgPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app, err := New(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.runtimes["workbuddy"].SetModelsForTest([]registry.Model{{
+		Provider: "workbuddy", ID: "glm-5.3", Format: registry.FormatOpenAI,
+		Price: registry.ParsePriceTag(map[string]any{"credits": "x0.69", "free": false}),
+	}})
+	app.syncProviderLocked("workbuddy")
+	if _, err := app.Registry().Resolve("workbuddy/glm-5.3"); err != nil {
+		t.Fatalf("catalog stub not in registry: %v", err)
+	}
+	if err := app.SetModelDisplayName("workbuddy/glm-5.3", "主力模型"); err != nil {
+		t.Fatal(err)
+	}
+	st := app.GetState()
+	wb := findProvider(t, st, "workbuddy")
+	var got ModelView
+	for _, m := range wb.Models {
+		if m.ID == "glm-5.3" {
+			got = m
+		}
+	}
+	if got.DisplayName != "主力模型 (x0.69)" || got.DisplayAlias != "主力模型" || got.Price != "x0.69" {
+		t.Fatalf("model view = %+v", got)
+	}
+	if got.PublicID != "workbuddy/glm-5.3" {
+		t.Fatalf("public id changed: %q", got.PublicID)
+	}
+	if _, err := app.Registry().Resolve("workbuddy/glm-5.3"); err != nil {
+		t.Fatalf("real id no longer resolvable: %v", err)
+	}
+	loaded, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.ModelDisplayNames["workbuddy/glm-5.3"] != "主力模型" {
+		t.Fatalf("alias not persisted: %v", loaded.ModelDisplayNames)
+	}
+	catalog, err := renderCodexCatalog(app.reg.Models(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(catalog), `"display_name": "主力模型 (x0.69)"`) ||
+		!strings.Contains(string(catalog), `"slug": "workbuddy/glm-5.3"`) {
+		t.Fatalf("codex catalog wrong: %s", catalog)
+	}
+	if err := app.SetModelDisplayName("workbuddy/glm-5.3", ""); err != nil {
+		t.Fatal(err)
+	}
+	wb = findProvider(t, app.GetState(), "workbuddy")
+	for _, m := range wb.Models {
+		if m.ID == "glm-5.3" && m.DisplayName != "workbuddy/glm-5.3 (x0.69)" {
+			t.Fatalf("clearing alias failed: %+v", m)
+		}
+	}
+	loaded, _ = config.Load(cfgPath)
+	if len(loaded.ModelDisplayNames) != 0 {
+		t.Fatalf("cleared alias still persisted: %v", loaded.ModelDisplayNames)
+	}
+	if err := app.SetModelDisplayName("workbuddy/missing", "x"); err == nil {
+		t.Fatal("unknown model must be rejected")
+	}
+}
