@@ -301,7 +301,6 @@
                 <div class="m-main">
                   <div class="m-id" title={copyModelName(p, m)}>
                     <span class="m-model-name">{publicId(p, m)}</span>
-                    {#if m.price}<span class="m-price" title="费率标签，随模型目录自动更新">{m.price}</span>{/if}
                   </div>
                   <div class="m-meta">
                     {#if m.displayAlias}<span class="chip chip-code" title={'实际模型 ID: ' + m.publicId}>ID {m.publicId}</span>{/if}

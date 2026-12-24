@@ -2,6 +2,14 @@
   import { ui, refresh } from './store.svelte.js';
   import Icon from './Icon.svelte';
 
+  let dialogEl = $state(null);
+
+  $effect(() => {
+    if (!dialogEl) return;
+    if (ui.aliasDialogOpen && ui.aliasEditing && !dialogEl.open) dialogEl.showModal();
+    else if ((!ui.aliasDialogOpen || !ui.aliasEditing) && dialogEl.open) dialogEl.close();
+  });
+
   function onClose() {
     if (ui.aliasDialogOpen) {
       ui.aliasDialogOpen = false;
@@ -25,6 +33,7 @@
       onClose();
     } catch (e) {
       ui.aliasError = '保存失败: ' + (e?.message || e);
+      return;
     }
     await refresh();
   }
@@ -38,7 +47,7 @@
 </script>
 
 {#if ui.aliasDialogOpen && ui.aliasEditing}
-  <dialog id="aliasDialog" class="message-dialog" open
+  <dialog id="aliasDialog" class="message-dialog" bind:this={dialogEl}
     aria-labelledby="aliasDialogTitle" aria-describedby="aliasDialogBody"
     onclose={onClose} oncancel={onCancel} onclick={onBackdropClick} tabindex="-1">
     <div class="message-dialog-head">
