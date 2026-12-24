@@ -171,6 +171,8 @@ export namespace desktopapp {
 	    id: string;
 	    publicId: string;
 	    displayName?: string;
+	    displayAlias?: string;
+	    price?: string;
 	    contextWindow: number;
 	    maxTokens: number;
 	    input: string[];
@@ -187,6 +189,8 @@ export namespace desktopapp {
 	        this.id = source["id"];
 	        this.publicId = source["publicId"];
 	        this.displayName = source["displayName"];
+	        this.displayAlias = source["displayAlias"];
+	        this.price = source["price"];
 	        this.contextWindow = source["contextWindow"];
 	        this.maxTokens = source["maxTokens"];
 	        this.input = source["input"];

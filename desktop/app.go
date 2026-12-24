@@ -18,6 +18,7 @@ type App struct {
 }
 
 func (a *App) startup(ctx context.Context) {
+	hideDockIconOnDarwin()
 	windowVisible.mu.Lock()
 	windowVisible.ok = true
 	windowVisible.mu.Unlock()
@@ -81,6 +82,10 @@ func (a *App) SetProviderEnabled(name string, enabled bool) error {
 
 func (a *App) SetModelEnabled(provider, modelID string, enabled bool) error {
 	return a.core.SetModelEnabled(provider, modelID, enabled)
+}
+
+func (a *App) SetModelDisplayName(publicID string, alias string) error {
+	return a.core.SetModelDisplayName(publicID, alias)
 }
 
 func (a *App) SetAllModelsEnabled(provider string, enabled bool) error {
