@@ -23,6 +23,8 @@ type Runtime struct {
 	// enabledFn/enabledModelsFn 读取实时配置（GUI 运行时改开关时与注册表同步）。
 	enabledFn       func() bool
 	enabledModelsFn func() []string
+	// onCatalogChange 由桌面 App 注入：目录变化后同步 Codex 导出文件。
+	onCatalogChange func()
 }
 
 // FilterModels 按激活列表过滤模型：nil 表示全部激活；非空（含空切片）表示仅列表内激活。
@@ -287,6 +289,17 @@ func NewRuntime(cfg *config.Config, name string, pc config.ProviderConfig, reg *
 		}
 	}
 	return rt, nil
+}
+
+// SetCatalogChangeHook 注册目录变化回调（桌面 App 用于同步 Codex 模型目录）。
+func (rt *Runtime) SetCatalogChangeHook(fn func()) {
+	rt.onCatalogChange = fn
+	if rt.wb != nil {
+		rt.wb.setCatalogChangeHook(fn)
+	}
+	if rt.gen != nil {
+		rt.gen.setCatalogChangeHook(fn)
+	}
 }
 
 // Stop terminates background work owned by this runtime (generic discovery refresh).

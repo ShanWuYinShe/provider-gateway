@@ -1,5 +1,5 @@
 <script>
-  import { ui, refresh, selectProvider } from './store.svelte.js';
+  import { ui, refresh, selectProvider, showError } from './store.svelte.js';
   import { fmtQuotaTime, providerTypeLabel } from './utils.js';
 
   function statusOf(q) {
@@ -32,7 +32,7 @@
     if (ui.busy[busyKey('all')]) return;
     ui.busy[busyKey('all')] = true;
     try { await window.go.main.App.RefreshQuotas(); }
-    catch (e) { alert('刷新额度失败: ' + e); }
+    catch (e) { await showError('刷新额度失败', e); }
     finally { delete ui.busy[busyKey('all')]; }
     await refresh();
   }
@@ -46,7 +46,7 @@
       if (provider) provider.quota = view;
       if (ui.state) ui.state.quotaUpdatedAt = new Date().toISOString();
     } catch (e) {
-      alert('刷新 ' + name + ' 额度失败: ' + e);
+      await showError('刷新 ' + name + ' 额度失败', e);
     } finally {
       delete ui.busy[key];
     }

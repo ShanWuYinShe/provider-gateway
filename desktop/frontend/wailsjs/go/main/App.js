@@ -54,6 +54,10 @@ export function RefreshQuotas() {
   return window['go']['main']['App']['RefreshQuotas']();
 }
 
+export function SetAllHarnessAutoSync(arg1) {
+  return window['go']['main']['App']['SetAllHarnessAutoSync'](arg1);
+}
+
 export function SetAllModelsEnabled(arg1, arg2) {
   return window['go']['main']['App']['SetAllModelsEnabled'](arg1, arg2);
 }
@@ -64,6 +68,10 @@ export function SetEnabledModels(arg1, arg2) {
 
 export function SetGatewayAPIKey(arg1) {
   return window['go']['main']['App']['SetGatewayAPIKey'](arg1);
+}
+
+export function SetHarnessAutoSync(arg1, arg2) {
+  return window['go']['main']['App']['SetHarnessAutoSync'](arg1, arg2);
 }
 
 export function SetListen(arg1) {

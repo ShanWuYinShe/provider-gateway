@@ -245,6 +245,7 @@ type wbStaticRow struct {
 	supports bool
 	efforts  []string
 	defEff   string
+	credits  string // 静态目录里的费率倍率（如 "x0.29"）；空=未知
 }
 
 // staticFallbackModels 是抓取失败/离线时的静态目录（对齐插件 catalog.ts 的实测名单）。
@@ -264,8 +265,8 @@ func (p *workBuddyProvider) staticFallbackModels() []registry.Model {
 		if r.images {
 			input = []string{"text", "image"}
 		}
-		meta := wbModelMeta{OnlyReasoning: r.only, DefaultEffort: r.defEff, SupportedEfforts: r.efforts}
-		out = append(out, registry.Model{Provider: p.name, ID: r.id, Format: registry.FormatOpenAI, BaseURL: p.variantBase() + "/v2", ContextWindow: r.ctx, MaxTokens: r.maxTok, Input: input, Reasoning: r.supports, ReasoningLevels: wbReasoningLevels(r.supports, meta)})
+		meta := wbModelMeta{OnlyReasoning: r.only, DefaultEffort: r.defEff, SupportedEfforts: r.efforts, Billing: registry.ParsePriceTag(map[string]any{"credits": r.credits})}
+		out = append(out, registry.Model{Provider: p.name, ID: r.id, Format: registry.FormatOpenAI, BaseURL: p.variantBase() + "/v2", ContextWindow: r.ctx, MaxTokens: r.maxTok, Input: input, Reasoning: r.supports, ReasoningLevels: wbReasoningLevels(r.supports, meta), Price: meta.Billing})
 		p.meta[r.id] = meta
 	}
 	return out
@@ -273,44 +274,43 @@ func (p *workBuddyProvider) staticFallbackModels() []registry.Model {
 
 var wbStaticCN = []wbStaticRow{
 	{id: "auto", ctx: 256000, maxTok: 32000, images: true, only: true, supports: true, defEff: "high"},
-	{id: "hy4free", ctx: 960000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"high"}, defEff: "high"},
-	{id: "hy4std", ctx: 960000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"high"}, defEff: "high"},
-	{id: "hy3", ctx: 192000, maxTok: 64000, images: true, only: true, supports: true, defEff: "high"},
-	{id: "hy3-x", ctx: 192000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"low", "high"}, defEff: "high"},
-	{id: "deepseek-v4.1-flash", ctx: 1000000, maxTok: 128000, images: true, only: true, supports: true, defEff: "high"},
-	{id: "glm-5.3", ctx: 1000000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"low", "high", "max"}, defEff: "high"},
-	{id: "glm-5.3-flash", ctx: 1000000, maxTok: 32000, images: true, only: true, supports: true, efforts: []string{"low", "high", "max"}, defEff: "high"},
-	{id: "glm-5.2", ctx: 1000000, maxTok: 64000, images: true, only: true, supports: true, defEff: "medium"},
-	{id: "glm-5.1", ctx: 200000, maxTok: 48000, images: false, only: true, supports: true, defEff: "medium"},
-	{id: "glm-5v-turbo", ctx: 200000, maxTok: 64000, images: true, only: true, supports: true, defEff: "medium"},
-	{id: "kimi-k3-1", ctx: 1000000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium"},
-	{id: "kimi-k2.8-preview", ctx: 1000000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"low", "high", "max"}, defEff: "high"},
-	{id: "kimi-k2.7", ctx: 256000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium"},
-	{id: "kimi-k2.6", ctx: 256000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium"},
-	{id: "minimax-m3", ctx: 512000, maxTok: 64000, images: true, only: true, supports: true, defEff: "medium"},
-	{id: "deepseek-v4-pro", ctx: 1000000, maxTok: 128000, images: true, only: true, supports: true, defEff: "high"},
+	{id: "hy4free", ctx: 960000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"high"}, defEff: "high", credits: "x0.00"},
+	{id: "hy4std", ctx: 960000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"high"}, defEff: "high", credits: "x0.29"},
+	{id: "hy3", ctx: 192000, maxTok: 64000, images: true, only: true, supports: true, defEff: "high", credits: "x1.62"},
+	{id: "hy3-x", ctx: 192000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"low", "high"}, defEff: "high", credits: "x1.62"},
+	{id: "deepseek-v4.1-flash", ctx: 1000000, maxTok: 128000, images: true, only: true, supports: true, defEff: "high", credits: "x0.11"},
+	{id: "glm-5.3", ctx: 1000000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"low", "high", "max"}, defEff: "high", credits: "x0.69"},
+	{id: "glm-5.3-flash", ctx: 1000000, maxTok: 32000, images: true, only: true, supports: true, efforts: []string{"low", "high", "max"}, defEff: "high", credits: "x0.08"},
+	{id: "glm-5.2", ctx: 1000000, maxTok: 64000, images: true, only: true, supports: true, defEff: "medium", credits: "x0.79"},
+	{id: "glm-5.1", ctx: 200000, maxTok: 48000, images: false, only: true, supports: true, defEff: "medium", credits: "x0.79"},
+	{id: "glm-5v-turbo", ctx: 200000, maxTok: 64000, images: true, only: true, supports: true, defEff: "medium", credits: "x0.08"},
+	{id: "kimi-k3-1", ctx: 1000000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium", credits: "x1.62"},
+	{id: "kimi-k2.8-preview", ctx: 1000000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"low", "high", "max"}, defEff: "high", credits: "x0.77"},
+	{id: "kimi-k2.7", ctx: 256000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium", credits: "x0.77"},
+	{id: "kimi-k2.6", ctx: 256000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium", credits: "x0.77"},
+	{id: "minimax-m3", ctx: 512000, maxTok: 64000, images: true, only: true, supports: true, defEff: "medium", credits: "x0.35"},
+	{id: "deepseek-v4-pro", ctx: 1000000, maxTok: 128000, images: true, only: true, supports: true, defEff: "high", credits: "x0.51"},
 }
-
 var wbStaticAI = []wbStaticRow{
 	{id: "default-model", ctx: 176000, maxTok: 24000, images: true},
-	{id: "fast-model", ctx: 200000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium"},
-	{id: "balanced-model", ctx: 256000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium"},
-	{id: "primary-model", ctx: 272000, maxTok: 72000, images: true, only: true, supports: true, defEff: "high"},
-	{id: "deep-model", ctx: 176000, maxTok: 24000, images: true},
-	{id: "hy4free", ctx: 1000000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"high"}, defEff: "high"},
-	{id: "hy4std", ctx: 1000000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"high"}, defEff: "high"},
-	{id: "hy3", ctx: 192000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"low", "high"}, defEff: "high"},
-	{id: "deepseek-v4.1-flash", ctx: 300000, maxTok: 128000, images: true, only: true, supports: true, defEff: "high"},
-	{id: "gpt-6-astra", ctx: 400000, maxTok: 128000, images: true, only: true, supports: true, efforts: []string{"low", "medium", "high", "xhigh", "max"}, defEff: "high"},
-	{id: "gpt-5.6-sol", ctx: 1000000, maxTok: 128000, images: true, supports: true, efforts: []string{"low", "medium", "high", "xhigh", "max"}, defEff: "high"},
-	{id: "gpt-5.6-terra", ctx: 1000000, maxTok: 128000, images: true, supports: true, efforts: []string{"low", "medium", "high", "xhigh", "max"}, defEff: "high"},
-	{id: "gpt-5.6-luna", ctx: 1000000, maxTok: 128000, images: true, supports: true, efforts: []string{"low", "medium", "high", "xhigh", "max"}, defEff: "high"},
-	{id: "gpt-5.5", ctx: 1000000, maxTok: 128000, images: true, only: true, supports: true, efforts: []string{"low", "medium", "high", "xhigh"}, defEff: "high"},
-	{id: "gpt-5.4", ctx: 272000, maxTok: 72000, images: true, only: true, supports: true, efforts: []string{"low", "medium", "high", "xhigh"}, defEff: "high"},
-	{id: "gemini-3.5-flash", ctx: 1000000, maxTok: 65536, images: true, only: true, supports: true, defEff: "medium"},
-	{id: "glm-5.3", ctx: 1000000, maxTok: 48000, images: true, only: true, supports: true, efforts: []string{"low", "high", "max"}, defEff: "high"},
-	{id: "glm-5.2", ctx: 1000000, maxTok: 48000, images: true, supports: true, efforts: []string{"high", "xhigh"}, defEff: "high"},
-	{id: "kimi-k3", ctx: 1000000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium"},
-	{id: "kimi-k2.6", ctx: 256000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium"},
-	{id: "kimi-k2.8-preview", ctx: 300000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium"},
+	{id: "fast-model", ctx: 200000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium", credits: "x0.15"},
+	{id: "balanced-model", ctx: 256000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium", credits: "x0.50"},
+	{id: "primary-model", ctx: 272000, maxTok: 72000, images: true, only: true, supports: true, defEff: "high", credits: "x1.33"},
+	{id: "deep-model", ctx: 176000, maxTok: 24000, images: true, credits: "x1.00"},
+	{id: "hy4free", ctx: 1000000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"high"}, defEff: "high", credits: "x0.00"},
+	{id: "hy4std", ctx: 1000000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"high"}, defEff: "high", credits: "x0.29"},
+	{id: "hy3", ctx: 192000, maxTok: 64000, images: true, only: true, supports: true, efforts: []string{"low", "high"}, defEff: "high", credits: "x1.62"},
+	{id: "deepseek-v4.1-flash", ctx: 300000, maxTok: 128000, images: true, only: true, supports: true, defEff: "high", credits: "x0.11"},
+	{id: "gpt-6-astra", ctx: 400000, maxTok: 128000, images: true, only: true, supports: true, efforts: []string{"low", "medium", "high", "xhigh", "max"}, defEff: "high", credits: "x6.67"},
+	{id: "gpt-5.6-sol", ctx: 1000000, maxTok: 128000, images: true, supports: true, efforts: []string{"low", "medium", "high", "xhigh", "max"}, defEff: "high", credits: "x3.47"},
+	{id: "gpt-5.6-terra", ctx: 1000000, maxTok: 128000, images: true, supports: true, efforts: []string{"low", "medium", "high", "xhigh", "max"}, defEff: "high", credits: "x1.39"},
+	{id: "gpt-5.6-luna", ctx: 1000000, maxTok: 128000, images: true, supports: true, efforts: []string{"low", "medium", "high", "xhigh", "max"}, defEff: "high", credits: "x0.14"},
+	{id: "gpt-5.5", ctx: 1000000, maxTok: 128000, images: true, only: true, supports: true, efforts: []string{"low", "medium", "high", "xhigh"}, defEff: "high", credits: "x1.33"},
+	{id: "gpt-5.4", ctx: 272000, maxTok: 72000, images: true, only: true, supports: true, efforts: []string{"low", "medium", "high", "xhigh"}, defEff: "high", credits: "x1.33"},
+	{id: "gemini-3.5-flash", ctx: 1000000, maxTok: 65536, images: true, only: true, supports: true, defEff: "medium", credits: "x0.69"},
+	{id: "glm-5.3", ctx: 1000000, maxTok: 48000, images: true, only: true, supports: true, efforts: []string{"low", "high", "max"}, defEff: "high", credits: "x0.69"},
+	{id: "glm-5.2", ctx: 1000000, maxTok: 48000, images: true, supports: true, efforts: []string{"high", "xhigh"}, defEff: "high", credits: "x0.79"},
+	{id: "kimi-k3", ctx: 1000000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium", credits: "x1.62"},
+	{id: "kimi-k2.6", ctx: 256000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium", credits: "x0.77"},
+	{id: "kimi-k2.8-preview", ctx: 300000, maxTok: 32000, images: true, only: true, supports: true, defEff: "medium", credits: "x0.77"},
 }

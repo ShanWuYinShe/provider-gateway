@@ -28,11 +28,15 @@ export function RefreshProviderQuota(arg1:string):Promise<desktopapp.QuotaView>;
 
 export function RefreshQuotas():Promise<Record<string, desktopapp.QuotaView>>;
 
+export function SetAllHarnessAutoSync(arg1:boolean):Promise<void>;
+
 export function SetAllModelsEnabled(arg1:string,arg2:boolean):Promise<void>;
 
 export function SetEnabledModels(arg1:string,arg2:Array<string>):Promise<void>;
 
 export function SetGatewayAPIKey(arg1:string):Promise<void>;
+
+export function SetHarnessAutoSync(arg1:string,arg2:boolean):Promise<void>;
 
 export function SetListen(arg1:string):Promise<void>;
 

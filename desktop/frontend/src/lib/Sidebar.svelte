@@ -1,5 +1,5 @@
 <script>
-  import { ui, setView, selectProvider, enabledCountOf } from './store.svelte.js';
+  import { ui, refresh, setView, selectProvider, enabledCountOf, showError } from './store.svelte.js';
   import { esc, providerTypeLabel } from './utils.js';
   import Icon from './Icon.svelte';
   import BrandMark from './BrandMark.svelte';
@@ -18,7 +18,7 @@
     const show = !ui.gatewayKeyVisible;
     if (show && !ui.gatewayKey && ui.state?.gatewayKeySet) {
       try { ui.gatewayKey = await window.go.main.App.GetGatewayAPIKey(); }
-      catch (e) { alert('读取网关密钥失败: ' + e); return; }
+      catch (e) { await showError('读取网关密钥失败', e); return; }
     }
     ui.gatewayKeyVisible = show;
   }
@@ -29,7 +29,7 @@
       ui.gatewayKey = '';
       ui.gatewayKeyVisible = false;
       await refresh();
-    } catch (e) { alert('设置网关密钥失败: ' + e); }
+    } catch (e) { await showError('设置网关密钥失败', e); }
   }
   function providerCountText() {
     return (ui.state?.providers || []).length;
@@ -161,7 +161,7 @@
             <input id="listenInput" type="text" spellcheck="false" autocomplete="off" bind:value={listenInput} />
             <button id="btnListen" type="button" class="btn btn-small" aria-label="保存监听地址" onclick={async () => {
               try { await window.go.main.App.SetListen(listenInput); await refresh(); }
-              catch (e) { alert('设置监听地址失败: ' + e); }
+              catch (e) { await showError('设置监听地址失败', e); }
             }}>保存</button>
           </div>
         </div>

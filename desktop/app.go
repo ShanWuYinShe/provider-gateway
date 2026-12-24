@@ -127,6 +127,14 @@ func (a *App) RefreshProviderQuota(name string) (desktopapp.QuotaView, error) {
 	return a.core.RefreshProviderQuota(name)
 }
 
+func (a *App) SetHarnessAutoSync(id string, enabled bool) error {
+	return a.core.SetHarnessAutoSync(id, enabled)
+}
+
+func (a *App) SetAllHarnessAutoSync(enabled bool) error {
+	return a.core.SetAllHarnessAutoSync(enabled)
+}
+
 func (a *App) AddBuiltinProvider(name string) error {
 	return a.core.AddBuiltinProvider(name)
 }

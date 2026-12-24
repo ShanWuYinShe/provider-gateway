@@ -1,5 +1,5 @@
 <script>
-  import { ui, refresh, call, enabledCountOf, providerSearchMatches, providerVisibleModels, clearProviderSearch, copyText, MODEL_PAGE_SIZE } from './store.svelte.js';
+  import { ui, refresh, call, enabledCountOf, providerSearchMatches, providerVisibleModels, clearProviderSearch, copyText, confirmDialog, showError, MODEL_PAGE_SIZE } from './store.svelte.js';
   import { fmtCtx, providerTypeLabel } from './utils.js';
   import Icon from './Icon.svelte';
 
@@ -85,9 +85,9 @@
     catch (e) { ui.credText[p.name] = '登录态异常: ' + (e?.message || e); }
   }
   async function deleteEndpoint(p) {
-    if (!confirm('删除自定义端点 ' + p.name + '？其模型与 URL 配置一并移除。')) return;
+    if (!(await confirmDialog('删除自定义端点 ' + p.name + '？其模型与 URL 配置一并移除。', { title: '删除自定义端点', confirmLabel: '删除' }))) return;
     try { await window.go.main.App.DeleteCustomEndpoint(p.name); }
-    catch (e) { alert('删除失败: ' + e); return; }
+    catch (e) { await showError('删除失败', e); return; }
     if (ui.activeProvider === p.name) ui.activeProvider = '';
     delete ui.providerSearchText[p.name];
     await refresh();
@@ -99,7 +99,7 @@
     let ids;
     if (only) {
       const otherCount = all.length - matches.length;
-      if (otherCount > 0 && !confirm('将在 ' + p.name + ' 中只启用当前搜索匹配的 ' + matches.length + ' 个模型，并停用其余 ' + otherCount + ' 个模型。继续？')) return;
+      if (otherCount > 0 && !(await confirmDialog('将在 ' + p.name + ' 中只启用当前搜索匹配的 ' + matches.length + ' 个模型，并停用其余 ' + otherCount + ' 个模型。继续？', { title: '只启用筛选结果', confirmLabel: '继续' }))) return;
       ids = matches.map((m) => m.id);
     } else {
       ids = all.filter((m) => m.enabled || matches.some((x) => x.id === m.id)).map((m) => m.id);
@@ -122,9 +122,12 @@
     ui.endpointDialogOpen = true;
   }
   function publicId(p, m) {
-    const full = String(m.publicId == null ? (p.name + '/' + m.id) : m.publicId);
+    const full = String(m.displayName || m.publicId || (p.name + '/' + m.id));
     const prefix = p.name + '/';
     return full.startsWith(prefix) ? full.slice(prefix.length) : full;
+  }
+  function copyModelName(p, m) {
+    return m.displayName || m.publicId || (p.name + '/' + m.id);
   }
   function formatLabels(formats) {
     const labels = { openai: 'OpenAI', anthropic: 'Anthropic', responses: 'Responses' };
@@ -290,7 +293,7 @@
                 <input type="checkbox" class="row-check" checked={m.enabled} aria-label={'启用模型 ' + m.publicId}
                   onchange={(ev) => call(() => window.go.main.App.SetModelEnabled(p.name, m.id, ev.currentTarget.checked))} />
                 <div class="m-main">
-                  <div class="m-id" title={m.publicId || (p.name + '/' + m.id)}><span class="m-model-name">{publicId(p, m)}</span></div>
+                  <div class="m-id" title={copyModelName(p, m)}><span class="m-model-name">{publicId(p, m)}</span></div>
                   <div class="m-meta">
                     <span class="meta-item">上下文 <b>{fmtCtx(m.contextWindow)}</b></span>
                     <span class="meta-item">最大输出 <b>{fmtCtx(m.maxTokens)}</b></span>
@@ -302,7 +305,7 @@
                   </div>
                 </div>
                 <div class="m-actions">
-                  <button class="btn btn-small btn-ghost" aria-label={'复制模型名 ' + m.publicId} title="复制模型名" onclick={(ev) => copyText(m.publicId, 'model:' + p.name + ':' + m.id)}><Icon name="copy" size={13} />{ui.copied['model:' + p.name + ':' + m.id] ? '已复制' : '复制'}</button>
+                  <button class="btn btn-small btn-ghost" aria-label={'复制模型名 ' + copyModelName(p, m)} title="复制模型名" onclick={(ev) => copyText(copyModelName(p, m), 'model:' + p.name + ':' + m.id)}><Icon name="copy" size={13} />{ui.copied['model:' + p.name + ':' + m.id] ? '已复制' : '复制'}</button>
                 </div>
               </div>
             {/each}

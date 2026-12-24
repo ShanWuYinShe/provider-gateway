@@ -92,6 +92,14 @@ type Config struct {
 	APIKey    string                    `json:"apiKey,omitempty"`
 	Providers map[string]ProviderConfig `json:"providers"`
 	Aliases   map[string]string         `json:"aliases,omitempty"`
+	// Desktop 是桌面 App 的本地设置（与 provider 配置共用同一份文件）。
+	Desktop DesktopConfig `json:"desktop,omitempty"`
+}
+
+// DesktopConfig 保存桌面端 UI 偏好；HarnessAutoSync 按 harness id 控制
+// 模型目录/启用状态变化时是否自动重写对应导出文件。
+type DesktopConfig struct {
+	HarnessAutoSync map[string]bool `json:"harnessAutoSync,omitempty"`
 }
 
 func boolp(b bool) *bool { return &b }
@@ -381,6 +389,12 @@ func Load(path string) (*Config, error) {
 			}
 			for k, v := range overlay.Aliases {
 				cfg.Aliases[k] = v
+			}
+			if len(overlay.Desktop.HarnessAutoSync) > 0 {
+				cfg.Desktop.HarnessAutoSync = map[string]bool{}
+				for k, v := range overlay.Desktop.HarnessAutoSync {
+					cfg.Desktop.HarnessAutoSync[k] = v
+				}
 			}
 		}
 	}

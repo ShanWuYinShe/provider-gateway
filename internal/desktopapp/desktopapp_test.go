@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"providergateway/internal/config"
+	"providergateway/internal/registry"
 )
 
 func setupApp(t *testing.T) (*App, string) {
@@ -383,5 +384,136 @@ func TestProviderAPIKeyStatusView(t *testing.T) {
 	opencode = findProvider(t, app.GetState(), "opencode-go")
 	if !opencode.APIKeySet || opencode.APIKeyFromEnv != "OPENCODE_API_KEY" {
 		t.Fatalf("opencode fallback env status = set:%v env:%q", opencode.APIKeySet, opencode.APIKeyFromEnv)
+	}
+}
+
+func TestHarnessAutoSyncOptions(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PROVIDER_GATEWAY_HOME", filepath.Join(home, "state"))
+	codexHome := t.TempDir()
+	t.Setenv("CODEX_HOME", codexHome)
+	t.Setenv("DSH_HOME", home)
+	cfgPath := filepath.Join(home, "config.json")
+	doc := map[string]any{
+		"listen": "127.0.0.1:11437",
+		"providers": map[string]any{
+			"deepseek":     map[string]any{"enabled": false},
+			"opencode-go":  map[string]any{"enabled": false},
+			"workbuddy":    map[string]any{"enabled": false},
+			"workbuddy-ai": map[string]any{"enabled": false},
+		},
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	catalogPath := filepath.Join(codexHome, "custom-models.json")
+	if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte("model_catalog_json = '"+catalogPath+"'\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	codexSentinel := `{"models":[{"slug":"codex-sentinel"}]}`
+	dshPath := filepath.Join(home, "provider-gateway.patch.yml")
+	dshSentinel := "# dsh-sentinel\n"
+	if err := os.WriteFile(catalogPath, []byte(codexSentinel), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dshPath, []byte(dshSentinel), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	app, err := New(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.reg.ReplaceProvider("workbuddy", []registry.Model{{
+		Provider: "workbuddy", ID: "hy4std", Format: registry.FormatOpenAI,
+		Price: registry.ParsePriceTag(map[string]any{"credits": "x0.29", "free": false}),
+	}})
+	// 默认所有 harness 自动同步关闭：目录变化不应覆盖任一导出文件。
+	for _, name := range []string{"deepseek", "opencode-go", "workbuddy", "workbuddy-ai"} {
+		if rt := app.runtimes[name]; rt != nil {
+			if _, err := rt.RefreshCatalog(); err == nil {
+				_ = err
+			}
+		}
+	}
+	rawCodex, _ := os.ReadFile(catalogPath)
+	rawDsh, _ := os.ReadFile(dshPath)
+	if string(rawCodex) != codexSentinel || string(rawDsh) != dshSentinel {
+		t.Fatalf("auto sync should be off by default: codex=%s dsh=%s", rawCodex, rawDsh)
+	}
+	for _, h := range app.GetState().Harnesses {
+		if h.AutoSyncEnabled {
+			t.Fatalf("harness %s auto sync should be off by default", h.ID)
+		}
+	}
+
+	// 仅开启 codex：只更新 codex 文件，dsh 文件保持不变。
+	if err := app.SetHarnessAutoSync("codex", true); err != nil {
+		t.Fatal(err)
+	}
+	rawCodex, _ = os.ReadFile(catalogPath)
+	rawDsh, _ = os.ReadFile(dshPath)
+	if !strings.Contains(string(rawCodex), "workbuddy/hy4std (x0.29)") || string(rawDsh) != dshSentinel {
+		t.Fatalf("codex-only sync wrong: codex=%s dsh=%s", rawCodex, rawDsh)
+	}
+	byID := map[string]bool{}
+	for _, h := range app.GetState().Harnesses {
+		byID[h.ID] = h.AutoSyncEnabled
+	}
+	if !byID["codex"] || byID["dsh"] {
+		t.Fatalf("per-harness sync state wrong: %+v", byID)
+	}
+
+	// 全部开启：两个 harness 都更新，且重启后偏好保留。
+	if err := app.SetAllHarnessAutoSync(true); err != nil {
+		t.Fatal(err)
+	}
+	rawDsh, _ = os.ReadFile(dshPath)
+	if strings.Contains(string(rawDsh), "dsh-sentinel") || !strings.Contains(string(rawDsh), "workbuddy/hy4std") {
+		t.Fatalf("dsh auto sync did not write: %s", rawDsh)
+	}
+	reloaded, err := New(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range reloaded.GetState().Harnesses {
+		if !h.AutoSyncEnabled {
+			t.Fatalf("harness %s auto sync preference did not persist", h.ID)
+		}
+	}
+
+	// 全部关闭：偏好持久化，且后续目录变化不覆盖文件。
+	if err := app.SetAllHarnessAutoSync(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(catalogPath, []byte(codexSentinel), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dshPath, []byte(dshSentinel), 0644); err != nil {
+		t.Fatal(err)
+	}
+	app.reg.ReplaceProvider("workbuddy", []registry.Model{{
+		Provider: "workbuddy", ID: "hy4std", Format: registry.FormatOpenAI,
+		Price: registry.ParsePriceTag(map[string]any{"credits": "x0.99", "free": false}),
+	}})
+	app.maybeSyncHarnessesLocked()
+	rawCodex, _ = os.ReadFile(catalogPath)
+	rawDsh, _ = os.ReadFile(dshPath)
+	if string(rawCodex) != codexSentinel || string(rawDsh) != dshSentinel {
+		t.Fatalf("auto sync off must not overwrite files: codex=%s dsh=%s", rawCodex, rawDsh)
+	}
+	reloaded2, err := New(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range reloaded2.GetState().Harnesses {
+		if h.AutoSyncEnabled {
+			t.Fatalf("harness %s should stay off after reload", h.ID)
+		}
 	}
 }

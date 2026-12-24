@@ -16,10 +16,11 @@ import (
 )
 
 type fakeUpstream struct {
-	mu   sync.Mutex
-	last map[string]any
-	auth string
-	path string
+	mu          sync.Mutex
+	last        map[string]any
+	auth        string
+	path        string
+	upstreamURL string
 }
 
 func (f *fakeUpstream) handler() http.HandlerFunc {
@@ -114,6 +115,7 @@ func setupServer(t *testing.T, gwKey string, dsModels ...[]string) (*httptest.Se
 	if err != nil {
 		t.Fatal(err)
 	}
+	fake.upstreamURL = up.URL
 	gw := httptest.NewServer(New(cfg, reg, runtimes).Handler())
 	t.Cleanup(gw.Close)
 	return gw, fake
@@ -690,5 +692,101 @@ func TestUpstreamStandardErrorPassthrough(t *testing.T) {
 	code, body := doPost(t, gw.URL+"/v1/chat/completions", `{"model":"acme/o-model","messages":[{"role":"user","content":"hi"}]}`, nil)
 	if code != 400 || !strings.Contains(body, `"request_id":"r1"`) {
 		t.Fatalf("standard error must passthrough verbatim code=%d body=%s", code, body)
+	}
+}
+
+func TestPricedModelExposedAndRoutable(t *testing.T) {
+	_, fake := setupServer(t, "")
+	// 给已启用的 deepseek-flash 附加费率，模拟 WorkBuddy 这类按模型计价的渠道。
+	// id 必须保持稳定供 harness 路由，display_name 才带费率后缀。
+	cfg := config.Default()
+	cfg.APIKey = ""
+	ds := cfg.Providers["deepseek"]
+	ds.Protocols = config.BuiltinPresets["deepseek"].Protocols
+	ds.BaseURL = fake.upstreamURL
+	ds.ProtocolURLs = map[string]string{"openai": fake.upstreamURL, "anthropic": fake.upstreamURL, "responses": fake.upstreamURL}
+	ds.Enabled = boolp(true)
+	ds.Catalog = []config.ModelCatalogEntry{
+		{ID: "deepseek-flash", Reasoning: true, ReasoningLevels: []string{"low", "high", "max"}},
+	}
+	cfg.Providers["deepseek"] = ds
+	for _, n := range []string{"opencode-go", "workbuddy", "workbuddy-ai"} {
+		p := cfg.Providers[n]
+		p.Enabled = boolp(false)
+		cfg.Providers[n] = p
+	}
+	reg := registry.New(nil)
+	runtimes := map[string]*providers.Runtime{}
+	rt, err := providers.NewRuntime(cfg, "deepseek", ds, reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimes["deepseek"] = rt
+	// 用带费率标签的条目替换注册表（模拟上游目录解析出的 Price）。
+	reg.ReplaceProvider("deepseek", []registry.Model{{
+		Provider: "deepseek", ID: "deepseek-flash", Format: registry.FormatOpenAI,
+		BaseURL: fake.upstreamURL, Reasoning: true, ReasoningLevels: []string{"low", "high", "max"},
+		Price: registry.ParsePriceTag(map[string]any{"credits": "x0.15", "free": false}),
+	}})
+	gw2 := httptest.NewServer(New(cfg, reg, runtimes).Handler())
+	defer gw2.Close()
+
+	resp, err := http.Get(gw2.URL + "/v1/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var doc struct {
+		Data []map[string]any `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Data) != 1 || doc.Data[0]["id"] != "deepseek/deepseek-flash" ||
+		doc.Data[0]["display_name"] != "deepseek/deepseek-flash (x0.15)" {
+		t.Fatalf("priced model list = %+v", doc.Data)
+	}
+	if _, ok := doc.Data[0]["price"]; ok {
+		t.Fatalf("unexpected price field: %+v", doc.Data[0])
+	}
+	single, err := http.Get(gw2.URL + "/v1/models/deepseek/deepseek-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer single.Body.Close()
+	var one map[string]any
+	if err := json.NewDecoder(single.Body).Decode(&one); err != nil ||
+		one["id"] != "deepseek/deepseek-flash" || one["display_name"] != "deepseek/deepseek-flash (x0.15)" {
+		t.Fatalf("single priced model = %+v, %v", one, err)
+	}
+	if _, ok := one["price"]; ok {
+		t.Fatalf("unexpected price field in single model: %+v", one)
+	}
+	anthropicReq, _ := http.NewRequest(http.MethodGet, gw2.URL+"/v1/models", nil)
+	anthropicReq.Header.Set("anthropic-version", "2023-06-01")
+	anthropicResp, err := http.DefaultClient.Do(anthropicReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer anthropicResp.Body.Close()
+	var anthropicDoc struct {
+		Data []map[string]any `json:"data"`
+	}
+	if err := json.NewDecoder(anthropicResp.Body).Decode(&anthropicDoc); err != nil {
+		t.Fatal(err)
+	}
+	if len(anthropicDoc.Data) != 1 || anthropicDoc.Data[0]["id"] != "deepseek/deepseek-flash" ||
+		anthropicDoc.Data[0]["display_name"] != "deepseek/deepseek-flash (x0.15)" {
+		t.Fatalf("anthropic model list = %+v", anthropicDoc.Data)
+	}
+	code, body := doPost(t, gw2.URL+"/v1/chat/completions", `{"model":"deepseek/deepseek-flash","messages":[{"role":"user","content":"hi"}]}`, nil)
+	if code != 200 || !strings.Contains(body, "fake-reply") {
+		t.Fatalf("priced chat code=%d body=%s", code, body)
+	}
+	fake.mu.Lock()
+	upModel := fake.last["model"]
+	fake.mu.Unlock()
+	if upModel != "deepseek-flash" {
+		t.Fatalf("upstream model = %v, want bare deepseek-flash", upModel)
 	}
 }

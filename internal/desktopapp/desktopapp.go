@@ -70,18 +70,22 @@ func New(cfgPath string) (*App, error) {
 	}
 	app.syncCodexCatalogLocked()
 	app.refreshQuotasLocked()
+	for _, rt := range runtimes {
+		rt.SetCatalogChangeHook(app.maybeSyncHarnessesLocked)
+	}
 	return app, nil
 }
 
 type ModelView struct {
-	ID        string   `json:"id"`
-	PublicID  string   `json:"publicId"`
-	Context   int      `json:"contextWindow"`
-	MaxTokens int      `json:"maxTokens"`
-	Input     []string `json:"input"`
-	Reasoning bool     `json:"reasoning"`
-	Enabled   bool     `json:"enabled"`
-	Formats   []string `json:"formats"` // 上游真实支持的协议集（直通徽标用）
+	ID          string   `json:"id"`
+	PublicID    string   `json:"publicId"`
+	DisplayName string   `json:"displayName,omitempty"` // 带费率后缀的展示名（标识仍为 publicId）
+	Context     int      `json:"contextWindow"`
+	MaxTokens   int      `json:"maxTokens"`
+	Input       []string `json:"input"`
+	Reasoning   bool     `json:"reasoning"`
+	Enabled     bool     `json:"enabled"`
+	Formats     []string `json:"formats"` // 上游真实支持的协议集（直通徽标用）
 }
 
 type ProviderView struct {
@@ -272,7 +276,8 @@ func (a *App) GetState() State {
 				formats = append(formats, string(f))
 			}
 			mv := ModelView{
-				ID: m.ID, PublicID: pub, Context: m.ContextWindow, MaxTokens: m.MaxTokens,
+				ID: m.ID, PublicID: pub, DisplayName: m.DisplayName(),
+				Context: m.ContextWindow, MaxTokens: m.MaxTokens,
 				Input: m.Input, Reasoning: m.Reasoning, Enabled: allEnabled || enabledSet[m.ID],
 				Formats: formats,
 			}
@@ -641,8 +646,120 @@ func (a *App) RefreshCatalog(provider string) (int, error) {
 	} else {
 		delete(a.catalogErrs, provider)
 	}
+	a.maybeSyncHarnessesLocked()
 	a.mu.Unlock()
 	return n, err
+}
+
+// SetHarnessAutoSync 控制单个 harness 是否在模型目录/启用状态变化时自动同步导出文件。
+func (a *App) SetHarnessAutoSync(id string, enabled bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	known := false
+	for _, ex := range harnessExporters() {
+		if ex.id == id {
+			known = true
+			break
+		}
+	}
+	if !known {
+		return fmt.Errorf("未知的 Harness 导出器 %q", id)
+	}
+	if err := a.setAutoSyncHarness(id, enabled); err != nil {
+		return err
+	}
+	if enabled {
+		if err := a.syncHarnessLocked(id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SetAllHarnessAutoSync 批量开启或关闭全部 harness 的自动同步。
+func (a *App) SetAllHarnessAutoSync(enabled bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.setAllAutoSyncHarnesses(enabled); err != nil {
+		return err
+	}
+	if enabled {
+		return a.syncEnabledHarnessesLocked()
+	}
+	return nil
+}
+
+// maybeSyncHarnessesLocked 按每个 harness 的自动同步开关更新导出文件；需持有 a.mu。
+func (a *App) maybeSyncHarnessesLocked() {
+	_ = a.syncEnabledHarnessesLocked()
+}
+
+func (a *App) syncEnabledHarnessesLocked() error {
+	var firstErr error
+	for _, ex := range harnessExporters() {
+		if !a.autoSyncHarnesses()[ex.id] {
+			continue
+		}
+		if err := a.syncHarnessLocked(ex.id); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+func (a *App) syncHarnessLocked(id string) error {
+	var chosen *harnessExporter
+	for _, ex := range harnessExporters() {
+		if ex.id == id {
+			e := ex
+			chosen = &e
+			break
+		}
+	}
+	if chosen == nil {
+		return fmt.Errorf("未知的 Harness 导出器 %q", id)
+	}
+	rawPath := strings.TrimSpace(chosen.defaultPath(a))
+	if rawPath == "" || len(a.reg.Models()) == 0 {
+		return nil
+	}
+	resolved, err := resolveHarnessExportPath(rawPath)
+	if err != nil {
+		if id == "codex" {
+			a.codexCatalogErr = err.Error()
+		}
+		return err
+	}
+	data, err := chosen.render(a, resolved)
+	if err != nil {
+		if id == "codex" {
+			a.codexCatalogErr = err.Error()
+		}
+		return err
+	}
+	old, _ := os.ReadFile(resolved)
+	if string(old) == string(data) {
+		if id == "codex" {
+			a.codexCatalogCount = len(a.reg.Models())
+			a.codexCatalogErr = ""
+		}
+		return nil
+	}
+	mode := os.FileMode(0644)
+	if info, err := os.Stat(resolved); err == nil {
+		mode = info.Mode().Perm()
+	}
+	if err := replaceFile(resolved, data, mode); err != nil {
+		if id == "codex" {
+			a.codexCatalogErr = err.Error()
+		}
+		return err
+	}
+	if id == "codex" {
+		a.codexCatalogCount = len(a.reg.Models())
+		a.codexCatalogErr = ""
+	}
+	return nil
 }
 
 func (a *App) CheckCredential(provider string) (string, error) {

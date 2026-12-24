@@ -37,9 +37,16 @@
   <header class="export-hero">
     <div class="export-hero-text">
       <h1 id="harnessExportsTitle">Harness 导出</h1>
-      <p class="export-lead">按当前<b>已启用</b>的模型生成不同 harness 需要的文件。在渠道页调整模型启用状态后重新导出即可；后续接入的 harness 会自动出现在这里。</p>
+      <p class="export-lead">按当前<b>已启用</b>的模型生成不同 harness 需要的文件。每个 harness 可单独开启自动同步，刷新模型列表或调整启用状态时自动更新对应导出文件；后续接入的 harness 会自动出现在这里。</p>
     </div>
-    <span class="hero-chip hero-chip-accent" id="exportEnabledSummary" role="status">已启用 {ui.state?.enabledCount || 0} 个模型</span>
+    <div class="export-hero-actions">
+      <div class="auto-sync-bulk" role="group" aria-label="自动同步导出文件批量开关">
+        <span class="auto-sync-bulk-label">自动同步</span>
+        <button type="button" class="btn btn-small" onclick={() => call(() => window.go.main.App.SetAllHarnessAutoSync(true))}>全部开启</button>
+        <button type="button" class="btn btn-small" onclick={() => call(() => window.go.main.App.SetAllHarnessAutoSync(false))}>全部关闭</button>
+      </div>
+      <span class="hero-chip hero-chip-accent" id="exportEnabledSummary" role="status">已启用 {ui.state?.enabledCount || 0} 个模型</span>
+    </div>
   </header>
   <div id="harnessTabs" class="harness-tabs" role="tablist" aria-label="选择 Harness">
     {#each harnesses as h (h.id)}
@@ -63,6 +70,12 @@
         </div>
         <div class="harness-body">
           <p class="harness-desc">{h.description || ''}</p>
+          <label class="auto-sync-toggle" title="开启后，刷新模型列表或调整模型启用状态时自动更新该 harness 的导出文件">
+            <input type="checkbox" checked={Boolean(h.autoSyncEnabled)}
+              onchange={(ev) => call(() => window.go.main.App.SetHarnessAutoSync(h.id, ev.currentTarget.checked))} />
+            <span class="switch-track" aria-hidden="true"></span>
+            <span>自动同步导出文件</span>
+          </label>
           <label class="harness-field" for={'harness-path-' + h.id}><span>导出路径</span>
             <input id={'harness-path-' + h.id} type="text" spellcheck="false" autocomplete="off"
               value={pathValue} placeholder={h.defaultPath || ''}

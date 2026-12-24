@@ -110,6 +110,8 @@ curl -H 'Authorization: Bearer <网关key>' 'http://127.0.0.1:11435/v1/quota?pro
 
 裸模型名（如 `deepseek-flash`）在无歧义时也能解析；歧义时报错并列出候选全名。配置里的 `aliases` 可加自定义别名。
 
+WorkBuddy 等按模型不同费率的渠道会从上游目录读取 `billing.credits` 倍率，并把费率附在对外展示的模型名后，例如 `workbuddy/glm-5.3 (x0.69)`、`workbuddy-ai/hy4.1-flash (免费)`（未知费率不追加后缀）。`/v1/models`（OpenAI 与 Anthropic 形）的 `display_name`、Codex 模型目录的 `display_name` 与桌面版模型行都会显示带后缀的名字，桌面版复制按钮复制这个名字；Codex 目录的 `slug` 与 `/v1/models` 的 `id` 保持原始 `provider/model`，请求路由与 `providers.<name>.models` 激活列表仍使用裸 ID。
+
 ## 快速开始
 
 ```bash
@@ -170,6 +172,7 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 | `providers.workbuddy*.authFile` | 显式指定 WorkBuddy 桌面凭据文件。默认优先探测 WorkBuddy 5.13.1+ 的新数据目录 `~/.workbuddy/auth/`（国际版 `~/.workbuddy-ai/auth/`）下的对应文件，未找到时回退旧路径（macOS `~/Library/Application Support/CodeBuddyExtension/Data/Public/auth/`，Windows `%LOCALAPPDATA%\\CodeBuddyExtension\\Data\\Public\\auth\\`，Linux `~/.config/CodeBuddyExtension/Data/Public/auth/`）；环境变量 `WORKBUDDY_AUTH_FILE` / `WORKBUDDY_AI_AUTH_FILE` 亦可 |
 | `providers.workbuddy*.electronBin` | Electron 解密助手路径。默认自动定位桌面 App：macOS 为 App 包内 `Contents/MacOS/Electron`；Windows 会跳过根目录启动器 `WorkBuddy.exe`，在 `versions\\<version>\\` 下寻找带 `version` 与 `resources\\app.asar` 的 `WorkBuddy-app.exe`（取最高版本）并兼容旧版根目录布局；环境变量 `WORKBUDDY_ELECTRON_BIN` / `WORKBUDDY_AI_ELECTRON_BIN` 亦可显式指定 |
 | `aliases` | 模型别名映射 |
+| `desktop.harnessAutoSync` | 桌面 App 设置：按 harness id（如 `codex`、`dsh`）控制模型目录变化时是否自动同步导出文件；缺省为全部关闭 |
 
 网关会在 `~/.provider-gateway/`（可用 `PROVIDER_GATEWAY_HOME` 改）维护 WorkBuddy 的刷新后凭据副本（0600）与模型目录缓存；桌面端凭据文件只读、永不写回。
 
@@ -340,6 +343,8 @@ Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原
 - 每个条目的 `slug` 是网关模型全名 `provider/model`，并写入上下文窗口、输入模态、`supported_reasoning_levels`（不含 `off`）、`default_reasoning_level` 等 Codex `ModelInfo` 字段；不支持推理的模型等级为空数组。`ultra` 与 `persistent` 会写入对应描述，只有模型目录明确声明了它们时才会出现。
 - 已有目录中第一条带指令模板的模型用于保留 `model_messages` / `base_instructions`；没有既有模板时使用内置简短提示。目录内容会替换为网关启用模型，不保留旧条目；启用模型为空时保留上一次目录不写入（Codex 要求至少一个模型）。
 - 模型启用状态变化后自动重写；Codex 在启动时读取 `model_catalog_json`，需要重启 Codex 才会加载新目录。
+桌面版「Harness 导出」页为每个 harness 提供独立的「自动同步导出文件」开关，并有「全部开启 / 全部关闭」按钮（默认关闭，偏好保存在主配置 `config.json` 的 `desktop.harnessAutoSync` 中）：开启后，刷新模型列表或后台目录变化时自动重写对应 harness 的导出文件；关闭时只在手动点「导出文件」或调整模型启用状态时更新。
+
 - 如果 Codex Desktop 默认隐藏 `max` 或 Persistent mode，可在 `~/.codex/config.toml` 的 `[desktop]` 中设置 `enabled-reasoning-efforts = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]`（`persistent` 在 General 设置里显示为 Persistent mode 开关，且仍要求模型目录声明支持它）。
 
 模型列表过长时，在桌面 App 的模型工具栏中搜索（空格分隔多个关键字）、勾选「只显示已启用」筛出当前渠道已启用的模型，再点「启用筛选结果」或「只启用筛选结果」批量处理搜索匹配结果。

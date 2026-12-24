@@ -31,6 +31,9 @@ type Model struct {
 	// ReasoningLevels 是模型支持的思考等级（low/medium/high/xhigh/max/minimal 等），
 	// 按上游目录声明顺序输出；Reasoning 为 false 时为空。
 	ReasoningLevels []string
+	// Price 是可选的按量计费倍率标签（WorkBuddy 等按模型不同费率的渠道提供）。
+	// 仅作展示：上游请求仍使用原始 ID，配置中的激活列表也按原始 ID 匹配。
+	Price PriceTag
 }
 
 func (m *Model) PublicID() string { return m.Provider + "/" + m.ID }
@@ -134,7 +137,7 @@ func modelEqual(a, b Model) bool {
 		a.BaseURL == b.BaseURL && maps.Equal(a.AltBase, b.AltBase) &&
 		a.ContextWindow == b.ContextWindow && a.MaxTokens == b.MaxTokens &&
 		slices.Equal(a.Input, b.Input) && a.Reasoning == b.Reasoning &&
-		slices.Equal(a.ReasoningLevels, b.ReasoningLevels)
+		slices.Equal(a.ReasoningLevels, b.ReasoningLevels) && a.Price == b.Price
 }
 
 func (r *Registry) Models() []*Model {

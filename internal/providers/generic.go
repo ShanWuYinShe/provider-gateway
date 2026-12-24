@@ -19,21 +19,22 @@ import (
 // genericProvider 是通用 OpenAI 兼容渠道（如 OpenRouter）与 type=custom 端点的运行时：
 // 静态目录条目优先，启动后自动拉取 modelsUrl（缺省 {baseUrl}/models）发现更多模型（失败保留现有目录）。
 type genericProvider struct {
-	name         string
-	cfg          config.ProviderConfig
-	baseURL      string
-	modelsURL    string // "-" 表示内置精确静态目录，不做自动发现合并
-	providerType string
-	protocols    []registry.Format // type=custom 时：按 openai/anthropic/responses 顺序的受支持协议
-	catalogMu    sync.RWMutex
-	catalog      []registry.Model
-	reg          *registry.Registry
-	enabledFn    func() bool
-	modelsFn     func() []string
-	keyFn        func() string
-	stopCh       chan struct{}
-	applyMu      sync.Mutex
-	stopped      bool
+	name            string
+	cfg             config.ProviderConfig
+	baseURL         string
+	modelsURL       string // "-" 表示内置精确静态目录，不做自动发现合并
+	providerType    string
+	protocols       []registry.Format // type=custom 时：按 openai/anthropic/responses 顺序的受支持协议
+	catalogMu       sync.RWMutex
+	catalog         []registry.Model
+	reg             *registry.Registry
+	enabledFn       func() bool
+	modelsFn        func() []string
+	keyFn           func() string
+	onCatalogChange func()
+	stopCh          chan struct{}
+	applyMu         sync.Mutex
+	stopped         bool
 }
 
 func newGenericProvider(name string, pc config.ProviderConfig, providerType string) *genericProvider {
@@ -252,11 +253,26 @@ func (p *genericProvider) refreshOnce(force bool) (int, error) {
 	p.catalogMu.Lock()
 	p.catalog = merged
 	p.catalogMu.Unlock()
+	changed := false
 	if p.reg != nil && p.liveEnabled() {
-		p.reg.ReplaceProvider(p.name, FilterModels(merged, p.liveModels()))
+		changed = p.reg.ReplaceProvider(p.name, FilterModels(merged, p.liveModels()))
 	}
 	log.Printf("generic %s: catalog discovered, %d models", p.name, len(merged))
+	if changed {
+		p.catalogMu.RLock()
+		hook := p.onCatalogChange
+		p.catalogMu.RUnlock()
+		if hook != nil {
+			hook()
+		}
+	}
 	return len(merged), nil
+}
+
+func (p *genericProvider) setCatalogChangeHook(fn func()) {
+	p.catalogMu.Lock()
+	p.onCatalogChange = fn
+	p.catalogMu.Unlock()
 }
 
 type discoveredModelsDoc struct {

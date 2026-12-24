@@ -542,3 +542,33 @@ func TestCodexCatalogModelInfoIncludesPersistent(t *testing.T) {
 		t.Fatalf("persistent model info = %#v", info["supported_reasoning_levels"])
 	}
 }
+
+func TestCodexCatalogIncludesPriceInDisplayName(t *testing.T) {
+	models := []*registry.Model{
+		{Provider: "workbuddy-ai", ID: "glm-5.3", Format: registry.FormatOpenAI,
+			Price: registry.ParsePriceTag(map[string]any{"credits": "x0.69", "free": false})},
+		{Provider: "workbuddy", ID: "hy4flash-free", Format: registry.FormatOpenAI,
+			Price: registry.ParsePriceTag(map[string]any{"credits": "x0.00", "free": true})},
+	}
+	doc := buildCodexCatalog(models, nil)
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Models []codexTestModel `json:"models"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	bySlug := map[string]codexTestModel{}
+	for _, m := range parsed.Models {
+		bySlug[m.Slug] = m
+	}
+	if got := bySlug["workbuddy-ai/glm-5.3"].DisplayName; got != "workbuddy-ai/glm-5.3 (x0.69)" {
+		t.Fatalf("paid catalog model = %+v", bySlug)
+	}
+	if got := bySlug["workbuddy/hy4flash-free"].DisplayName; got != "workbuddy/hy4flash-free (免费)" {
+		t.Fatalf("free catalog model = %+v", bySlug)
+	}
+}

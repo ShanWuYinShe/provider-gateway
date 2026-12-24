@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -48,6 +49,7 @@ type wbModelMeta struct {
 	DefaultEffort      string
 	SupportedEfforts   []string
 	CanDisableThinking bool
+	Billing            registry.PriceTag
 }
 
 // wbReasoningLevels 把 WorkBuddy 元数据里的 supportedEfforts 规范化成对外输出的思考等级：
@@ -92,6 +94,7 @@ type workBuddyProvider struct {
 	reg                *registry.Registry
 	enabledFn          func() bool
 	modelsFn           func() []string
+	onCatalogChange    func()
 
 	// quotaBaseOverride 仅测试用：替换 billingBase，生产为空。
 	quotaBaseOverride string
@@ -185,7 +188,7 @@ func (p *workBuddyProvider) loadOwnCatalogCache() []registry.Model {
 		if base == "" {
 			base = p.variantBase() + "/v2"
 		}
-		out = append(out, registry.Model{Provider: p.name, ID: e.ID, Format: registry.FormatOpenAI, BaseURL: base, ContextWindow: e.ContextWindow, MaxTokens: e.MaxTokens, Input: e.Input, Reasoning: e.Reasoning, ReasoningLevels: wbReasoningLevels(e.Reasoning, e.Meta)})
+		out = append(out, registry.Model{Provider: p.name, ID: e.ID, Format: registry.FormatOpenAI, BaseURL: base, ContextWindow: e.ContextWindow, MaxTokens: e.MaxTokens, Input: e.Input, Reasoning: e.Reasoning, ReasoningLevels: wbReasoningLevels(e.Reasoning, e.Meta), Price: e.Meta.Billing})
 		p.meta[e.ID] = e.Meta
 	}
 	return out
@@ -251,7 +254,8 @@ func (p *workBuddyProvider) loadPluginCatalogCache() []registry.Model {
 				}
 			}
 		}
-		out = append(out, registry.Model{Provider: p.name, ID: id, Format: registry.FormatOpenAI, BaseURL: p.variantBase() + "/v2", ContextWindow: int(ctxW), MaxTokens: int(maxT), Input: input, Reasoning: reasoning, ReasoningLevels: wbReasoningLevels(reasoning, meta)})
+		meta.Billing = registry.ParsePriceTag(asStringMap(row["billing"]))
+		out = append(out, registry.Model{Provider: p.name, ID: id, Format: registry.FormatOpenAI, BaseURL: p.variantBase() + "/v2", ContextWindow: int(ctxW), MaxTokens: int(maxT), Input: input, Reasoning: reasoning, ReasoningLevels: wbReasoningLevels(reasoning, meta), Price: meta.Billing})
 		p.meta[id] = meta
 	}
 	return out
@@ -265,7 +269,11 @@ func (p *workBuddyProvider) saveOwnCatalogCache(models []registry.Model) {
 	p.catalogMu.RLock()
 	entries := make([]wbCatalogCacheEntry, 0, len(models))
 	for _, m := range models {
-		entries = append(entries, wbCatalogCacheEntry{ID: m.ID, ContextWindow: m.ContextWindow, MaxTokens: m.MaxTokens, Input: m.Input, Reasoning: m.Reasoning, BaseURL: m.BaseURL, Meta: p.meta[m.ID]})
+		meta := p.meta[m.ID]
+		if meta.Billing == (registry.PriceTag{}) {
+			meta.Billing = m.Price
+		}
+		entries = append(entries, wbCatalogCacheEntry{ID: m.ID, ContextWindow: m.ContextWindow, MaxTokens: m.MaxTokens, Input: m.Input, Reasoning: m.Reasoning, BaseURL: m.BaseURL, Meta: meta})
 	}
 	p.catalogMu.RUnlock()
 	doc := map[string]any{"fetchedAtMs": time.Now().UnixMilli(), "models": entries}
@@ -315,16 +323,31 @@ func (p *workBuddyProvider) refreshCatalogOnce(force bool) (int, error) {
 	p.catalog = models
 	p.meta = metas
 	p.catalogMu.Unlock()
+	changed := false
 	if p.reg != nil {
 		var live []registry.Model
 		if p.liveEnabled() {
 			live = FilterModels(models, p.liveModels())
 		}
-		p.reg.ReplaceProvider(p.name, live)
+		changed = p.reg.ReplaceProvider(p.name, live)
 	}
 	p.saveOwnCatalogCache(models)
 	log.Printf("workbuddy %s: catalog refreshed, %d models", p.name, len(models))
+	if changed {
+		p.catalogMu.RLock()
+		hook := p.onCatalogChange
+		p.catalogMu.RUnlock()
+		if hook != nil {
+			hook()
+		}
+	}
 	return len(models), nil
+}
+
+func (p *workBuddyProvider) setCatalogChangeHook(fn func()) {
+	p.catalogMu.Lock()
+	p.onCatalogChange = fn
+	p.catalogMu.Unlock()
 }
 
 func (p *workBuddyProvider) appVersion() string {
@@ -388,6 +411,12 @@ func (p *workBuddyProvider) fetchCatalog(ctx context.Context, cred *wbCredential
 				rawRows = append(rawRows, m)
 			}
 		}
+	}
+	// 上游 App 形目录把费率放在行级 credits/tags，另外可能在 modelPromotions 中
+	// 附带限时折扣（displayMode=replace）；按 dsh-any-connect 同口径把当前生效的
+	// 促销叠加到对应行的 credits/badges/free 上。
+	if appDocument {
+		applyWbPromotions(rawRows, env.Data["modelPromotions"], time.Now())
 	}
 	var cliIDs []string
 	if agents, ok := env.Data["agents"].([]any); ok {
@@ -484,7 +513,27 @@ func parseWbModelRow(provider, baseURL string, row map[string]any, appDocument b
 		}
 		meta.CanDisableThinking = rm["canDisableThinking"] == true
 	}
-	m := registry.Model{Provider: provider, ID: id, Format: registry.FormatOpenAI, BaseURL: baseURL, ContextWindow: ctxW, MaxTokens: int(outputTok), Input: input, Reasoning: reasoning, ReasoningLevels: wbReasoningLevels(reasoning, meta)}
+	billing := asStringMap(row["billing"])
+	if billing == nil {
+		billing = map[string]any{}
+	}
+	if _, ok := billing["credits"]; !ok {
+		if credits := strField(row, "credits"); credits != "" {
+			billing["credits"] = credits
+		}
+	}
+	if tags, ok := row["tags"].([]any); ok {
+		for _, t := range tags {
+			if tag, ok := t.(string); ok && strings.HasPrefix(strings.ToLower(tag), "badge:") {
+				label := strings.SplitN(strings.TrimPrefix(tag, "badge:"), ":", 2)[0]
+				if label != "" {
+					billing["badges"] = append(asStringSlice(billing["badges"]), label)
+				}
+			}
+		}
+	}
+	meta.Billing = registry.ParsePriceTag(billing)
+	m := registry.Model{Provider: provider, ID: id, Format: registry.FormatOpenAI, BaseURL: baseURL, ContextWindow: ctxW, MaxTokens: int(outputTok), Input: input, Reasoning: reasoning, ReasoningLevels: wbReasoningLevels(reasoning, meta), Price: meta.Billing}
 	return m, meta, true
 }
 
@@ -499,4 +548,149 @@ func (p *workBuddyProvider) fetchCatalogWithRefresh(ctx context.Context, cred *w
 		return nil, nil, rerr
 	}
 	return p.fetchCatalog(ctx, refreshed)
+}
+
+// wbPromotion 对应上游 /v3/config 的 modelPromotions 条目（仅处理
+// enabled=true、displayMode=replace 的时间盒折扣，避免猜测展示规则）。
+type wbPromotion struct {
+	start    int64
+	end      int64
+	factor   float64
+	label    string
+	priority float64
+}
+
+func parseWbPromotions(raw any, modelID string) []wbPromotion {
+	arr, ok := raw.([]any)
+	if !ok {
+		return nil
+	}
+	var out []wbPromotion
+	for _, item := range arr {
+		row := asStringMap(item)
+		if row == nil || row["enabled"] != true {
+			continue
+		}
+		ids, ok := row["modelIds"].([]any)
+		if !ok {
+			continue
+		}
+		found := false
+		for _, id := range ids {
+			if s, ok := id.(string); ok && s == modelID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			continue
+		}
+		sched := asStringMap(row["schedule"])
+		discount := asStringMap(row["discount"])
+		badge := asStringMap(row["badge"])
+		if sched == nil || discount == nil || badge == nil || discount["displayMode"] != "replace" {
+			continue
+		}
+		start, err1 := time.Parse(time.RFC3339, strField(sched, "validFrom"))
+		end, err2 := time.Parse(time.RFC3339, strField(sched, "validUntil"))
+		factor, ok := numField(discount, "factor")
+		if err1 != nil || err2 != nil || !end.After(start) || !ok || factor < 0 {
+			continue
+		}
+		priority, _ := numField(row, "priority")
+		out = append(out, wbPromotion{
+			start: start.UnixMilli(), end: end.UnixMilli(), factor: factor,
+			label: strField(badge, "label"), priority: priority,
+		})
+	}
+	return out
+}
+
+func applyWbPromotions(rows []map[string]any, rawPromotions any, now time.Time) {
+	if len(rows) == 0 {
+		return
+	}
+	ms := now.UnixMilli()
+	for _, row := range rows {
+		promos := parseWbPromotions(rawPromotions, strField(row, "id"))
+		if len(promos) == 0 {
+			continue
+		}
+		var best *wbPromotion
+		for i := range promos {
+			p := &promos[i]
+			if ms < p.start || ms >= p.end {
+				continue
+			}
+			if best == nil || p.priority > best.priority {
+				best = p
+			}
+		}
+		if best == nil {
+			continue
+		}
+		billing := asStringMap(row["billing"])
+		if billing == nil {
+			billing = map[string]any{}
+		} else {
+			billing = cloneStringMap(billing)
+		}
+		// credits 可能带单位后缀（如 "x0.29 credits"），先归一出裸倍率再乘折扣。
+		baseRate := 0.0
+		known := false
+		for _, candidate := range []any{billing["credits"], row["credits"]} {
+			switch v := candidate.(type) {
+			case string:
+				if s := strings.TrimSpace(strings.ToLower(v)); s != "" && s != "credits" && s != "credit" {
+					if s = strings.TrimSpace(strings.TrimSuffix(s, "credits")); strings.HasPrefix(s, "x") {
+						if f, err := strconv.ParseFloat(strings.TrimSpace(s[1:]), 64); err == nil {
+							baseRate, known = f, true
+						}
+					}
+				}
+			case float64:
+				baseRate, known = v, true
+			}
+			if known {
+				break
+			}
+		}
+		if best.factor != 0 && !known {
+			continue
+		}
+		value := best.factor
+		if best.factor != 0 {
+			value = baseRate * best.factor
+		}
+		rate := "x" + strconv.FormatFloat(value, 'f', 2, 64)
+		billing["credits"] = rate
+		billing["free"] = value == 0
+		var badges []any
+		if existing, ok := billing["badges"].([]any); ok {
+			badges = append(badges, existing...)
+		}
+		if best.label != "" {
+			badges = append(badges, best.label)
+		}
+		if len(badges) > 0 {
+			billing["badges"] = badges
+		}
+		row["billing"] = billing
+	}
+}
+
+func cloneStringMap(src map[string]any) map[string]any {
+	dst := make(map[string]any, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+func asStringSlice(raw any) []any {
+	arr, _ := raw.([]any)
+	if arr == nil {
+		return []any{}
+	}
+	return append([]any(nil), arr...)
 }

@@ -147,6 +147,7 @@ export namespace desktopapp {
 	    hint: string;
 	    modelCount: number;
 	    configPath?: string;
+	    autoSyncEnabled: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new HarnessExportView(source);
@@ -163,11 +164,13 @@ export namespace desktopapp {
 	        this.hint = source["hint"];
 	        this.modelCount = source["modelCount"];
 	        this.configPath = source["configPath"];
+	        this.autoSyncEnabled = source["autoSyncEnabled"];
 	    }
 	}
 	export class ModelView {
 	    id: string;
 	    publicId: string;
+	    displayName?: string;
 	    contextWindow: number;
 	    maxTokens: number;
 	    input: string[];
@@ -183,6 +186,7 @@ export namespace desktopapp {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
 	        this.publicId = source["publicId"];
+	        this.displayName = source["displayName"];
 	        this.contextWindow = source["contextWindow"];
 	        this.maxTokens = source["maxTokens"];
 	        this.input = source["input"];

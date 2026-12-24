@@ -844,6 +844,10 @@ func (p *workBuddyProvider) catalogHeaders(cred *wbCredential, ua string) map[st
 	h["User-Agent"] = ua
 	h["Authorization"] = "Bearer " + cred.AccessToken
 	if cred.usesCnGateway() {
+		h["X-Product"] = "SaaS"
+		for k, v := range p.identityHeaders(cred) {
+			h[k] = v
+		}
 		h["X-IDE-Type"] = "WorkBuddy"
 		h["X-IDE-Name"] = "WorkBuddy"
 		h["X-IDE-Version"] = wbCNAppVersion

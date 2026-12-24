@@ -31,6 +31,7 @@ export const ui = $state({
   endpointEditingName: null,
   endpointError: '',
   endpointDialogOpen: false,
+  dialog: null,
   endpointForm: {
     name: '', baseUrl: '', protocols: ['openai'], protocolUrls: {},
     modelsUrl: '', quotaUrl: '', quotaFormat: '', apiKey: ''
@@ -50,8 +51,52 @@ export async function refresh() {
   }
 }
 
+export function errorText(e) {
+  if (e == null) return '未知错误';
+  if (typeof e === 'string') return e;
+  if (typeof e === 'object' && e.message) return String(e.message);
+  try { return JSON.stringify(e); } catch { return String(e); }
+}
+
+export function showDialog(opts = {}) {
+  if (ui.dialog?.resolve) ui.dialog.resolve(false);
+  return new Promise((resolve) => {
+    ui.dialog = {
+      kind: opts.kind || 'info',
+      title: opts.title || '提示',
+      message: opts.message || '',
+      detail: opts.detail || '',
+      confirmLabel: opts.confirmLabel || '确定',
+      cancelLabel: opts.cancelLabel || '取消',
+      hint: opts.hint || '',
+      resolve
+    };
+  });
+}
+
+export function closeDialog(value = false) {
+  const dialog = ui.dialog;
+  ui.dialog = null;
+  if (dialog?.resolve) dialog.resolve(value);
+}
+
+export function showError(title, err) {
+  return showDialog({ kind: 'error', title, message: errorText(err) });
+}
+
+export function confirmDialog(message, opts = {}) {
+  return showDialog({
+    kind: 'confirm',
+    title: opts.title || '请确认',
+    message,
+    hint: opts.hint || '',
+    confirmLabel: opts.confirmLabel || '确定',
+    cancelLabel: opts.cancelLabel || '取消'
+  }).then(Boolean);
+}
+
 export async function call(fn) {
-  try { await fn(); } catch (e) { alert('操作失败: ' + e); }
+  try { await fn(); } catch (e) { await showError('操作失败', e); }
   await refresh();
 }
 
@@ -84,7 +129,7 @@ export function providerSearchMatches(p) {
   if (!q) return all;
   const parts = q.toLowerCase().split(/\s+/).filter(Boolean);
   return all.filter((m) => {
-    const hay = (p.name + ' ' + (m.publicId || '') + ' ' + (m.id || '')).toLowerCase();
+    const hay = (p.name + ' ' + (m.publicId || '') + ' ' + (m.displayName || '') + ' ' + (m.id || '')).toLowerCase();
     return parts.every((part) => hay.includes(part));
   });
 }
@@ -104,7 +149,7 @@ export function firstEnabledModel(st) {
   if (!st) return '';
   for (const p of (st.providers || [])) {
     for (const m of (p.models || [])) {
-      if (m.enabled) return m.publicId || (p.name + '/' + m.id);
+      if (m.enabled) return m.displayName || m.publicId || (p.name + '/' + m.id);
     }
   }
   return '';
@@ -144,7 +189,7 @@ function tomlBasicStringLocal(s) {
 
 export async function copyText(text, key) {
   try { await api().CopyText(text); }
-  catch { try { await navigator.clipboard.writeText(text); } catch { alert(text); return; } }
+  catch { try { await navigator.clipboard.writeText(text); } catch { await showError('复制失败', text); return; } }
   if (!key) return;
   ui.copied[key] = true;
   setTimeout(() => { delete ui.copied[key]; }, 1200);

@@ -14,15 +14,16 @@ import (
 
 // HarnessExportView 描述一个可导出的 harness 及其当前导出参数。
 type HarnessExportView struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Format      string `json:"format"`
-	FileName    string `json:"fileName"`
-	DefaultPath string `json:"defaultPath"`
-	Hint        string `json:"hint"`
-	ModelCount  int    `json:"modelCount"`
-	ConfigPath  string `json:"configPath,omitempty"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Description     string `json:"description"`
+	Format          string `json:"format"`
+	FileName        string `json:"fileName"`
+	DefaultPath     string `json:"defaultPath"`
+	Hint            string `json:"hint"`
+	ModelCount      int    `json:"modelCount"`
+	ConfigPath      string `json:"configPath,omitempty"`
+	AutoSyncEnabled bool   `json:"autoSyncEnabled"`
 }
 
 // HarnessExportResult 是某次导出文件的结果。
@@ -62,6 +63,7 @@ func (a *App) harnessExportViewsLocked() []HarnessExportView {
 			ID: ex.id, Name: ex.name, Description: ex.description,
 			Format: ex.format, FileName: ex.fileName,
 			DefaultPath: ex.defaultPath(a), Hint: ex.hint, ModelCount: modelCount,
+			AutoSyncEnabled: a.autoSyncHarnesses()[ex.id],
 		}
 		if ex.view != nil {
 			ex.view(a, &view)

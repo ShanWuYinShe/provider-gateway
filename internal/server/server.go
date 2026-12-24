@@ -119,7 +119,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("anthropic-version") != "" {
 		data := make([]any, 0, len(models))
 		for _, m := range models {
-			data = append(data, map[string]any{"id": m.PublicID(), "type": "model", "display_name": m.PublicID(), "created_at": "2024-01-01T00:00:00Z"})
+			data = append(data, map[string]any{"id": m.PublicID(), "type": "model", "display_name": m.DisplayName(), "created_at": "2024-01-01T00:00:00Z"})
 		}
 		out := map[string]any{"data": data, "has_more": false}
 		if len(models) > 0 {
@@ -138,6 +138,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 
 // modelObject 是 OpenAI 兼容 /v1/models 的模型条目；supported_reasoning_levels
 // 列出该模型可声明的思考等级（不含 off；无思考能力时为 []）。
+// id 保持稳定用于路由，display_name 带费率后缀供 harness 展示。
 func modelObject(m *registry.Model) map[string]any {
 	levels := m.ReasoningLevels
 	if levels == nil {
@@ -145,6 +146,7 @@ func modelObject(m *registry.Model) map[string]any {
 	}
 	return map[string]any{
 		"id":                         m.PublicID(),
+		"display_name":               m.DisplayName(),
 		"object":                     "model",
 		"created":                    1700000000,
 		"owned_by":                   m.Provider,
@@ -161,7 +163,7 @@ func (s *Server) handleModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Header.Get("anthropic-version") != "" {
-		writeJSON(w, 200, map[string]any{"id": m.PublicID(), "type": "model", "display_name": m.PublicID(), "created_at": "2024-01-01T00:00:00Z"})
+		writeJSON(w, 200, map[string]any{"id": m.PublicID(), "type": "model", "display_name": m.DisplayName(), "created_at": "2024-01-01T00:00:00Z"})
 		return
 	}
 	writeJSON(w, 200, modelObject(m))
