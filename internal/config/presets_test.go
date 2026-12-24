@@ -81,6 +81,9 @@ func TestPresetProviderConfigForAllBuiltins(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
+		if BuiltinPresets[name].Type == "custom" && pc.ModelsURL == "" {
+			t.Fatalf("custom preset %s missing ModelsURL", name)
+		}
 		cfg := &Config{Listen: "127.0.0.1:11435", Providers: map[string]ProviderConfig{name: pc}}
 		if err := cfg.Validate(); err != nil {
 			t.Fatalf("preset %s invalid: %v", name, err)
