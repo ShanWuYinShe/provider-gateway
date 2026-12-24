@@ -126,6 +126,12 @@ func (p *workBuddyProvider) models() []registry.Model {
 	return append([]registry.Model(nil), p.catalog...)
 }
 
+func (p *workBuddyProvider) setModelsForTest(models []registry.Model) {
+	p.catalogMu.Lock()
+	defer p.catalogMu.Unlock()
+	p.catalog = models
+}
+
 func (p *workBuddyProvider) metaFor(modelID string) wbModelMeta {
 	p.catalogMu.RLock()
 	defer p.catalogMu.RUnlock()

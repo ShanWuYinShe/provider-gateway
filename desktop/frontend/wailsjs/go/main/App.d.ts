@@ -40,6 +40,8 @@ export function SetHarnessAutoSync(arg1:string,arg2:boolean):Promise<void>;
 
 export function SetListen(arg1:string):Promise<void>;
 
+export function SetModelDisplayName(arg1:string,arg2:string):Promise<void>;
+
 export function SetModelEnabled(arg1:string,arg2:string,arg3:boolean):Promise<void>;
 
 export function SetProviderAPIKey(arg1:string,arg2:string):Promise<void>;

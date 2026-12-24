@@ -31,6 +31,10 @@ export const ui = $state({
   endpointEditingName: null,
   endpointError: '',
   endpointDialogOpen: false,
+  aliasDialogOpen: false,
+  aliasEditing: null,
+  aliasValue: '',
+  aliasError: '',
   dialog: null,
   endpointForm: {
     name: '', baseUrl: '', protocols: ['openai'], protocolUrls: {},

@@ -71,6 +71,15 @@ func (rt *Runtime) LiveModels() []registry.Model {
 	return FilterModels(rt.AllModels(), enabled)
 }
 
+// SetModelsForTest 仅用于测试替换某渠道的实时模型目录。
+func (rt *Runtime) SetModelsForTest(models []registry.Model) {
+	if rt.wb != nil {
+		rt.wb.setModelsForTest(models)
+	} else if rt.gen != nil {
+		rt.gen.setModelsForTest(models)
+	}
+}
+
 // CheckCredential 返回 workbuddy 桌面登录态摘要（只读本地凭据，不打印 token）。
 func (rt *Runtime) CheckCredential() (string, error) {
 	if rt.wb == nil {

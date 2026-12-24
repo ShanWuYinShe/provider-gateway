@@ -92,6 +92,9 @@ type Config struct {
 	APIKey    string                    `json:"apiKey,omitempty"`
 	Providers map[string]ProviderConfig `json:"providers"`
 	Aliases   map[string]string         `json:"aliases,omitempty"`
+	// ModelDisplayNames 仅覆盖模型的展示名称（按 provider/model 索引），
+	// 不影响模型 id、路由、激活列表或费率后缀。
+	ModelDisplayNames map[string]string `json:"modelDisplayNames,omitempty"`
 	// Desktop 是桌面 App 的本地设置（与 provider 配置共用同一份文件）。
 	Desktop DesktopConfig `json:"desktop,omitempty"`
 }
@@ -389,6 +392,12 @@ func Load(path string) (*Config, error) {
 			}
 			for k, v := range overlay.Aliases {
 				cfg.Aliases[k] = v
+			}
+			if len(overlay.ModelDisplayNames) > 0 {
+				cfg.ModelDisplayNames = map[string]string{}
+				for k, v := range overlay.ModelDisplayNames {
+					cfg.ModelDisplayNames[k] = v
+				}
 			}
 			if len(overlay.Desktop.HarnessAutoSync) > 0 {
 				cfg.Desktop.HarnessAutoSync = map[string]bool{}

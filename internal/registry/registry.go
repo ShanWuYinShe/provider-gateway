@@ -34,6 +34,9 @@ type Model struct {
 	// Price 是可选的按量计费倍率标签（WorkBuddy 等按模型不同费率的渠道提供）。
 	// 仅作展示：上游请求仍使用原始 ID，配置中的激活列表也按原始 ID 匹配。
 	Price PriceTag
+	// DisplayAlias 是可选的自定义展示名称（不含费率后缀），仅影响展示名，
+	// 不影响 PublicID、路由、激活列表与直通请求。
+	DisplayAlias string
 }
 
 func (m *Model) PublicID() string { return m.Provider + "/" + m.ID }
@@ -137,7 +140,8 @@ func modelEqual(a, b Model) bool {
 		a.BaseURL == b.BaseURL && maps.Equal(a.AltBase, b.AltBase) &&
 		a.ContextWindow == b.ContextWindow && a.MaxTokens == b.MaxTokens &&
 		slices.Equal(a.Input, b.Input) && a.Reasoning == b.Reasoning &&
-		slices.Equal(a.ReasoningLevels, b.ReasoningLevels) && a.Price == b.Price
+		slices.Equal(a.ReasoningLevels, b.ReasoningLevels) && a.Price == b.Price &&
+		a.DisplayAlias == b.DisplayAlias
 }
 
 func (r *Registry) Models() []*Model {

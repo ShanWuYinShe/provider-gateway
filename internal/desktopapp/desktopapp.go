@@ -71,21 +71,23 @@ func New(cfgPath string) (*App, error) {
 	app.syncCodexCatalogLocked()
 	app.refreshQuotasLocked()
 	for _, rt := range runtimes {
-		rt.SetCatalogChangeHook(app.maybeSyncHarnessesLocked)
+		rt.SetCatalogChangeHook(app.onCodexCatalogChangeLocked)
 	}
 	return app, nil
 }
 
 type ModelView struct {
-	ID          string   `json:"id"`
-	PublicID    string   `json:"publicId"`
-	DisplayName string   `json:"displayName,omitempty"` // 带费率后缀的展示名（标识仍为 publicId）
-	Context     int      `json:"contextWindow"`
-	MaxTokens   int      `json:"maxTokens"`
-	Input       []string `json:"input"`
-	Reasoning   bool     `json:"reasoning"`
-	Enabled     bool     `json:"enabled"`
-	Formats     []string `json:"formats"` // 上游真实支持的协议集（直通徽标用）
+	ID           string   `json:"id"`
+	PublicID     string   `json:"publicId"`
+	DisplayName  string   `json:"displayName,omitempty"`  // 带费率后缀的展示名（标识仍为 publicId）
+	DisplayAlias string   `json:"displayAlias,omitempty"` // 用户自定义的展示别名（不含费率后缀）
+	Price        string   `json:"price,omitempty"`        // 费率标签，如 x0.69 / 免费
+	Context      int      `json:"contextWindow"`
+	MaxTokens    int      `json:"maxTokens"`
+	Input        []string `json:"input"`
+	Reasoning    bool     `json:"reasoning"`
+	Enabled      bool     `json:"enabled"`
+	Formats      []string `json:"formats"` // 上游真实支持的协议集（直通徽标用）
 }
 
 type ProviderView struct {
@@ -268,7 +270,7 @@ func (a *App) GetState() State {
 		for _, id := range pc.Models {
 			enabledSet[id] = true
 		}
-		for _, m := range rt.AllModels() {
+		for _, m := range a.modelsWithDisplayAliases(rt.AllModels()) {
 			st.TotalCount++
 			pub := m.PublicID()
 			formats := make([]string, 0, 3)
@@ -277,6 +279,7 @@ func (a *App) GetState() State {
 			}
 			mv := ModelView{
 				ID: m.ID, PublicID: pub, DisplayName: m.DisplayName(),
+				DisplayAlias: m.DisplayAlias, Price: m.Price.Display(),
 				Context: m.ContextWindow, MaxTokens: m.MaxTokens,
 				Input: m.Input, Reasoning: m.Reasoning, Enabled: allEnabled || enabledSet[m.ID],
 				Formats: formats,
@@ -316,7 +319,63 @@ func (a *App) syncProviderLocked(name string) {
 		return
 	}
 	rt.Cfg = a.cfg.Providers[name]
-	a.reg.ReplaceProvider(name, rt.LiveModels())
+	a.reg.ReplaceProvider(name, a.modelsWithDisplayAliases(rt.LiveModels()))
+	a.syncCodexCatalogLocked()
+}
+
+// modelsWithDisplayAliases 将用户的展示别名注入实时模型目录；
+// 别名只影响 DisplayName，不影响模型 id 与路由。
+func (a *App) modelsWithDisplayAliases(models []registry.Model) []registry.Model {
+	for i := range models {
+		models[i].DisplayAlias = strings.TrimSpace(a.cfg.ModelDisplayNames[models[i].PublicID()])
+	}
+	return models
+}
+
+func (a *App) refreshAllDisplayAliasesLocked() {
+	for name, rt := range a.runtimes {
+		rt.Cfg = a.cfg.Providers[name]
+		a.reg.ReplaceProvider(name, a.modelsWithDisplayAliases(rt.LiveModels()))
+	}
+	a.syncCodexCatalogLocked()
+	a.maybeSyncHarnessesLocked()
+}
+
+// SetModelDisplayName 设置或清除某个模型的展示别名（空字符串恢复默认名）。
+// 别名按 provider/model 保存，不改写模型 id、激活列表或费率后缀。
+func (a *App) SetModelDisplayName(publicID string, alias string) error {
+	publicID = strings.TrimSpace(publicID)
+	alias = strings.TrimSpace(alias)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	found := false
+	for _, rt := range a.runtimes {
+		for _, m := range rt.LiveModels() {
+			if m.PublicID() == publicID {
+				found = true
+				break
+			}
+		}
+		if found {
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("unknown model %q", publicID)
+	}
+	if alias != "" {
+		if a.cfg.ModelDisplayNames == nil {
+			a.cfg.ModelDisplayNames = map[string]string{}
+		}
+		a.cfg.ModelDisplayNames[publicID] = alias
+	} else {
+		delete(a.cfg.ModelDisplayNames, publicID)
+	}
+	if err := a.saveLocked(); err != nil {
+		return err
+	}
+	a.refreshAllDisplayAliasesLocked()
+	return nil
 }
 
 func (a *App) SetListen(addr string) error {
@@ -687,6 +746,14 @@ func (a *App) SetAllHarnessAutoSync(enabled bool) error {
 		return a.syncEnabledHarnessesLocked()
 	}
 	return nil
+}
+
+// onCodexCatalogChangeLocked 保持与原有目录变化钩子一致：后台目录刷新后
+// 只按自动同步开关更新导出文件，不改写注册表（避免与测试注入的临时目录冲突）。
+func (a *App) onCodexCatalogChangeLocked() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.maybeSyncHarnessesLocked()
 }
 
 // maybeSyncHarnessesLocked 按每个 harness 的自动同步开关更新导出文件；需持有 a.mu。

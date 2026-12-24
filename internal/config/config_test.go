@@ -218,3 +218,23 @@ func TestLoadCustomQuotaFormatValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadModelDisplayNames(t *testing.T) {
+	clearGatewayEnv(t)
+	path := writeConfig(t, `{
+		"modelDisplayNames": {
+			"workbuddy-ai/glm-5.3": "主力模型",
+			"workbuddy/hy4flash-free": "免费快闪"
+		}
+	}`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.ModelDisplayNames["workbuddy-ai/glm-5.3"]; got != "主力模型" {
+		t.Fatalf("modelDisplayNames lost: %v", cfg.ModelDisplayNames)
+	}
+	if got := cfg.Aliases["workbuddy-ai/glm-5.3"]; got != "" {
+		t.Fatalf("display name must not become routing alias: %v", cfg.Aliases)
+	}
+}

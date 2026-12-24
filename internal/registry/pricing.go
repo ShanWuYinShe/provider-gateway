@@ -86,7 +86,11 @@ func formatCreditMultiplier(v float64) string {
 // DisplayName 返回带费率后缀的展示名（如
 // "workbuddy-ai/glm-5.3 (x0.69)"、"workbuddy/hy4flash-free (免费)"），
 // 用于 /v1/models 的 display_name、Codex 的 display_name 与桌面 UI；
-// 模型 id / slug 保持稳定，不受费率影响。
+// 模型 id / slug 保持稳定，不受费率与展示别名影响。
 func (m Model) DisplayName() string {
-	return m.PublicID() + m.Price.Suffix()
+	base := m.PublicID()
+	if strings.TrimSpace(m.DisplayAlias) != "" {
+		base = strings.TrimSpace(m.DisplayAlias)
+	}
+	return base + m.Price.Suffix()
 }

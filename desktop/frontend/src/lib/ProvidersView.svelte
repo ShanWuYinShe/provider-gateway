@@ -129,6 +129,12 @@
   function copyModelName(p, m) {
     return m.displayName || m.publicId || (p.name + '/' + m.id);
   }
+  function openAliasDialog(p, m) {
+    ui.aliasEditing = { provider: p.name, publicId: m.publicId, id: m.id, price: m.price || '' };
+    ui.aliasValue = m.displayAlias || '';
+    ui.aliasError = '';
+    ui.aliasDialogOpen = true;
+  }
   function formatLabels(formats) {
     const labels = { openai: 'OpenAI', anthropic: 'Anthropic', responses: 'Responses' };
     return (formats || []).map((f) => labels[f] || f);
@@ -293,8 +299,12 @@
                 <input type="checkbox" class="row-check" checked={m.enabled} aria-label={'启用模型 ' + m.publicId}
                   onchange={(ev) => call(() => window.go.main.App.SetModelEnabled(p.name, m.id, ev.currentTarget.checked))} />
                 <div class="m-main">
-                  <div class="m-id" title={copyModelName(p, m)}><span class="m-model-name">{publicId(p, m)}</span></div>
+                  <div class="m-id" title={copyModelName(p, m)}>
+                    <span class="m-model-name">{publicId(p, m)}</span>
+                    {#if m.price}<span class="m-price" title="费率标签，随模型目录自动更新">{m.price}</span>{/if}
+                  </div>
                   <div class="m-meta">
+                    {#if m.displayAlias}<span class="chip chip-code" title={'实际模型 ID: ' + m.publicId}>ID {m.publicId}</span>{/if}
                     <span class="meta-item">上下文 <b>{fmtCtx(m.contextWindow)}</b></span>
                     <span class="meta-item">最大输出 <b>{fmtCtx(m.maxTokens)}</b></span>
                     {#if (m.input || []).includes('image')}<span class="chip">图片输入</span>{/if}
@@ -305,6 +315,7 @@
                   </div>
                 </div>
                 <div class="m-actions">
+                  <button class="btn btn-small btn-ghost" aria-label={'设置模型别名 ' + m.publicId} title="设置展示别名" onclick={() => openAliasDialog(p, m)}><Icon name="edit" size={13} />别名</button>
                   <button class="btn btn-small btn-ghost" aria-label={'复制模型名 ' + copyModelName(p, m)} title="复制模型名" onclick={(ev) => copyText(copyModelName(p, m), 'model:' + p.name + ':' + m.id)}><Icon name="copy" size={13} />{ui.copied['model:' + p.name + ':' + m.id] ? '已复制' : '复制'}</button>
                 </div>
               </div>
