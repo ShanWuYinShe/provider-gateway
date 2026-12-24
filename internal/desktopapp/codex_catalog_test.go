@@ -572,3 +572,29 @@ func TestCodexCatalogIncludesPriceInDisplayName(t *testing.T) {
 		t.Fatalf("free catalog model = %+v", bySlug)
 	}
 }
+
+func TestCodexCatalogUsesDisplayAliasInDisplayName(t *testing.T) {
+	models := []*registry.Model{
+		{Provider: "deepseek", ID: "deepseek-flash", Format: registry.FormatOpenAI,
+			Price:        registry.ParsePriceTag(map[string]any{"credits": "x0.03", "free": false}),
+			DisplayAlias: "主力快闪"},
+	}
+	doc := buildCodexCatalog(models, nil)
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Models []codexTestModel `json:"models"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Models) != 1 {
+		t.Fatalf("models = %+v", parsed.Models)
+	}
+	got := parsed.Models[0]
+	if got.Slug != "deepseek/deepseek-flash" || got.DisplayName != "主力快闪 (x0.03)" {
+		t.Fatalf("catalog entry = %+v", got)
+	}
+}

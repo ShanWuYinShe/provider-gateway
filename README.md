@@ -112,7 +112,7 @@ curl -H 'Authorization: Bearer <网关key>' 'http://127.0.0.1:11435/v1/quota?pro
 
 WorkBuddy 等按模型不同费率的渠道会从上游目录读取 `billing.credits` 倍率，并把费率附在对外展示的模型名后，例如 `workbuddy/glm-5.3 (x0.69)`、`workbuddy-ai/hy4.1-flash (免费)`（未知费率不追加后缀）。`/v1/models`（OpenAI 与 Anthropic 形）的 `display_name`、Codex 模型目录的 `display_name` 与桌面版模型行都会显示带后缀的名字，桌面版复制按钮复制这个名字；Codex 目录的 `slug` 与 `/v1/models` 的 `id` 保持原始 `provider/model`，请求路由与 `providers.<name>.models` 激活列表仍使用裸 ID。
 
-桌面版模型行的「别名」按钮可单独修改展示名称（清空即恢复默认）；配置保存在 `modelDisplayNames`（按 `provider/model` 索引）。别名只替换展示名的基础部分，费率后缀仍自动附加，模型 ID、路由、激活列表与 Harness 导出文件的 `slug` / `id` 均不变。
+桌面版模型行的「别名」按钮可单独修改展示名称（清空即恢复默认，未启用模型也可编辑）；配置保存在 `modelDisplayNames`（按 `provider/model` 索引）。别名只替换展示名的基础部分，费率后缀仍自动附加，模型 ID、路由与激活列表不变；Codex 目录的 `display_name`、DSH 导出的 `name`、桌面版模型行与调用监控的最近请求模型列都会显示别名，Harness 导出文件的 `slug` / `id` 仍保持原始 `provider/model`。
 
 ## 快速开始
 

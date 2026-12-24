@@ -68,7 +68,8 @@ func New(cfgPath string) (*App, error) {
 		catalogErrs: map[string]string{}, quotas: map[string]QuotaView{},
 		monitor: monitor.New(monitor.DefaultRecentLimit),
 	}
-	app.syncCodexCatalogLocked()
+	// 初始化时把持久化的展示别名注入注册表，保证导出与目录同步立即使用别名。
+	app.refreshAllDisplayAliasesLocked()
 	app.refreshQuotasLocked()
 	for _, rt := range runtimes {
 		rt.SetCatalogChangeHook(app.onCodexCatalogChangeLocked)

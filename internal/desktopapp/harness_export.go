@@ -89,6 +89,8 @@ func (a *App) ExportHarness(id, targetPath string) (HarnessExportResult, error) 
 	if chosen == nil {
 		return HarnessExportResult{}, fmt.Errorf("未知的 Harness 导出器 %q", id)
 	}
+	// 导出前按当前配置重新注入展示别名，避免后台目录刷新覆盖注册表展示名。
+	a.refreshAllDisplayAliasesLocked()
 	models := a.reg.Models()
 	if len(models) == 0 {
 		return HarnessExportResult{}, fmt.Errorf("没有已启用的模型可导出")
@@ -292,7 +294,7 @@ func renderDSHExport(models []*registry.Model, cfg *config.Config) ([]byte, erro
 	b.WriteString("        models:\n")
 	for _, m := range ordered {
 		b.WriteString("          - id: " + yamlString(m.PublicID()) + "\n")
-		b.WriteString("            name: " + yamlString(m.PublicID()) + "\n")
+		b.WriteString("            name: " + yamlString(m.DisplayName()) + "\n")
 		if m.ContextWindow > 0 {
 			b.WriteString("            contextWindow: " + strconv.Itoa(m.ContextWindow) + "\n")
 		}

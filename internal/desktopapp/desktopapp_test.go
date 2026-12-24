@@ -601,6 +601,58 @@ func TestModelDisplayNameAliasKeepsIDRoutingAndPrice(t *testing.T) {
 	}
 }
 
+// 重启应用后，持久化别名应在初始化阶段就注入注册表与导出文件，
+// 不必等用户再次编辑别名。
+func TestModelDisplayNameRestoredOnNew(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PROVIDER_GATEWAY_HOME", filepath.Join(dir, "state"))
+	t.Setenv("CODEX_HOME", t.TempDir())
+	cfgPath := filepath.Join(dir, "config.json")
+	doc := map[string]any{
+		"listen": "127.0.0.1:11437",
+		"providers": map[string]any{
+			"deepseek":     map[string]any{"enabled": true, "models": []string{"deepseek-flash"}},
+			"workbuddy":    map[string]any{"enabled": false},
+			"opencode-go":  map[string]any{"enabled": false},
+			"workbuddy-ai": map[string]any{"enabled": false},
+		},
+		"modelDisplayNames": map[string]string{"deepseek/deepseek-flash": "deepseek/v4-flash"},
+	}
+	data, _ := json.Marshal(doc)
+	if err := os.WriteFile(cfgPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app, err := New(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.runtimes["deepseek"].SetModelsForTest([]registry.Model{{
+		Provider: "deepseek", ID: "deepseek-flash", Format: registry.FormatOpenAI,
+		Price: registry.ParsePriceTag(map[string]any{"credits": "x0.03", "free": false}),
+	}})
+	app.syncProviderLocked("deepseek")
+	st := app.GetState()
+	ds := findProvider(t, st, "deepseek")
+	if len(ds.Models) != 1 || ds.Models[0].DisplayName != "deepseek/v4-flash (x0.03)" {
+		t.Fatalf("restored display name = %+v", ds.Models)
+	}
+	catalog, err := renderCodexCatalog(app.reg.Models(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(catalog), `"display_name": "deepseek/v4-flash (x0.03)"`) {
+		t.Fatalf("codex catalog missing alias: %s", catalog)
+	}
+	dsh, err := renderDSHExport(app.reg.Models(), app.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(dsh), `name: "deepseek/v4-flash (x0.03)"`) ||
+		!strings.Contains(string(dsh), `id: "deepseek/deepseek-flash"`) {
+		t.Fatalf("dsh export missing alias: %s", dsh)
+	}
+}
+
 // 展示别名应允许设置在当前未勾选/停用渠道的模型上：
 // GUI 编辑的是 GetState 展示的完整目录，而非 LiveModels 的激活子集。
 func TestModelDisplayNameAllowsDisabledModel(t *testing.T) {
