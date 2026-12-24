@@ -1,5 +1,5 @@
 <script>
-  import { ui, displayModelName } from './store.svelte.js';
+  import { ui, displayModelName, showDialog } from './store.svelte.js';
   import { providerTypeLabel } from './utils.js';
 
   const empty = { recentLimit: 100, totalRequests: 0, providers: [], clients: [], recent: [] };
@@ -112,7 +112,7 @@
       </div>
     </div>
     <div class="monitor-table-wrap">
-      <table class="monitor-table">
+      <table class="monitor-table monitor-provider-table">
         <thead>
           <tr>
             <th>Provider</th>
@@ -217,7 +217,6 @@
               <th>时间</th>
               <th>模型</th>
               <th>客户端</th>
-              <th>协议</th>
               <th class="num">状态</th>
               <th class="num">耗时</th>
               <th class="num">输入 / 输出</th>
@@ -231,15 +230,18 @@
                 <td class="mono">{fmtAt(r.startedAt)}</td>
                 <td>
                   <div class="monitor-primary" title={r.model || ''}><span class="mono">{displayModelName(ui.state, r.provider, r.model)}</span></div>
-                  <div class="monitor-secondary">{r.stream ? '流式' : '非流式'}</div>
+                  <div class="monitor-secondary">{protocolLabel(r.protocol)} · {r.stream ? '流式' : '非流式'}</div>
                 </td>
                 <td>{r.client}</td>
-                <td>{protocolLabel(r.protocol)}</td>
                 <td class="num"><span class="monitor-status {r.status >= 400 ? 'is-error' : ''}">{r.status}</span></td>
                 <td class="num">{fmtDuration(r.durationMs)}</td>
                 <td class="num">{fmtCompact(r.inputTokens)} / {fmtCompact(r.outputTokens)}</td>
                 <td class="num">{fmtCacheRate(r.cacheHitRate)}</td>
-                <td class="monitor-error" title={r.error || ''}>{r.error || '—'}</td>
+                <td class="monitor-error">
+                  {#if r.error}
+                    <button type="button" class="monitor-error-btn" title={r.error} onclick={() => showDialog({ kind: 'error', title: '请求失败详情（HTTP ' + r.status + '）', message: r.error, detail: '模型：' + displayModelName(ui.state, r.provider, r.model) + '\n客户端：' + r.client + '\n时间：' + fmtAt(r.startedAt) })}>{r.error}</button>
+                  {:else}—{/if}
+                </td>
               </tr>
             {/each}
           </tbody>

@@ -6,7 +6,7 @@
 - **OpenCode Go**（`OPENCODE_GO_API_KEY`，回退 `OPENCODE_API_KEY`）：31 个文本模型，按各模型原生 wire（Anthropic / OpenAI Chat / OpenAI Responses）直连；`gemini-4-argon` 走网关 OpenAI 入口（官方文档说明网关自带协议转换）。
 - **WorkBuddy 国内版 / 国际版**（`workbuddy` / `workbuddy-ai`）：复用本机 WorkBuddy 桌面 App 的登录态，自动读取桌面凭据、解密 `$wbEncrypted` 信封、刷新 token、拉取模型目录，聊天走官方 OpenAI 形 `/v2/chat/completions` 并补齐渠道校验头。
 - **内置 Provider 预设**（`openai` / `openrouter` / `anthropic` / `gemini`）：协议、目录、额度接口与 `quotaFormat` 均内置于程序代码，开启即生效，无需手写自定义端点；
-- **自定义 API 端点**（`custom`）：有公开 API 的其它 provider 可在桌面版用「＋ 添加自定义端点」接入；声明 OpenAI Chat / Anthropic Messages / OpenAI Responses 中支持的协议、各协议 base URL、模型列表 URL 与额度 URL，并可用 `quotaFormat` 自定义任意额度 JSON 的字段路径解析。
+- **自定义 API 端点**（`custom`）：有公开 API 的其它 provider 可在桌面版用「添加渠道」→「自定义 API 端点」接入；声明 OpenAI Chat / Anthropic Messages / OpenAI Responses 中支持的协议、各协议 base URL、模型列表 URL 与额度 URL，并可用 `quotaFormat` 自定义任意额度 JSON 的字段路径解析。
 
 命令行核心纯 Go 标准库实现，零第三方依赖；桌面版（`desktop/`，独立 `go.mod`）额外依赖 Wails v2。
 
@@ -110,9 +110,9 @@ curl -H 'Authorization: Bearer <网关key>' 'http://127.0.0.1:11435/v1/quota?pro
 
 裸模型名（如 `deepseek-flash`）在无歧义时也能解析；歧义时报错并列出候选全名。配置里的 `aliases` 可加自定义别名。
 
-WorkBuddy 等按模型不同费率的渠道会从上游目录读取 `billing.credits` 倍率，并把费率附在对外展示的模型名后，例如 `workbuddy/glm-5.3 (x0.69)`、`workbuddy-ai/hy4.1-flash (免费)`（未知费率不追加后缀）。`/v1/models`（OpenAI 与 Anthropic 形）的 `display_name`、Codex 模型目录的 `display_name` 与桌面版模型行都会显示带后缀的名字，桌面版复制按钮复制这个名字；Codex 目录的 `slug` 与 `/v1/models` 的 `id` 保持原始 `provider/model`，请求路由与 `providers.<name>.models` 激活列表仍使用裸 ID。
+WorkBuddy 等按模型不同费率的渠道会从上游目录读取 `billing.credits` 倍率，并把费率附在对外展示的模型名后，例如 `workbuddy/glm-5.3 (x0.69)`、`workbuddy-ai/hy4.1-flash (免费)`（未知费率不追加后缀）。`/v1/models`（OpenAI 与 Anthropic 形）的 `display_name` 与 Codex 模型目录的 `display_name` 会显示带后缀的名字；桌面版模型行把费率作为独立标签展示，「复制 ID」按钮复制可路由的 `provider/model`；Codex 目录的 `slug` 与 `/v1/models` 的 `id` 保持原始 `provider/model`，请求路由与 `providers.<name>.models` 激活列表仍使用裸 ID。
 
-桌面版模型行的「别名」按钮可单独修改展示名称（清空即恢复默认，未启用模型也可编辑）；配置保存在 `modelDisplayNames`（按 `provider/model` 索引）。别名只替换展示名的基础部分，费率后缀仍自动附加，模型 ID、路由与激活列表不变；Codex 目录的 `display_name`、DSH 导出的 `name`、桌面版模型行与调用监控的最近请求模型列都会显示别名，Harness 导出文件的 `slug` / `id` 仍保持原始 `provider/model`。
+桌面版模型行的「别名」按钮可单独修改展示名称（清空即恢复默认，未启用模型也可编辑）；配置保存在 `modelDisplayNames`（按 `provider/model` 索引）。别名只替换展示名的基础部分，费率后缀仍自动附加，模型 ID、路由与激活列表不变；Codex 目录的 `display_name`、DSH 导出的 `name`、桌面版模型行（模型 ID 下方）与调用监控的最近请求模型列都会显示别名，Harness 导出文件的 `slug` / `id` 仍保持原始 `provider/model`。
 
 ## 快速开始
 
@@ -218,7 +218,7 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 
 ### 自定义 API 端点（`type: custom`）
 
-桌面版左侧渠道栏的「添加自定义端点」按钮即可添加（也可直接写配置）。支持从公开 API 接入其它 provider：
+桌面版左侧渠道栏的「添加渠道」→「自定义 API 端点」即可添加（也可直接写配置）；同弹窗内也可一键添加尚未添加的内置预设渠道。各协议独立地址、模型/额度 URL 与额度解析 JSON 收在「高级设置」折叠区。支持从公开 API 接入其它 provider：
 
 ```json
 "acme": {
@@ -399,7 +399,7 @@ Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原
 
 ## 桌面版（Wails）
 
-`desktop/` 下是 Wails v2 桌面应用（与命令行版共用同一套核心：配置、注册表、三家适配、翻译与 HTTP 服务）。左侧栏是渠道导航、额度总览、Harness 导出入口与网关设置：每个渠道显示启用状态与「已启用/总数」计数，底部有醒目的「添加自定义端点」入口，网关监听地址、网关密钥与启停按钮也在此处或顶部状态栏；右侧是渠道卡片、模型工作区与专门的 Harness 导出页：模型工具栏提供独立搜索（空格分词 AND 匹配）与「只显示已启用」筛选开关，可逐个勾选模型，也可对搜索匹配结果「启用筛选结果」或「只启用筛选结果」，渠道卡片支持整渠道启停、编辑/删除自定义端点、修改上游密钥（已配置的密钥默认以圆点掩码显示，可通过眼睛按钮切换查看真实内容，并标明是否来自环境变量）、刷新 WorkBuddy 目录并检查桌面登录态；每个模型行可一键复制模型名（填到 harness 的 model 配置即可，顶部显示并支持复制统一 API URL）；Harness 导出页按启用模型生成 Codex 模型目录 `provider-gateway-models.json` 与 DSH YAML 补丁。所有改动自动写入配置文件（默认 `~/.provider-gateway/config.json`，与命令行版 `-config` 可指同一文件）。
+`desktop/` 下是 Wails v2 桌面应用（与命令行版共用同一套核心：配置、注册表、三家适配、翻译与 HTTP 服务）。左侧栏固定显示工作区入口与网关设置，渠道列表独立滚动：每个渠道显示启用状态与「已启用/总数」计数，底部有醒目的「添加渠道」入口（内置预设一键添加 + 自定义端点），网关监听地址、网关密钥与启停按钮也在此处或顶部状态栏；右侧是渠道卡片、模型工作区与专门的 Harness 导出页：模型工具栏提供独立搜索（空格分词 AND 匹配）与「只显示已启用」筛选开关，可逐个勾选模型，也可对搜索匹配结果「启用筛选结果」或「只启用筛选结果」，渠道卡片支持整渠道启停、编辑/删除自定义端点、修改上游密钥（WorkBuddy 渠道使用桌面登录态，只显示「检查登录状态」而不显示通用 API Key 输入框；其余渠道密钥默认掩码显示并可切换查看）、刷新模型目录并检查 WorkBuddy 登录态；每个模型行显示可路由模型 ID 与独立费率标签，「复制 ID」一键复制 `provider/model`（顶部显示并支持复制统一 API URL）；Harness 导出页按启用模型生成 Codex 模型目录 `provider-gateway-models.json` 与 DSH YAML 补丁。所有改动自动写入配置文件（默认 `~/.provider-gateway/config.json`，与命令行版 `-config` 可指同一文件）。
 
 「额度总览」页以紧凑卡片集中展示每个 provider 的剩余额度（WorkBuddy 显示剩余 credits、DeepSeek 显示剩余金额、OpenCode Go 显示日/周/月余额，均由额度 JSON 的 `quotaFormat` 统一配置），自动刷新并支持手动「刷新额度」；未设置密钥显示「未设置密钥」，未配置额度接口显示「不支持」，不伪造数据。渠道卡片顶部也显示额度状态徽标。
 
