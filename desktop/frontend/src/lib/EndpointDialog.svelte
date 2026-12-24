@@ -3,7 +3,6 @@
   import Icon from './Icon.svelte';
 
   let dialogEl;
-  let formEl;
 
   $effect(() => {
     if (!dialogEl) return;
@@ -46,8 +45,7 @@
     };
     if (!ui.endpointEditingName) input.apiKey = f.apiKey.trim();
     ui.endpointError = '';
-    const btn = formEl.querySelector('#btnEndpointSave');
-    btn.disabled = true;
+    ui.busy.endpointSave = true;
     try {
       if (ui.endpointEditingName) await window.go.main.App.UpdateCustomEndpoint(ui.endpointEditingName, input);
       else await window.go.main.App.AddCustomEndpoint(f.name.trim(), input);
@@ -58,50 +56,50 @@
     } catch (e) {
       ui.endpointError = '保存失败: ' + (e?.message || e);
     } finally {
-      btn.disabled = false;
+      delete ui.busy.endpointSave;
     }
   }
 </script>
 
 <dialog id="endpointDialog" class="endpoint-dialog" bind:this={dialogEl} aria-labelledby="endpointDialogTitle" onclose={() => ui.endpointDialogOpen = false} onclick={(ev) => { if (ev.target === ev.currentTarget) ui.endpointDialogOpen = false; }} tabindex="-1">
-  <form id="endpointForm" bind:this={formEl} onsubmit={(ev) => { ev.preventDefault(); submit(); }}>
+  <form id="endpointForm" onsubmit={(ev) => { ev.preventDefault(); submit(); }}>
     <div class="dialog-head">
       <div>
         <h2 id="endpointDialogTitle">{ui.endpointEditingName ? '编辑自定义 API 端点' : '添加自定义 API 端点'}</h2>
-        <p class="dialog-hint">接入有公开 API 的其它 Provider。保存后从模型 URL 拉取模型；同协议直通，其它协议由网关翻译。</p>
+        <p class="dialog-hint">填写服务商提供的接口信息，保存后即可在网关中使用它的模型与余额。</p>
       </div>
       <button type="button" class="btn btn-small btn-ghost btn-icon" id="btnEndpointClose" aria-label="关闭对话框" onclick={() => ui.endpointDialogOpen = false}>
         <Icon name="x" size={16} />
       </button>
     </div>
     <div class="dialog-body">
-      <div id="epError" class="form-error" class:hidden={!ui.endpointError} role="alert">{ui.endpointError}</div>
+      <div id="epError" class={"form-error" + (!ui.endpointError ? " hidden" : "")} role="alert">{ui.endpointError}</div>
       <div class="form-grid">
         <label class="form-field"><span>渠道名称 *</span>
           <input id="epName" type="text" bind:value={ui.endpointForm.name} disabled={Boolean(ui.endpointEditingName)} spellcheck="false" autocomplete="off" placeholder="例如 acme" maxlength="64" />
-          <small>模型前缀：<code>名称/模型id</code>。仅小写字母、数字、点、下划线和连字符。</small>
+          <small>用于区分渠道，仅限小写字母、数字、点、下划线和连字符。</small>
         </label>
-        <label class="form-field" id="epKeyRow" class:hidden={Boolean(ui.endpointEditingName)}><span>API 密钥（可选）</span>
+        <label class={"form-field" + (ui.endpointEditingName ? " hidden" : "")} id="epKeyRow"><span>API 密钥（可选）</span>
           <input id="epKey" type="password" bind:value={ui.endpointForm.apiKey} autocomplete="off" placeholder="留空 = 无鉴权" />
-          <small>保存到本机配置文件（0600）。添加后也可在渠道卡片上修改。</small>
+          <small>仅保存在本机。添加后也可在渠道卡片上修改。</small>
         </label>
       </div>
       <fieldset class="form-fieldset">
         <legend>支持协议 *（可多选）</legend>
         <div class="protocol-options">
           {#each [['openai', 'OpenAI Chat', 'POST …/chat/completions'], ['anthropic', 'Anthropic Messages', 'POST …/v1/messages'], ['responses', 'OpenAI Responses', 'POST …/responses']] as [proto, label, hint]}
-            <label class="protocol-option" class:is-checked={ui.endpointForm.protocols.includes(proto)}>
+            <label class={"protocol-option" + (ui.endpointForm.protocols.includes(proto) ? " is-checked" : "")}>
               <input type="checkbox" name="epProtocol" value={proto} checked={ui.endpointForm.protocols.includes(proto)}
                 onchange={(ev) => toggleProtocol(proto, ev.currentTarget.checked)} />
               <span><b>{label}</b><small>{hint}</small></span>
             </label>
           {/each}
         </div>
-        <small class="form-hint">勾选的协议都视为该端点每个模型原生支持：入站同协议直通，其它协议由网关翻译到首个勾选的协议（按 OpenAI → Anthropic → Responses 优先）。</small>
+        <small class="form-hint">选择服务商支持哪些接口格式；可多选。</small>
       </fieldset>
       <label class="form-field"><span>统一 Base URL *</span>
         <input id="epBaseUrl" type="text" bind:value={ui.endpointForm.baseUrl} spellcheck="false" autocomplete="off" placeholder="https://api.example.com/v1" />
-        <small>默认协议 base，也是模型列表与额度 URL 的基址；各协议可在下方单独覆盖。</small>
+        <small>填写服务商提供的基础地址；如各接口地址不同，可在下方单独填写。</small>
       </label>
       <fieldset class="form-fieldset">
         <legend>各协议 Base URL（可选，留空使用统一 Base URL）</legend>
@@ -110,43 +108,59 @@
           <label class="form-field"><span>Anthropic Messages Base URL</span><input id="epUrlAnthropic" type="text" value={(ui.endpointForm.protocolUrls || {}).anthropic || ''} oninput={(ev) => setProtocolUrl('anthropic', ev.currentTarget.value)} spellcheck="false" autocomplete="off" placeholder="https://api.example.com/anthropic" /></label>
           <label class="form-field"><span>OpenAI Responses Base URL</span><input id="epUrlResponses" type="text" value={(ui.endpointForm.protocolUrls || {}).responses || ''} oninput={(ev) => setProtocolUrl('responses', ev.currentTarget.value)} spellcheck="false" autocomplete="off" placeholder="https://api.example.com/v1" /></label>
         </div>
-        <small class="form-hint">网关会在 base 后追加协议路径：OpenAI <code>/chat/completions</code> · Anthropic <code>/v1/messages</code> · Responses <code>/responses</code>。这里填 base，不要写完整端点路径。</small>
+        <small class="form-hint">如果某个接口使用独立的地址，在这里填完整基础地址；留空则使用上方统一地址。</small>
       </fieldset>
       <label class="form-field"><span>模型列表 URL（可选）</span>
         <input id="epModelsUrl" type="text" bind:value={ui.endpointForm.modelsUrl} spellcheck="false" autocomplete="off" placeholder={"留空 = {Base URL}/models"} />
-        <small>GET；支持 OpenAI / Anthropic 格式 <code>&#123;"data":[&#123;"id":"..."&#125;]&#125;</code>。发现后每 30 分钟刷新，失败保留已有模型。</small>
+        <small>服务商提供模型列表地址时填这里；留空则自动尝试常用地址。</small>
       </label>
       <label class="form-field"><span>额度信息 URL（可选）</span>
-        <input id="epQuotaUrl" type="text" bind:value={ui.endpointForm.quotaUrl} spellcheck="false" autocomplete="off" placeholder="留空 = /v1/quota 显示 unsupported" />
-        <small>GET；2xx 时 JSON 原文进 <code>/v1/quota</code> 的 <code>details.body</code>，非 JSON 原文进 <code>details.raw</code>。</small>
+        <input id="epQuotaUrl" type="text" bind:value={ui.endpointForm.quotaUrl} spellcheck="false" autocomplete="off" placeholder="填写服务商提供的额度查询地址" />
+        <small>填写服务商提供的额度查询地址；没有则留空。</small>
       </label>
       <label class="form-field"><span>额度响应解析格式（可选，JSON）</span>
         <textarea id="epQuotaFormat" class="code-textarea" rows="7" bind:value={ui.endpointForm.quotaFormat} spellcheck="false" autocomplete="off" placeholder={'{ "unit": "USD", "remaining": "data.balance.remaining" }'}></textarea>
-        <small>按 JSON 路径从额度响应取值，结果进 <code>details.quota</code> 并生成 <code>summary</code>。留空 = 不解析（仍看 <code>details.body</code>）。<code>total</code> / <code>used</code> / <code>remaining</code> / <code>unlimited</code> 至少写一个，缺的金额会由另两项推导；加 <code>"compact": true</code> 可只显示一条剩余额度。</small>
+        <small>填写网关统一额度字段对应的取值位置：<code>label</code>（名称）、<code>unit</code>（单位）、<code>total</code>（总额）、<code>used</code>（已用）、<code>remaining</code>（剩余）、<code>unlimited</code>（是否无限额）、<code>resetsAt</code>（重置时间）、<code>values</code>（额外字段）、<code>compact</code>（只显示一条）。例如 <code>&#123;"remaining":"data.balance.remaining"&#125;</code> 表示从服务商返回的 <code>data.balance.remaining</code> 取余额作为 <code>remaining</code>；其中 <code>total</code> / <code>used</code> / <code>remaining</code> / <code>unlimited</code> 至少填一项，其余可选；留空则不解析。展开看逐字段作用、是否必填与缺失后果。</small>
       </label>
       <details class="quota-examples">
-        <summary>查看 3 组 quotaFormat 示例（点开仿写）</summary>
-        <p>路径相对整个响应 JSON；支持 <code>data.balance</code>、<code>data.items[0].total</code>、<code>data["a.b"]</code>，可带 <code>$</code> 前缀。字段值为 <code>null</code> 视为未设置；<code>label</code>、<code>unit</code> 是字面展示文字，<code>values</code> 是「输出名 → 路径」额外取数。</p>
+        <summary>字段说明（是否必填 / 缺失后果）+ 填写示例</summary>
+        <p><b>怎么写：</b>左边的键是网关统一字段，右边的值是服务商返回数据里的路径（从响应根开始，用 <code>.</code> 逐层往下，数组用 <code>[0]</code>，也支持 <code>data["a.b"]</code>、<code>$.data.balance</code>）。</p>
+        <table class="quota-field-table">
+          <thead><tr><th>字段</th><th>作用</th><th>是否必须</th><th>没有时</th></tr></thead>
+          <tbody>
+            <tr><td><code>total</code> / <code>used</code> / <code>remaining</code></td><td>总额 / 已用 / 剩余（填路径，数字或数字字符串）</td><td>三选一即可（或与 <code>unlimited</code> 四选一）</td><td>填了其中两项会自动算第三项；都没填且也没填 <code>unlimited</code> 会报错</td></tr>
+            <tr><td><code>unlimited</code></td><td>是否无限额（填路径，布尔值或 <code>"true"</code>/<code>"false"</code>）</td><td>可选（可替代上面三项）</td><td>不显示「无限」；为 <code>true</code> 时显示「无限」且不推算金额</td></tr>
+            <tr><td><code>label</code></td><td>显示名称（直接写字面文字）</td><td>可选</td><td>不显示自定义名称</td></tr>
+            <tr><td><code>unit</code></td><td>金额单位，如 USD / CNY（直接写字面文字）</td><td>可选</td><td>只显示数字，不带单位</td></tr>
+            <tr><td><code>resetsAt</code></td><td>重置时间（填路径）</td><td>可选</td><td>不显示重置时间</td></tr>
+            <tr><td><code>values</code></td><td>额外展示字段：<code>显示名 → 路径</code>，最多 32 个</td><td>可选</td><td>不提取额外字段</td></tr>
+            <tr><td><code>compact</code></td><td>只显示一条剩余额度，设为 <code>true</code></td><td>可选</td><td>默认逐项显示金额明细</td></tr>
+          </tbody>
+        </table>
+        <p><b>异常：</b>路径不存在、值类型不对、响应不是 JSON，额度查询会失败并显示错误；路径值为 <code>null</code> 视为未设置；留空整个格式则不解析，只显示原始响应。</p>
         <div class="quota-example">
-          <b>示例 1 · 嵌套余额；只写 total + used，自动算 remaining</b>
-          <pre>响应 &#123;"data":&#123;"limit":20,"used":5.5,"resets_at":"2026-01-01T00:00:00Z"&#125;&#125;
-格式 &#123;"unit":"USD","total":"data.limit","used":"data.used","resetsAt":"data.resets_at"&#125;</pre>
+          <b>示例 · 服务商返回数组里的余额字符串</b>
+          <pre>服务商响应 &#123;"data":&#123;"balance_infos":[&#123;"total_balance":"12.50"&#125;]&#125;&#125;
+格式 &#123;"label":"账户余额","unit":"CNY","remaining":"data.balance_infos[0].total_balance"&#125;
+网关输出 &#123;"label":"账户余额","unit":"CNY","remaining":12.5,"summary":"账户余额：剩余 12.5 CNY"&#125;</pre>
         </div>
         <div class="quota-example">
-          <b>示例 2 · 数组 + 数字字符串</b>
-          <pre>响应 &#123;"data":&#123;"balance_infos":[&#123;"currency":"CNY","total_balance":"12.50"&#125;]&#125;&#125;
-格式 &#123;"label":"账户余额","unit":"CNY","remaining":"data.balance_infos[0].total_balance"&#125;</pre>
+          <b>示例 · 只给总额和已用，自动算出剩余</b>
+          <pre>服务商响应 &#123;"data":&#123;"limit":20,"used":5.5&#125;&#125;
+格式 &#123;"unit":"USD","total":"data.limit","used":"data.used"&#125;
+网关输出 &#123;"unit":"USD","total":20,"used":5.5,"remaining":14.5,"summary":"剩余 14.5 USD · 已用 5.5 / 20 USD"&#125;</pre>
         </div>
         <div class="quota-example">
-          <b>示例 3 · unlimited 布尔值 + 额外字段</b>
-          <pre>响应 &#123;"plan":"pro","quota":&#123;"unlimited":false,"limit":1000,"spent":250,"window":"monthly"&#125;&#125;
-格式 &#123;"unit":"tokens","total":"quota.limit","used":"quota.spent","unlimited":"quota.unlimited","values":&#123;"plan":"plan","window":"quota.window"&#125;&#125;</pre>
+          <b>示例 · 无限额标记 + 额外字段</b>
+          <pre>服务商响应 &#123;"plan":"pro","quota":&#123;"unlimited":false,"limit":1000,"spent":250,"window":"monthly"&#125;&#125;
+格式 &#123;"unit":"tokens","total":"quota.limit","used":"quota.spent","unlimited":"quota.unlimited","values":&#123;"plan":"plan","window":"quota.window"&#125;&#125;
+网关输出 &#123;"unit":"tokens","total":1000,"used":250,"remaining":750,"unlimited":false,"values":&#123;"plan":"pro","window":"monthly"&#125;&#125;</pre>
         </div>
       </details>
     </div>
     <div class="dialog-actions">
       <button type="button" class="btn" id="btnEndpointCancel" onclick={() => ui.endpointDialogOpen = false}>取消</button>
-      <button type="submit" class="btn btn-primary" id="btnEndpointSave">{ui.endpointEditingName ? '保存修改' : '添加端点'}</button>
+      <button type="submit" class="btn btn-primary" id="btnEndpointSave" disabled={Boolean(ui.busy.endpointSave)}>{ui.busy.endpointSave ? '保存中…' : ui.endpointEditingName ? '保存修改' : '添加端点'}</button>
     </div>
   </form>
 </dialog>

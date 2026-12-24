@@ -147,7 +147,7 @@ func hitRate(cached, input int64) *float64 {
 	}
 	v := float64(cached) * 100 / float64(input)
 	v = math.Max(0, math.Min(100, v))
-	v = math.Round(v*10) / 10
+	v = math.Round(v*1000) / 1000
 	return &v
 }
 

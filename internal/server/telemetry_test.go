@@ -98,7 +98,7 @@ func TestCompletionMonitoringTracksUsageCacheClientsAndErrors(t *testing.T) {
 	if p.Provider != "deepseek" || p.Requests != 2 || p.Successful != 2 || p.InputTokens != 150 || p.OutputTokens != 25 || p.CachedTokens != 70 {
 		t.Fatalf("provider metric = %+v", p)
 	}
-	if p.CacheHitRate == nil || *p.CacheHitRate != 46.7 {
+	if p.CacheHitRate == nil || *p.CacheHitRate != 46.667 {
 		t.Fatalf("provider cache rate = %v", p.CacheHitRate)
 	}
 	if len(snap.Clients) != 2 || snap.Clients[0].Client != "Codex" || snap.Clients[0].Requests != 2 || snap.Clients[0].Errors != 1 {
@@ -156,5 +156,34 @@ func TestUsageTrackerHandlesAnthropicStreamingAndCacheCreation(t *testing.T) {
 	input, _, cached, reported = creationOnly.Result()
 	if input != 40 || cached != 0 || !reported {
 		t.Fatalf("cache-creation-only usage = input:%d cached:%d reported:%v", input, cached, reported)
+	}
+}
+
+func TestUsageTrackerDoesNotReportZeroRateWithoutInputTotal(t *testing.T) {
+	tracker := usageTracker{format: registry.FormatAnthropic}
+	tracker.Observe(map[string]any{
+		"usage": map[string]any{"cache_read_input_tokens": float64(20)},
+	})
+	input, _, cached, reported := tracker.Result()
+	if input != 0 || cached != 20 || reported {
+		t.Fatalf("cache-only usage = input:%d cached:%d reported:%v, want reported=false", input, cached, reported)
+	}
+}
+
+func TestUsageTrackerReadsWorkBuddyCacheFields(t *testing.T) {
+	tracker := usageTracker{format: registry.FormatOpenAI}
+	tracker.Observe(map[string]any{
+		"usage": map[string]any{
+			"prompt_tokens":            float64(90),
+			"completion_tokens":        float64(10),
+			"prompt_cache_hit_tokens":  float64(30),
+			"prompt_cache_miss_tokens": float64(60),
+			"prompt_cache_write_tokens": float64(5),
+			"prompt_tokens_details":    map[string]any{"cached_tokens": float64(0)},
+		},
+	})
+	input, output, cached, reported := tracker.Result()
+	if input != 90 || output != 10 || cached != 30 || !reported {
+		t.Fatalf("workbuddy cache usage = input:%d output:%d cached:%d reported:%v", input, output, cached, reported)
 	}
 }

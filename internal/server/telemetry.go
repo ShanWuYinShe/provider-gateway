@@ -123,6 +123,7 @@ type usageTracker struct {
 	cached        int64
 	cacheCreation int64
 	seenCache     bool
+	seenInput     bool
 }
 
 func intValue(m map[string]any, key string) (int64, bool) {
@@ -166,31 +167,55 @@ func (u *usageTracker) observeUsageMap(m map[string]any) {
 		return
 	}
 	if v, ok := intValue(m, "prompt_tokens"); ok {
-		u.input = v
+		u.input, u.seenInput = v, true
 	} else if v, ok := intValue(m, "input_tokens"); ok {
-		u.input = v
+		u.input, u.seenInput = v, true
 	}
 	if v, ok := intValue(m, "completion_tokens"); ok {
 		u.output = v
 	} else if v, ok := intValue(m, "output_tokens"); ok {
 		u.output = v
 	}
-	if d := mapValue(m, "prompt_tokens_details"); d != nil {
-		if v, ok := intValue(d, "cached_tokens"); ok {
+	// 兼容 OpenAI / Responses / Anthropic / WorkBuddy 各家缓存字段，同一响应里按优先级取一个。
+	cacheFields := []func() (int64, bool){
+		func() (int64, bool) { return intValue(m, "prompt_cache_hit_tokens") },
+		func() (int64, bool) { return intValue(m, "cache_read_input_tokens") },
+		func() (int64, bool) { return intValue(m, "cached_tokens") },
+		func() (int64, bool) {
+			if d := mapValue(m, "cache_read"); d != nil {
+				return intValue(d, "input_tokens")
+			}
+			return 0, false
+		},
+		func() (int64, bool) {
+			if d := mapValue(m, "prompt_tokens_details"); d != nil {
+				return intValue(d, "cached_tokens")
+			}
+			return 0, false
+		},
+		func() (int64, bool) {
+			if d := mapValue(m, "input_tokens_details"); d != nil {
+				return intValue(d, "cached_tokens")
+			}
+			return 0, false
+		},
+	}
+	for _, read := range cacheFields {
+		if v, ok := read(); ok {
 			u.cached, u.seenCache = v, true
+			break
 		}
 	}
-	if d := mapValue(m, "input_tokens_details"); d != nil {
-		if v, ok := intValue(d, "cached_tokens"); ok {
-			u.cached, u.seenCache = v, true
+	if u.format == registry.FormatAnthropic {
+		if v, ok := intValue(m, "cache_creation_input_tokens"); ok {
+			u.cacheCreation = v
+			u.seenCache = true
+		} else if d := mapValue(m, "cache_creation"); d != nil {
+			if v, ok := intValue(d, "input_tokens"); ok {
+				u.cacheCreation = v
+				u.seenCache = true
+			}
 		}
-	}
-	if v, ok := intValue(m, "cache_read_input_tokens"); ok {
-		u.cached, u.seenCache = v, true
-	}
-	if v, ok := intValue(m, "cache_creation_input_tokens"); ok {
-		u.cacheCreation = v
-		u.seenCache = true
 	}
 }
 
@@ -209,9 +234,10 @@ func (u *usageTracker) Observe(obj map[string]any) {
 
 func (u *usageTracker) Result() (input, output, cached int64, cacheReported bool) {
 	input, output, cached = u.input, u.output, u.cached
-	if u.format == registry.FormatAnthropic && u.seenCache {
+	if u.format == registry.FormatAnthropic && u.seenCache && u.seenInput {
 		// Anthropic 的上游 usage 将未缓存输入与缓存读取/写入分开上报。
 		input += u.cached + u.cacheCreation
 	}
-	return input, output, cached, u.seenCache && input > 0
+	// 有缓存报告但没拿到输入基数时，不把命中率误算成 0%；无 usage 时返回 —。
+	return input, output, cached, u.seenCache && u.seenInput && input > 0
 }

@@ -17,21 +17,23 @@
     }
     await refresh();
     setInterval(() => {
-      const active = document.activeElement;
-      if (active && active.tagName === 'INPUT' && (active.type === 'text' || active.type === 'password')) return;
-      if (active && active.closest && (active.closest('#providersEl') || active.closest('#harnessExports'))) return;
-      if (ui.endpointDialogOpen) return;
+      if (ui.appFocus || ui.endpointDialogOpen) return;
       refresh();
     }, 4000);
   });
 </script>
 
-<div class="app-shell">
+<div class="app-shell"
+  onfocusin={(ev) => {
+    const t = ev.target;
+    ui.appFocus = (t?.tagName === 'INPUT' && (t.type === 'text' || t.type === 'password')) || t?.tagName === 'TEXTAREA' || t?.tagName === 'SELECT';
+  }}
+  onfocusout={() => ui.appFocus = false}>
   <Sidebar />
   <div class="main">
     <header class="topbar">
       <div class="topbar-left">
-        <div class="status-pill" id="gatewayStatusBadge" class:is-stopped={!ui.state?.running} class:is-running={ui.state?.running}>
+        <div class={"status-pill " + (!ui.state?.running ? "is-stopped" : "is-running")} id="gatewayStatusBadge">
           <span class="status-dot" aria-hidden="true"></span>
           <span id="gatewayStatus" role="status">{ui.state?.running ? '网关运行中' : '网关未启动'}</span>
         </div>
@@ -39,13 +41,13 @@
           <span class="api-label">统一 API</span>
           <code id="apiBaseText" title={ui.state?.apiBase || ''}>{ui.state?.apiBase || '—'}</code>
           <button id="btnCopyApi" type="button" class="btn btn-small btn-ghost btn-icon" aria-label="复制统一 API 地址" title="复制统一 API 地址"
-            onclick={(ev) => ui.state?.apiBase && copyText(ui.state.apiBase, ev.currentTarget)}>
-            <Icon name="copy" size={14} />
+            onclick={() => ui.state?.apiBase && copyText(ui.state.apiBase, 'api-base')}>
+            {#if ui.copied['api-base']}<Icon name="check" size={14} />{:else}<Icon name="copy" size={14} />{/if}
           </button>
         </div>
       </div>
       <div class="topbar-right">
-        <button id="btnToggleGateway" type="button" class="btn" class:btn-danger={ui.state?.running} class:btn-primary={!ui.state?.running}
+        <button id="btnToggleGateway" type="button" class={"btn " + (ui.state?.running ? "btn-danger" : "btn-primary")}
           aria-label={ui.state?.running ? '停止网关（网关运行中）' : '启动网关（网关未启动）'}
           title={ui.state?.running ? '网关运行中，点击停止' : '网关未启动，点击启动'}
           onclick={() => call(() => ui.state?.running ? window.go.main.App.StopGateway() : window.go.main.App.StartGateway())}>
@@ -59,7 +61,7 @@
     {#if ui.state?.serveErr}
       <div id="serveErr" class="banner" role="alert">网关错误: {ui.state.serveErr}</div>
     {/if}
-    <main id="providersEl" class="providers" class:hidden={ui.activeView !== 'providers'}>
+    <main id="providersEl" class={"providers" + (ui.activeView !== 'providers' ? " hidden" : "")}>
       <ProvidersView />
     </main>
     {#if ui.activeView === 'quotas'}

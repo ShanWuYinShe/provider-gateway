@@ -17,7 +17,13 @@ export const ui = $state({
   searchText: '',
   providerSearchText: {},
   credText: {},
+  busy: {},
   keyVisible: {},
+  providerKeys: {},
+  gatewayKey: '',
+  gatewayKeyVisible: false,
+  copied: {},
+  appFocus: false,
   modelLimit: MODEL_PAGE,
   activeHarness: 'codex',
   exportPaths: {},
@@ -60,13 +66,12 @@ export function selectProvider(name) {
   setView('providers');
   ui.activeProvider = name;
   ui.keyVisible = {};
+  ui.providerKeys = {};
+  ui.gatewayKey = '';
+  ui.gatewayKeyVisible = false;
   ui.searchText = ui.providerSearchText[name] || '';
   ui.modelLimit = MODEL_PAGE;
   writeLocal('providerGateway.activeProvider', name);
-  const el = document.getElementById('providersEl');
-  if (el) el.scrollTop = 0;
-  const tab = document.querySelector('#providerTabs [aria-selected="true"]');
-  if (tab) tab.focus({ preventScroll: true });
 }
 
 export function enabledCountOf(p) {
@@ -93,8 +98,6 @@ export function clearProviderSearch() {
   ui.searchText = '';
   if (ui.activeProvider) ui.providerSearchText[ui.activeProvider] = '';
   ui.modelLimit = MODEL_PAGE;
-  const input = document.getElementById('searchInput');
-  if (input) input.focus();
 }
 
 export function firstEnabledModel(st) {
@@ -139,33 +142,12 @@ function tomlBasicStringLocal(s) {
   return '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r/g, '\\r').replace(/\n/g, '\\n') + '"';
 }
 
-export async function copyText(text, btn) {
+export async function copyText(text, key) {
   try { await api().CopyText(text); }
   catch { try { await navigator.clipboard.writeText(text); } catch { alert(text); return; } }
-  if (!btn) return;
-  const original = btn.dataset.originalHtml;
-  if (original === undefined) {
-    btn.dataset.originalHtml = btn.innerHTML;
-    btn.dataset.originalTitle = btn.title || '';
-    btn.dataset.originalAria = btn.getAttribute('aria-label') || '';
-  }
-  if (btn.classList.contains('btn-icon')) {
-    btn.innerHTML = iconCheck();
-    btn.title = '已复制';
-    btn.setAttribute('aria-label', '已复制');
-  } else {
-    btn.textContent = '已复制';
-    btn.setAttribute('aria-label', '已复制');
-  }
-  clearTimeout(btn._copyTimer);
-  btn._copyTimer = setTimeout(() => {
-    btn.innerHTML = btn.dataset.originalHtml || '';
-    btn.title = btn.dataset.originalTitle || '';
-    btn.setAttribute('aria-label', btn.dataset.originalAria || '');
-    delete btn.dataset.originalHtml;
-    delete btn.dataset.originalTitle;
-    delete btn.dataset.originalAria;
-  }, 1200);
+  if (!key) return;
+  ui.copied[key] = true;
+  setTimeout(() => { delete ui.copied[key]; }, 1200);
 }
 function iconCheck() {
   return '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';

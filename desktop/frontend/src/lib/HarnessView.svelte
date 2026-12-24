@@ -6,22 +6,31 @@
   function pathOf(h) {
     return Object.prototype.hasOwnProperty.call(ui.exportPaths, h.id) ? ui.exportPaths[h.id] : (h.defaultPath || '');
   }
-  async function exportHarness(h, btn) {
-    const input = document.getElementById('harness-path-' + h.id);
-    const path = input ? input.value.trim() : '';
-    if (input) ui.exportPaths[h.id] = input.value;
-    if (btn) btn.disabled = true;
+  function busyKey(h) { return 'harness:' + h.id; }
+  async function exportHarness(h) {
+    const key = busyKey(h);
+    if (ui.busy[key]) return;
+    const path = (ui.exportPaths[h.id] ?? h.defaultPath ?? '').trim();
+    ui.busy[key] = true;
     try {
       const res = await window.go.main.App.ExportHarness(h.id, path);
       ui.exportPaths[h.id] = res.path || path;
       ui.exportResults[h.id] = { ok: true, msg: '已导出 ' + res.modelCount + ' 个模型（' + fmtBytes(res.bytes) + '）→ ' + res.path };
     } catch (e) {
       ui.exportResults[h.id] = { ok: false, msg: '导出失败: ' + (e?.message || e) };
+    } finally {
+      delete ui.busy[key];
     }
     await refresh();
   }
   let harnesses = $derived(ui.state?.harnesses || []);
   let current = $derived(harnesses.find((h) => h.id === ui.activeHarness) || harnesses[0] || null);
+  let isExporting = $derived(Boolean(current && ui.busy[busyKey(current)]));
+  let h = $derived(current);
+  let pathValue = $derived(h ? pathOf(h) : '');
+  let result = $derived(h ? ui.exportResults[h.id] : null);
+  let disabled = $derived(!(h?.modelCount || 0));
+  let guide = $derived(h && h.id === 'codex' ? codexConfigGuideContent(pathValue) : null);
 </script>
 
 <section id="harnessExports" class="harness-exports" aria-labelledby="harnessExportsTitle">
@@ -34,17 +43,12 @@
   </header>
   <div id="harnessTabs" class="harness-tabs" role="tablist" aria-label="选择 Harness">
     {#each harnesses as h (h.id)}
-      <button type="button" class="harness-tab" class:is-active={current && h.id === current.id} role="tab"
+      <button type="button" class={"harness-tab" + (current && h.id === current.id ? " is-active" : "")} role="tab"
         aria-selected={current && h.id === current.id ? 'true' : 'false'} onclick={() => ui.activeHarness = h.id}>{h.name || h.id}</button>
     {/each}
   </div>
   <div id="harnessCards" class="harness-single" aria-live="polite">
     {#if current}
-      {@const h = current}
-      {@const pathValue = pathOf(h)}
-      {@const result = ui.exportResults[h.id]}
-      {@const disabled = !(h.modelCount || 0)}
-      {@const guide = h.id === 'codex' ? codexConfigGuideContent(pathValue) : null}
       <article class="card harness-card" data-harness={h.id} aria-labelledby={'harness-title-' + h.id}>
         <div class="harness-card-head">
           <div class="harness-icon" aria-hidden="true"><Icon name="download" size={18} /></div>
@@ -52,7 +56,7 @@
             <div class="harness-title-row">
               <h2 id={'harness-title-' + h.id}>{h.name || h.id}</h2>
               <span class="chip chip-info">{h.format || ''}</span>
-              <span class="chip" class:chip-accent={h.modelCount} class:chip-muted={!h.modelCount}>已启用 {h.modelCount || 0} 个模型</span>
+              <span class={"chip " + (h.modelCount ? "chip-accent" : "chip-muted")}>已启用 {h.modelCount || 0} 个模型</span>
             </div>
             <div class="harness-file">{h.fileName || ''}</div>
           </div>
@@ -67,7 +71,7 @@
           {#if guide}
             <div class="harness-config-guide">
               <div class="harness-config-head"><span>Codex 配置（{h.configPath || 'config.toml'}）</span>
-                <button type="button" class="btn btn-small btn-ghost" onclick={(ev) => copyText(guide.snippet, ev.currentTarget)} title="复制配置"><Icon name="copy" size={13} /><span>复制</span></button>
+                <button type="button" class="btn btn-small btn-ghost" onclick={(ev) => copyText(guide.snippet, 'codex-guide')} title="复制配置"><Icon name="copy" size={13} />{ui.copied['codex-guide'] ? '已复制' : '复制'}</button>
               </div>
               <pre class="harness-config-code"><code>{guide.snippet}</code></pre>
               <p class="harness-config-note">{guide.note}</p>
@@ -76,13 +80,13 @@
           <p class="harness-hint"><Icon name="info" size={13} /><span>{h.hint || ''}</span></p>
           <div class="harness-footer">
             <div class="harness-actions">
-              <button type="button" class="btn btn-primary" disabled={disabled} onclick={(ev) => exportHarness(h, ev.currentTarget)}>
-                <Icon name="download" size={14} /><span>{disabled ? '没有已启用的模型' : '导出文件'}</span>
+              <button type="button" class="btn btn-primary" disabled={disabled || isExporting} onclick={() => exportHarness(h)}>
+                <Icon name="download" size={14} /><span>{disabled ? '没有已启用的模型' : isExporting ? '导出中…' : '导出文件'}</span>
               </button>
             </div>
             <div class="export-result-slot" aria-live="polite">
               {#if result}
-                <div class="export-result" class:is-ok={result.ok} class:is-error={!result.ok} role={result.ok ? 'status' : 'alert'}>
+                <div class={"export-result " + (result.ok ? "is-ok" : "is-error")} role={result.ok ? 'status' : 'alert'}>
                   <Icon name={result.ok ? 'check' : 'alert'} size={14} /><span>{result.msg}</span>
                 </div>
               {/if}

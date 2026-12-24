@@ -161,7 +161,7 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 | `providers.<name>.apiKeyEnv` | 上游密钥的环境变量名（`apiKey` 字段可直接填值或 `${ENV}` 展开） |
 | `providers.<name>.enabled` | 是否启用该渠道（不启用则其模型不可见、也不会去读凭据） |
 | `providers.<name>.models` | 仅激活列表内的模型 id（裸 id）；缺省/`null`=全部激活，`[]`=全部停用。桌面版里逐个勾选即写这个字段 |
-| `providers.<name>.catalog` | `openai-compatible` / `custom`：静态模型目录条目（`id` 必填，`format`/`baseUrl`/`contextWindow`/`maxTokens`/`input`/`reasoning`/`reasoningLevels` 可选，缺省为 OpenAI 格式、渠道基址、纯文本）。`reasoningLevels` 可写 `minimal` / `low` / `medium` / `high` / `xhigh` / `max` / `ultra` / `persistent`，非空时自动视为支持推理。条目元数据优先于自动发现；`openai-compatible` 启动自动拉 `{baseUrl}/models` 补齐发现目录，之后每 30 分钟刷新，失败保留现有目录。桌面版对该类渠道显示「刷新目录」按钮 |
+| `providers.<name>.catalog` | `openai-compatible` / `custom`：静态模型目录条目（`id` 必填，`format`/`baseUrl`/`contextWindow`/`maxTokens`/`input`/`reasoning`/`reasoningLevels` 可选，缺省为 OpenAI 格式、渠道基址、纯文本）。`reasoningLevels` 可写 `minimal` / `low` / `medium` / `high` / `xhigh` / `max` / `ultra` / `persistent`，非空时自动视为支持推理。条目元数据优先于自动发现；`openai-compatible` 启动自动拉 `{baseUrl}/models` 补齐发现目录，之后每 30 分钟刷新，失败保留现有目录。桌面版对该类渠道显示「刷新模型列表」按钮 |
 | `providers.<name>.protocols` | 仅 `custom`：受支持协议，取值 `openai` / `anthropic` / `responses`（至少一个）；发现与静态目录的模型都继承该协议集。顺序无关，主协议固定按 OpenAI → Anthropic → Responses 优先 |
 | `providers.<name>.protocolUrls` | 仅 `custom`：按协议覆盖 base URL，例如 `{"anthropic":"https://api.example.com/anthropic"}`；未设的协议用 `baseUrl`。值是 base，不是完整端点（网关会拼固定路径） |
 | `providers.<name>.modelsUrl` | 仅 `custom`：模型列表 GET URL；缺省 `{baseUrl}/models`。响应解析 `{data:[{id,...}]}`（OpenAI / Anthropic 模型列表同形） |
@@ -230,23 +230,27 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 - **协议**：只支持 `openai`（`POST {base}/chat/completions`）、`anthropic`（`POST {base}/v1/messages`）、`responses`（`POST {base}/responses`）三种上游格式。选择多个时每个模型都直通这些格式；客户端用未声明协议时，网关翻译到主协议（固定优先顺序 OpenAI → Anthropic → Responses 中第一个已选协议）。
 - **URL**：`baseUrl` 是统一 base（必填），`protocolUrls.<协议>` 可选按协议覆盖 base；网关在 base 后拼上面列出的协议路径，别填完整端点。模型列表默认 `{baseUrl}/models`，只有 `modelsUrl` 可换完整 GET URL（如不同路径/主机）；单次请求超时 30s，之后每 30 分钟刷新。
 - **模型发现**：`modelsUrl` 按 OpenAI / Anthropic 的同形 JSON `{data:[{id,...}]}` 解析，尊重 `context_length`/`context_window`/`max_tokens`/`supported_parameters` 等常见字段；也可在 `catalog` 里放静态条目兜底。
-- **额度**：`quotaUrl` 返回的 JSON 默认不做字段猜测，原文放 `GET /v1/quota` 的 `details.body`（非 JSON 回应放 `details.raw`，截断 4KB）；`kind: custom`，HTTP 非 2xx 变成该 provider 的 `status:error`。若响应形状特殊，可在桌面「编辑端点」的「额度响应解析格式」填写下面的 `quotaFormat`。
+- **额度**：`quotaUrl` 填该 provider 查询额度的完整 GET 地址（网关带上该渠道 API 密钥请求），留空则 `GET /v1/quota` 显示 `unsupported`。默认不猜字段，2xx JSON 原文放 `details.body`（非 JSON 放 `details.raw`，截断 4KB）；`kind: custom`，HTTP 非 2xx 变成该 provider 的 `status:error`。要让不同 provider 的额度在网关里统一显示，在桌面「编辑端点」的「额度响应解析格式」填写下面的 `quotaFormat`。
 
-#### 自定义额度 JSON 解析（`quotaFormat`）
+#### 自定义额度 JSON 解析（`quotaFormat`）：输入 / 输出约定
 
-`quotaFormat` 是可选 JSON 对象（与 `quotaUrl` 一起用），声明从响应 JSON 的哪个路径取总/已用/剩余等。添加或编辑端点时，对话框里有同名文本框和 3 组可仿写示例。字段：
+网关 `GET /v1/quota` 把各渠道额度统一输出为 `details.quota`，包含以下字段：
 
-| quotaFormat 字段 | 说明 |
-| --- | --- |
-| `label` / `unit` | 可选的字面展示文字（不是路径）；用于 `summary` 前缀与金额单位 |
-| `total` / `used` / `remaining` | 总额 / 已用 / 剩余的路径；至少写一个（也可只写 `unlimited`）。缺的金额可由另外两项自动推导 |
-| `unlimited` | 是否无限额；接受 JSON `true`/`false` 或 `"true"`/`"false"` |
-| `resetsAt` | 重置时间的路径；接受字符串或数字（转成字符串） |
-| `values` | 可选 `{输出名: 路径}`；额外字段原样提取到 `details.quota.values`，最多 32 个 |
+| 统一输出字段 | 作用 | 是否必须 | `quotaFormat` 里怎么写 | 没有时 |
+| --- | --- | --- | --- | --- |
+| `total` / `used` / `remaining` | 总额 / 已用 / 剩余 | 三选一即可（或与 `unlimited` 四选一） | Provider 响应 JSON 的路径（数字或数字字符串） | 填两项会自动算第三项；都没填且也没填 `unlimited` 会报错 |
+| `unlimited` | 是否无限额 | 可选（可替代上面三项） | 路径（`true`/`false` 或 `"true"`/`"false"`） | 不显示「无限」；为 `true` 时显示「无限」且不推算金额 |
+| `label` | 显示名称 | 可选 | 直接写字面文字（如 `"DeepSeek 余额"`） | 不显示自定义名称 |
+| `unit` | 金额单位 | 可选 | 直接写字面文字（如 `"USD"` / `"CNY"`） | 只显示数字，不带单位 |
+| `resetsAt` | 重置时间 | 可选 | 路径（字符串或数字，转成字符串） | 不显示重置时间 |
+| `values` | 额外字段 | 可选 | `{显示名: 路径}`，最多 32 个，原样提取到 `details.quota.values` | 不提取额外字段 |
+| `compact` | 只显示一条剩余额度 | 可选 | 直接写 `true` / `false` | 默认逐项显示金额明细 |
 
-路径相对于**整个响应 JSON**：支持 `data.balance`、`data.balance_infos[0].total_balance`、`data["a.b"]`，可带 `$` 前缀（`$.data...`），数组也可写 `.0`；不支持通配/过滤表达式。路径不存在会报错，路径值为 `null` 视为未设。金额接受 JSON number 或数字字符串（如 `"12.50"`）。
+`quotaFormat` 就是「统一字段 → Provider 响应路径」的映射：从响应的整个 JSON 根开始，用 `.` 逐层往下，数组用 `[0]`，也支持 `data["a.b"]`、`$.data.balance`。例如 Provider 返回 `{"data":{"balance":{"remaining":12.5}}}`，填 `{"unit":"USD","remaining":"data.balance.remaining"}` 即可让网关输出 `details.quota.remaining = 12.5` 并显示在额度总览。路径不存在、值类型不对或响应不是 JSON 会报错；路径值为 `null` 视为未设；留空则不映射，只展示原始响应。
 
-配置后（HTTP 2xx 且解析成功）：`details` 除了原来的 `httpStatus`、`body` 之外多一个 `quota`，`summary` 变成「剩余 … · 已用 …」的人读摘要。例如：
+添加或编辑端点时，对话框里有同名文本框和 3 组「Provider 响应 → 格式 → 网关输出」对照示例。
+
+配置后（HTTP 2xx 且解析成功）：`details` 除了原来的 `httpStatus`、`body` 之外多一个 `quota`，`summary` 变成「剩余 … · 已用 …」的人读摘要；同时 `GET /v1/quota` 还会生成 `metrics` 供桌面额度总览显示。例如：
 
 ```json
 "summary": "月度额度：剩余 14.5 USD · 已用 5.5 / 20 USD · 重置于 2026-01-01T00:00:00Z",
@@ -262,6 +266,7 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 }
 ```
 
+- 路径支持 `data.balance`、`data.balance_infos[0].total_balance`、`data["a.b"]`，可带 `$` 前缀（`$.data...`），数组也可写 `.0`；不支持通配/过滤表达式。路径不存在会报错，值为 `null` 视为未设；金额接受 JSON number 或数字字符串（如 `"12.50"`）。
 - `total` / `used` / `remaining` 缺一个时可由另两个推导（`remaining = total - used`；`total = used + remaining`；`used = total - remaining`）。`unlimited: true` 时 `summary` 为「无限」，不做金额推导。
 - 解析失败（路径不存在、类型不对、响应不是 JSON）→ 该 provider `status: "error"`，`error` 以 `quotaFormat:` 开头并带上字段/路径；`details` 仍保留 `httpStatus` 与 `body`（或 `raw`）方便排查，此时没有 `quota`。
 - 不配置 `quotaFormat` 时完全保持旧行为：只有 `details.httpStatus` / `body` / `raw`，不猜字段。
@@ -271,7 +276,7 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 ```text
 响应: {"data":{"limit":20,"used":5.5,"resets_at":"2026-01-01T00:00:00Z"}}
 格式: {"label":"月度额度","unit":"USD","total":"data.limit","used":"data.used","resetsAt":"data.resets_at"}
-→ details.quota: total=20, used=5.5, remaining=14.5
+→ 网关输出 details.quota: total=20, used=5.5, remaining=14.5
 ```
 
 **示例 2 · 数组 + 数字字符串**
