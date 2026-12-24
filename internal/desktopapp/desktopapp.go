@@ -350,7 +350,8 @@ func (a *App) SetModelDisplayName(publicID string, alias string) error {
 	defer a.mu.Unlock()
 	found := false
 	for _, rt := range a.runtimes {
-		for _, m := range rt.LiveModels() {
+		// GetState 展示的是完整目录（含未勾选的模型），别名编辑应按同一范围校验。
+		for _, m := range rt.AllModels() {
 			if m.PublicID() == publicID {
 				found = true
 				break

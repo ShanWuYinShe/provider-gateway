@@ -600,3 +600,60 @@ func TestModelDisplayNameAliasKeepsIDRoutingAndPrice(t *testing.T) {
 		t.Fatal("unknown model must be rejected")
 	}
 }
+
+// 展示别名应允许设置在当前未勾选/停用渠道的模型上：
+// GUI 编辑的是 GetState 展示的完整目录，而非 LiveModels 的激活子集。
+func TestModelDisplayNameAllowsDisabledModel(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PROVIDER_GATEWAY_HOME", filepath.Join(dir, "state"))
+	t.Setenv("CODEX_HOME", t.TempDir())
+	cfgPath := filepath.Join(dir, "config.json")
+	doc := map[string]any{
+		"listen": "127.0.0.1:11437",
+		"providers": map[string]any{
+			"deepseek":     map[string]any{"enabled": true, "models": []string{"other"}},
+			"workbuddy":    map[string]any{"enabled": false},
+			"opencode-go":  map[string]any{"enabled": false},
+			"workbuddy-ai": map[string]any{"enabled": false},
+		},
+	}
+	data, _ := json.Marshal(doc)
+	if err := os.WriteFile(cfgPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app, err := New(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.runtimes["deepseek"].SetModelsForTest([]registry.Model{
+		{Provider: "deepseek", ID: "deepseek-flash", Format: registry.FormatOpenAI},
+		{Provider: "deepseek", ID: "other", Format: registry.FormatOpenAI},
+	})
+	st := app.GetState()
+	ds := findProvider(t, st, "deepseek")
+	var found bool
+	for _, m := range ds.Models {
+		if m.PublicID == "deepseek/deepseek-flash" && !m.Enabled {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("disabled model should still be visible in GetState")
+	}
+	if err := app.SetModelDisplayName("deepseek/deepseek-flash", "flash"); err != nil {
+		t.Fatalf("disabled model alias rejected: %v", err)
+	}
+	loaded, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.ModelDisplayNames["deepseek/deepseek-flash"] != "flash" {
+		t.Fatalf("alias not persisted: %v", loaded.ModelDisplayNames)
+	}
+	ds = findProvider(t, app.GetState(), "deepseek")
+	for _, m := range ds.Models {
+		if m.PublicID == "deepseek/deepseek-flash" && (m.DisplayName != "flash" || m.DisplayAlias != "flash") {
+			t.Fatalf("display name not updated: %+v", m)
+		}
+	}
+}

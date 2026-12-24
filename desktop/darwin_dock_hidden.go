@@ -3,8 +3,13 @@
 package main
 
 /*
+#cgo CFLAGS: -x objective-c
 #cgo LDFLAGS: -framework AppKit
-void setAccessoryActivationPolicy(void);
+#import <AppKit/AppKit.h>
+
+static void setAccessoryActivationPolicy(void) {
+    [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyAccessory];
+}
 */
 import "C"
 
