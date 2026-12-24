@@ -182,7 +182,7 @@ func (p *genericProvider) startRefresh(reg *registry.Registry) {
 	}
 	p.stopCh = make(chan struct{})
 	go func() {
-		if _, err := p.refreshOnce(); err != nil {
+		if _, err := p.refreshOnce(false); err != nil {
 			log.Printf("generic %s: %v", p.name, err)
 		}
 		ticker := time.NewTicker(30 * time.Minute)
@@ -190,7 +190,7 @@ func (p *genericProvider) startRefresh(reg *registry.Registry) {
 		for {
 			select {
 			case <-ticker.C:
-				if _, err := p.refreshOnce(); err != nil {
+				if _, err := p.refreshOnce(false); err != nil {
 					log.Printf("generic %s: %v", p.name, err)
 				}
 			case <-p.stopCh:
@@ -214,11 +214,11 @@ func (p *genericProvider) stopRefresh() {
 	}
 }
 
-func (p *genericProvider) refreshOnce() (int, error) {
+func (p *genericProvider) refreshOnce(force bool) (int, error) {
 	p.applyMu.Lock()
 	stopped := p.stopped
 	p.applyMu.Unlock()
-	if stopped || !p.liveEnabled() {
+	if stopped || (!force && !p.liveEnabled()) {
 		return 0, nil
 	}
 	if p.discoveryURL() == "" {

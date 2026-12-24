@@ -284,21 +284,21 @@ func (p *workBuddyProvider) saveOwnCatalogCache(models []registry.Model) {
 func (p *workBuddyProvider) startCatalogRefresh(reg *registry.Registry) {
 	p.reg = reg
 	go func() {
-		if _, err := p.refreshCatalogOnce(); err != nil {
+		if _, err := p.refreshCatalogOnce(false); err != nil {
 			log.Printf("workbuddy %s: %v", p.name, err)
 		}
 		ticker := time.NewTicker(30 * time.Minute)
 		defer ticker.Stop()
 		for range ticker.C {
-			if _, err := p.refreshCatalogOnce(); err != nil {
+			if _, err := p.refreshCatalogOnce(false); err != nil {
 				log.Printf("workbuddy %s: %v", p.name, err)
 			}
 		}
 	}()
 }
 
-func (p *workBuddyProvider) refreshCatalogOnce() (int, error) {
-	if !p.liveEnabled() {
+func (p *workBuddyProvider) refreshCatalogOnce(force bool) (int, error) {
+	if !force && !p.liveEnabled() {
 		return 0, nil
 	}
 	cred, err := p.credential()

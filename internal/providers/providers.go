@@ -91,15 +91,16 @@ func (rt *Runtime) CheckCredential() (string, error) {
 	return fmt.Sprintf("domain=%s uid=%s accessToken expires %s", cred.Domain, cred.UID, expires), nil
 }
 
-// RefreshCatalog 同步刷新 workbuddy 目录并更新注册表，返回模型总数。非 workbuddy 渠道直接返回当前数。
+// RefreshCatalog 手动强制刷新目录并更新可用模型缓存，返回模型总数。
+// 即使渠道当前停用也允许刷新，便于启用前确认上游模型；停用渠道不会写入路由注册表。
 func (rt *Runtime) RefreshCatalog() (int, error) {
 	if rt.wb == nil {
 		if rt.gen != nil {
-			return rt.gen.refreshOnce()
+			return rt.gen.refreshOnce(true)
 		}
 		return len(rt.AllModels()), nil
 	}
-	return rt.wb.refreshCatalogOnce()
+	return rt.wb.refreshCatalogOnce(true)
 }
 
 // APIKeyValue 返回渠道密钥：先取显式配置（支持 ${ENV}），再按 KeyEnvs 逐个查环境变量。

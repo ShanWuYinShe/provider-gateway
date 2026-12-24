@@ -39,6 +39,7 @@ var BuiltinPresets = map[string]BuiltinPreset{
 		APIKeyEnv:   "OPENAI_API_KEY",
 		BaseURL:     "https://api.openai.com/v1",
 		Protocols:   []string{"responses"},
+		ModelsURL:   "https://api.openai.com/v1/models",
 		QuotaURL:    "https://api.openai.com/v1/dashboard/billing/subscription",
 		QuotaFormat: &QuotaFormat{
 			Label: "OpenAI 订阅额度", Unit: "USD",

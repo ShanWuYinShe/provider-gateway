@@ -164,11 +164,11 @@ func TestRefreshCatalogDisabledAndNoCredential(t *testing.T) {
 		t.Fatal("static fallback catalog expected")
 	}
 	p.enabledFn = func() bool { return false }
-	if n, err := p.refreshCatalogOnce(); n != 0 || err != nil {
+	if n, err := p.refreshCatalogOnce(false); n != 0 || err != nil {
 		t.Fatalf("disabled refresh = %d, %v", n, err)
 	}
 	p.enabledFn = func() bool { return true }
-	if _, err := p.refreshCatalogOnce(); err == nil {
+	if _, err := p.refreshCatalogOnce(true); err == nil {
 		t.Fatal("refresh without any credential must error")
 	}
 	if len(p.models()) != before {

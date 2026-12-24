@@ -120,8 +120,9 @@ func TestGenericDiscoveryFailureKeepsStatic(t *testing.T) {
 	}
 }
 
-func TestOpenRouterPresetRefreshDiscoversModels(t *testing.T) {
+func TestOpenRouterPresetRefreshDiscoversModelsWhileDisabled(t *testing.T) {
 	up := discoveryServer(t, http.StatusOK)
+	disabled := false
 	cfg := &config.Config{
 		Listen: "127.0.0.1:0",
 		Providers: map[string]config.ProviderConfig{
@@ -131,10 +132,11 @@ func TestOpenRouterPresetRefreshDiscoversModels(t *testing.T) {
 				ModelsURL: up.URL + "/models",
 				Protocols: []string{"openai"},
 				Catalog:   []config.ModelCatalogEntry{{ID: "meta/muse-ember-1.1:free"}},
+				Enabled:   &disabled,
 			},
 		},
 	}
-	_, runtimes, err := Build(cfg)
+	reg, runtimes, err := Build(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,6 +158,9 @@ func TestOpenRouterPresetRefreshDiscoversModels(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("discovered OpenRouter model missing: %+v", rt.AllModels())
+	}
+	if _, err := reg.Resolve("openrouter/test/new-one"); err == nil {
+		t.Fatal("手动刷新停用渠道时不得把模型写入路由注册表")
 	}
 }
 
