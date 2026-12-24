@@ -174,12 +174,12 @@ func TestUsageTrackerReadsWorkBuddyCacheFields(t *testing.T) {
 	tracker := usageTracker{format: registry.FormatOpenAI}
 	tracker.Observe(map[string]any{
 		"usage": map[string]any{
-			"prompt_tokens":            float64(90),
-			"completion_tokens":        float64(10),
-			"prompt_cache_hit_tokens":  float64(30),
-			"prompt_cache_miss_tokens": float64(60),
+			"prompt_tokens":             float64(90),
+			"completion_tokens":         float64(10),
+			"prompt_cache_hit_tokens":   float64(30),
+			"prompt_cache_miss_tokens":  float64(60),
 			"prompt_cache_write_tokens": float64(5),
-			"prompt_tokens_details":    map[string]any{"cached_tokens": float64(0)},
+			"prompt_tokens_details":     map[string]any{"cached_tokens": float64(0)},
 		},
 	})
 	input, output, cached, reported := tracker.Result()
