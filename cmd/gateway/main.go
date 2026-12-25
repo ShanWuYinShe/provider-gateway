@@ -93,7 +93,7 @@ func checkinTargets(cfg *config.Config, runtimes map[string]*providers.Runtime) 
 		runtime := rt
 		targets = append(targets, checkin.Target{
 			Provider: name,
-			Enabled:  pc.DailyCheckinEnabled(),
+			Enabled:  pc.DailyCheckinRunnable(),
 			At:       pc.DailyCheckinAt(),
 			Run:      runtime.Checkin,
 		})

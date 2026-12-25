@@ -54,6 +54,10 @@ export function RefreshQuotas() {
   return window['go']['main']['App']['RefreshQuotas']();
 }
 
+export function RunWorkBuddyCheckin(arg1) {
+  return window['go']['main']['App']['RunWorkBuddyCheckin'](arg1);
+}
+
 export function SetAllHarnessAutoSync(arg1) {
   return window['go']['main']['App']['SetAllHarnessAutoSync'](arg1);
 }
@@ -92,6 +96,10 @@ export function SetProviderAPIKey(arg1, arg2) {
 
 export function SetProviderEnabled(arg1, arg2) {
   return window['go']['main']['App']['SetProviderEnabled'](arg1, arg2);
+}
+
+export function SetWorkBuddyDailyCheckin(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetWorkBuddyDailyCheckin'](arg1, arg2, arg3);
 }
 
 export function StartGateway() {

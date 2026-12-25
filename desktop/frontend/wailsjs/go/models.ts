@@ -113,6 +113,38 @@ export namespace desktopapp {
 		    return a;
 		}
 	}
+	export class DailyCheckinView {
+	    enabled: boolean;
+	    runnable: boolean;
+	    at: string;
+	    status?: string;
+	    credit?: number;
+	    dailyCredit?: number;
+	    streakDays?: number;
+	    message?: string;
+	    error?: string;
+	    checkedAt?: string;
+	    nextRetryAt?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new DailyCheckinView(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.runnable = source["runnable"];
+	        this.at = source["at"];
+	        this.status = source["status"];
+	        this.credit = source["credit"];
+	        this.dailyCredit = source["dailyCredit"];
+	        this.streakDays = source["streakDays"];
+	        this.message = source["message"];
+	        this.error = source["error"];
+	        this.checkedAt = source["checkedAt"];
+	        this.nextRetryAt = source["nextRetryAt"];
+	    }
+	}
 	export class EndpointView {
 	    baseUrl: string;
 	    protocols: string[];
@@ -322,6 +354,7 @@ export namespace desktopapp {
 	    models: ModelView[];
 	    endpoint?: EndpointView;
 	    quota?: QuotaView;
+	    dailyCheckin?: DailyCheckinView;
 	
 	    static createFrom(source: any = {}) {
 	        return new ProviderView(source);
@@ -343,6 +376,7 @@ export namespace desktopapp {
 	        this.models = this.convertValues(source["models"], ModelView);
 	        this.endpoint = this.convertValues(source["endpoint"], EndpointView);
 	        this.quota = this.convertValues(source["quota"], QuotaView);
+	        this.dailyCheckin = this.convertValues(source["dailyCheckin"], DailyCheckinView);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

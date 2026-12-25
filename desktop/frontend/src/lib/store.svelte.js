@@ -1,4 +1,4 @@
-import { api } from './utils.js';
+import { api, fmtQuotaReset } from './utils.js';
 
 const MODEL_PAGE = 60;
 
@@ -169,6 +169,91 @@ export function selectProvider(name) {
 
 export function enabledCountOf(p) {
   return (p.models || []).filter((m) => m.enabled).length;
+}
+
+function fmtCreditNumber(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '0';
+  return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+function checkinTimeText(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+// 把后端签到视图归一化成桌面 UI 的标签、状态色与说明。
+export function dailyCheckinMeta(view) {
+  const v = view || {};
+  const status = v.status || '';
+  const at = v.at || '09:00';
+  const time = checkinTimeText(v.checkedAt);
+  const streak = Number(v.streakDays) > 0 ? '连续 ' + v.streakDays + ' 天' : '';
+  if (status === 'claimed') {
+    const parts = [];
+    if (Number(v.credit) > 0) parts.push('+' + fmtCreditNumber(v.credit) + ' 积分');
+    if (streak) parts.push(streak);
+    if (time) parts.push(time);
+    return { chip: 'chip-success', label: '今日已领取', detail: parts.join(' · ') || v.message || '已领取今日积分' };
+  }
+  if (status === 'already') {
+    const parts = [streak, time].filter(Boolean);
+    return { chip: 'chip-success', label: '今日已签到', detail: parts.join(' · ') || '今日已完成' };
+  }
+  if (status === 'inactive') {
+    return { chip: 'chip-muted', label: '活动未开启', detail: '今日跳过，次日重新检查' + (time ? ' · ' + time : '') };
+  }
+  if (status === 'ineligible') {
+    return { chip: 'chip-warn', label: '不可参与', detail: v.message || '当前账号不满足活动条件' };
+  }
+  if (status === 'pending') {
+    return { chip: 'chip-warn', label: '处理中', detail: v.nextRetryAt ? '将在 ' + fmtQuotaReset(v.nextRetryAt) + ' 重试' : '上游处理中，稍后重试' };
+  }
+  if (status === 'failed') {
+    const detail = v.error || v.message || '签到失败';
+    return { chip: 'chip-danger', label: '签到失败', detail: v.nextRetryAt ? detail + ' · 将在 ' + fmtQuotaReset(v.nextRetryAt) + ' 重试' : detail };
+  }
+  if (!v.enabled) {
+    return { chip: 'chip-muted', label: '今日未签到', detail: '自动签到已关闭，可点击「立即签到」' };
+  }
+  if (v.runnable === false) {
+    return { chip: 'chip-muted', label: '今日未签到', detail: '渠道已停用，启用渠道后自动执行；可点击「立即签到」' };
+  }
+  return { chip: 'chip-muted', label: '今日未签到', detail: '将于每天 ' + at + '（北京时间）自动执行' };
+}
+
+export function isCheckinBusy(name, action) {
+  return Boolean(ui.busy[name + ':checkin:' + action]);
+}
+
+export async function setWorkBuddyDailyCheckin(name, enabled, at) {
+  const key = name + ':checkin:config';
+  if (ui.busy[key]) return;
+  ui.busy[key] = true;
+  try {
+    await api().SetWorkBuddyDailyCheckin(name, Boolean(enabled), String(at || '09:00'));
+  } catch (e) {
+    await showError('保存每日签到设置失败', e);
+  } finally {
+    delete ui.busy[key];
+    await refresh();
+  }
+}
+
+export async function runWorkBuddyCheckin(name) {
+  const key = name + ':checkin:run';
+  if (ui.busy[key]) return;
+  ui.busy[key] = true;
+  try {
+    await api().RunWorkBuddyCheckin(name);
+  } catch (e) {
+    await showError('签到未成功', e);
+  } finally {
+    delete ui.busy[key];
+    await refresh();
+  }
 }
 
 // 按监控记录的 provider/model 查找展示别名（未返回别名时保持原 ID）。

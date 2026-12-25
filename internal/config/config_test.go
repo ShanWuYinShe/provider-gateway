@@ -267,6 +267,12 @@ func TestDailyCheckinDefaultsAndOverrides(t *testing.T) {
 	if !defaults.Providers["workbuddy"].DailyCheckinEnabled() || defaults.Providers["workbuddy"].DailyCheckinAt() != DefaultDailyCheckinAt {
 		t.Fatalf("omitted workbuddy dailyCheckin must default to enabled at %s", DefaultDailyCheckinAt)
 	}
+	disabled := defaults.Providers["workbuddy"]
+	off := false
+	disabled.Enabled = &off
+	if !disabled.DailyCheckinEnabled() || disabled.DailyCheckinRunnable() {
+		t.Fatalf("check-in setting must stay enabled independently while disabled channel is not runnable: %+v", disabled)
+	}
 }
 
 func TestDailyCheckinValidation(t *testing.T) {

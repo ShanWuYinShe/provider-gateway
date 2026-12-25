@@ -125,6 +125,14 @@ func (a *App) CheckCredential(provider string) (string, error) {
 	return a.core.CheckCredential(provider)
 }
 
+func (a *App) SetWorkBuddyDailyCheckin(provider string, enabled bool, at string) error {
+	return a.core.SetWorkBuddyDailyCheckin(provider, enabled, at)
+}
+
+func (a *App) RunWorkBuddyCheckin(provider string) (desktopapp.DailyCheckinView, error) {
+	return a.core.RunWorkBuddyCheckin(provider)
+}
+
 func (a *App) RefreshQuotas() (map[string]desktopapp.QuotaView, error) {
 	return a.core.RefreshQuotas()
 }

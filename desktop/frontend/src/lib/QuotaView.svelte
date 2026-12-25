@@ -1,5 +1,5 @@
 <script>
-  import { ui, refresh, selectProvider, showError } from './store.svelte.js';
+  import { ui, refresh, selectProvider, showError, dailyCheckinMeta, isCheckinBusy, setWorkBuddyDailyCheckin, runWorkBuddyCheckin } from './store.svelte.js';
   import { fmtQuotaTime, fmtQuotaReset, providerTypeLabel } from './utils.js';
 
   function statusOf(q) {
@@ -45,6 +45,7 @@
   function quotaOf(p) { return p.quota || { status: 'loading' }; }
   function statusOfQuota(p) { return statusOf(quotaOf(p)); }
   function bodyOfQuota(p) { return bodyOf(quotaOf(p)); }
+  function checkinMetaOf(p) { return dailyCheckinMeta(p.dailyCheckin); }
   async function refreshQuotas() {
     if (ui.busy[busyKey('all')]) return;
     ui.busy[busyKey('all')] = true;
@@ -128,6 +129,37 @@
             {#if bodyOfQuota(p).hint}<div class={"quota-metric-hint" + (bodyOfQuota(p).isError ? " is-error" : "")} title={bodyOfQuota(p).hint}>{bodyOfQuota(p).hint}</div>{/if}
           {/if}
         </div>
+        {#if p.isWorkBuddy && p.dailyCheckin}
+          <div class="quota-checkin" id={'quotaCheckin-' + p.name} role="group" aria-label={p.name + ' 每日签到'}>
+            <div class="quota-checkin-head">
+              <span class="quota-checkin-title">每日签到</span>
+              <span class={"chip " + checkinMetaOf(p).chip}>{checkinMetaOf(p).label}</span>
+              <label class="switch checkin-switch" title="按北京时间每天自动执行签到">
+                <input type="checkbox" checked={p.dailyCheckin.enabled} aria-label={p.name + ' 每日自动签到'}
+                  disabled={isCheckinBusy(p.name, 'config')}
+                  onchange={(ev) => setWorkBuddyDailyCheckin(p.name, ev.currentTarget.checked, p.dailyCheckin.at)} />
+                <span class="switch-track" aria-hidden="true"></span>
+                <span class="switch-text">自动签到</span>
+              </label>
+            </div>
+            <div class="quota-checkin-detail" aria-live="polite" title={checkinMetaOf(p).detail}>{checkinMetaOf(p).detail}</div>
+            <div class="quota-checkin-controls">
+              <label class="checkin-time" title="每日自动签到时间（北京时间 UTC+8）">
+                <span>每天</span>
+                <input type="time" value={p.dailyCheckin.at || '09:00'} aria-label={p.name + ' 每日签到时间（北京时间）'}
+                  disabled={isCheckinBusy(p.name, 'config')}
+                  onchange={(ev) => setWorkBuddyDailyCheckin(p.name, p.dailyCheckin.enabled, ev.currentTarget.value)} />
+                <span>北京时间</span>
+              </label>
+              <button type="button" class="btn btn-small btn-primary checkin-run" id={'btnQuotaCheckin-' + p.name}
+                disabled={isCheckinBusy(p.name, 'run')}
+                title="使用当前 WorkBuddy 桌面登录态立即签到"
+                onclick={() => runWorkBuddyCheckin(p.name)}>
+                {isCheckinBusy(p.name, 'run') ? '签到中…' : '立即签到'}
+              </button>
+            </div>
+          </div>
+        {/if}
         <div class="quota-card-foot">
           <span>{p.enabled ? '渠道已启用' : '渠道已停用'}</span>
           <div class="quota-card-actions">

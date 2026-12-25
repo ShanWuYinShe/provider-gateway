@@ -28,6 +28,8 @@ export function RefreshProviderQuota(arg1:string):Promise<desktopapp.QuotaView>;
 
 export function RefreshQuotas():Promise<Record<string, desktopapp.QuotaView>>;
 
+export function RunWorkBuddyCheckin(arg1:string):Promise<desktopapp.DailyCheckinView>;
+
 export function SetAllHarnessAutoSync(arg1:boolean):Promise<void>;
 
 export function SetAllModelsEnabled(arg1:string,arg2:boolean):Promise<void>;
@@ -47,6 +49,8 @@ export function SetModelEnabled(arg1:string,arg2:string,arg3:boolean):Promise<vo
 export function SetProviderAPIKey(arg1:string,arg2:string):Promise<void>;
 
 export function SetProviderEnabled(arg1:string,arg2:boolean):Promise<void>;
+
+export function SetWorkBuddyDailyCheckin(arg1:string,arg2:boolean,arg3:string):Promise<void>;
 
 export function StartGateway():Promise<void>;
 
