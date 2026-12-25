@@ -390,6 +390,7 @@ Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原
 - WorkBuddy 5.13.2 国内凭据的 `auth.domain` 为 `www.workbuddy.cn`：网关据此把聊天、额度与刷新切到 `https://www.workbuddy.cn`，目录改用 `/v3/config`，并携带 WorkBuddy App/CLI UA 与 `X-IDE-Type: WorkBuddy` 等官方渠道头；旧 `www.codebuddy.cn` 凭据仍兼容 `copilot.tencent.com` / `www.codebuddy.cn` 的原基址与目录路径。
 - WorkBuddy 5.6+ 桌面端把 `accessToken` / `refreshToken` 以 `$wbEncrypted` 信封（AES-256-GCM + 认证上下文 AAD）加密落盘。网关按 dsh-any-connect 插件实测的协议，以 `ELECTRON_RUN_AS_NODE=1 <桌面App Electron> -e <helper脚本>` 子进程取出 at-rest 密钥后在内存解密，不启动 GUI。WorkBuddy 5.13.1+ 将登录态等数据目录迁移到 `~/.workbuddy/`（国际版 `~/.workbuddy-ai/`），网关优先读取新目录 `auth/` 下的凭据并兼容旧 `CodeBuddyExtension` 路径（旧路径可能残留已吊销的历史 token）；Windows 新版根目录的 `WorkBuddy.exe` 只是启动器，实际 Electron 可执行文件位于 `versions/<version>/WorkBuddy-app.exe`，网关按 `version` + `resources/app.asar` 应用布局自动定位最高版本。
 - 上游强制流式、拒绝非流式：网关对客户端的非流式请求在回程聚合 SSE 分片；`developer` 角色自动改写为 `system`，`tool_choice` 归一为上游要求的字符串形，`reasoning_effort: off` 在不能关闭思考的模型上自动补默认档位，国际版缺 system 首消息时自动插入占位 system。
+- 上游对历史消息校验较严：空内容消息会被过滤（纯工具调用的 assistant 与图片消息保留），空工具结果补 `(empty)` 占位而不是丢弃；无 `call_id` 的附加上下文 `function_call_output`（如 Codex 目标扩展的 `goal_objective`）转为 user 上下文消息，夹在未配对 `tool_calls` 与其结果之间的 system/developer 消息推迟到该批工具结果之后再插入，避免 `a message has empty content` 与 `tool calls and tool results do not match`。
 - 模型目录启动时先用本地缓存（网关自有缓存，或同机 dsh-any-connect 插件的目录缓存），随后后台拉取上游目录刷新，之后每 30 分钟刷新一次；拉取失败保留旧目录。离线且无缓存时回退插件实测的静态名单。
 - token 过期前 5 分钟自动刷新（单飞合并），新凭据只写网关自己的状态文件；上游明确返回 401（服务端提前撤销会话）时按官方协议强制刷新并单飞重放一次，覆盖目录、额度与聊天，刷新 token 同步撤销时明确提示重新登录 WorkBuddy 桌面端。
 

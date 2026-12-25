@@ -43,9 +43,62 @@ func responsesContentToChatParts(content any) any {
 	return textOfContent(content)
 }
 
+func responsesChatContentNonEmpty(content any) bool {
+	switch c := content.(type) {
+	case string:
+		return c != ""
+	case []any:
+		for _, pv := range c {
+			pm := smap(pv)
+			if pm == nil {
+				continue
+			}
+			switch sgetStr(pm, "type") {
+			case "text", "input_text", "output_text":
+				if sgetStr(pm, "text") != "" {
+					return true
+				}
+			case "image_url", "input_image", "image":
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func responsesToChat(req map[string]any, m *registry.Model) (map[string]any, error) {
 	out := map[string]any{}
 	var messages []any
+	pendingToolCalls := map[string]int{}
+	pendingCount := 0
+	var deferred []any
+	addPendingToolCall := func(callID string) {
+		if strings.TrimSpace(callID) == "" {
+			return
+		}
+		pendingToolCalls[callID]++
+		pendingCount++
+	}
+	releasePendingToolCall := func(callID string) {
+		if strings.TrimSpace(callID) == "" {
+			return
+		}
+		if n := pendingToolCalls[callID]; n > 0 {
+			if n == 1 {
+				delete(pendingToolCalls, callID)
+			} else {
+				pendingToolCalls[callID] = n - 1
+			}
+			pendingCount--
+		}
+	}
+	flushDeferred := func() {
+		if pendingCount > 0 || len(deferred) == 0 {
+			return
+		}
+		messages = append(messages, deferred...)
+		deferred = nil
+	}
 	if ins := sgetStr(req, "instructions"); ins != "" {
 		messages = append(messages, map[string]any{"role": "system", "content": ins})
 	}
@@ -54,11 +107,13 @@ func responsesToChat(req map[string]any, m *registry.Model) (map[string]any, err
 			if last, ok := messages[len(messages)-1].(map[string]any); ok && last["role"] == "assistant" {
 				if _, hasTools := last["tool_calls"]; hasTools {
 					last["tool_calls"] = append(last["tool_calls"].([]any), map[string]any{"id": callID, "type": "function", "function": map[string]any{"name": name, "arguments": args}})
+					addPendingToolCall(callID)
 					return
 				}
 			}
 		}
 		messages = append(messages, map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{map[string]any{"id": callID, "type": "function", "function": map[string]any{"name": name, "arguments": args}}}})
+		addPendingToolCall(callID)
 	}
 	switch input := req["input"].(type) {
 	case string:
@@ -80,6 +135,10 @@ func responsesToChat(req map[string]any, m *registry.Model) (map[string]any, err
 				if role == "assistant" {
 					msg["reasoning_content"] = ""
 				}
+				if pendingCount > 0 && (role == "system" || role == "developer") {
+					deferred = append(deferred, msg)
+					continue
+				}
 				messages = append(messages, msg)
 			case "function_call":
 				appendAssistantTool(sgetStr(im, "call_id"), sgetStr(im, "name"), sgetStr(im, "arguments"))
@@ -89,7 +148,24 @@ func responsesToChat(req map[string]any, m *registry.Model) (map[string]any, err
 				if _, isStr := output.(string); !isStr {
 					content = responsesContentToChatParts(output)
 				}
-				messages = append(messages, map[string]any{"role": "tool", "tool_call_id": sgetStr(im, "call_id"), "content": content})
+				callID := sgetStr(im, "call_id")
+				if strings.TrimSpace(callID) == "" {
+					// Codex 的 additional_context_tool_output（如目标扩展的 goal_objective）
+					// 没有 call_id，不是工具调用回执；转成用户上下文消息，避免空 tool_call_id 的非法 tool 消息。
+					if !responsesChatContentNonEmpty(content) {
+						continue
+					}
+					msg := map[string]any{"role": "user", "content": content}
+					if pendingCount > 0 {
+						deferred = append(deferred, msg)
+					} else {
+						messages = append(messages, msg)
+					}
+					continue
+				}
+				messages = append(messages, map[string]any{"role": "tool", "tool_call_id": callID, "content": content})
+				releasePendingToolCall(callID)
+				flushDeferred()
 			case "reasoning":
 				var summary strings.Builder
 				for _, sv := range sgetArr(im, "summary") {
@@ -103,6 +179,7 @@ func responsesToChat(req map[string]any, m *registry.Model) (map[string]any, err
 			}
 		}
 	}
+	messages = append(messages, deferred...)
 	out["messages"] = messages
 	var tools []any
 	for _, tv := range sgetArr(req, "tools") {

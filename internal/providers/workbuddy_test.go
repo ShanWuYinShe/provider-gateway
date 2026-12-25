@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"providergateway/internal/config"
@@ -194,4 +195,68 @@ func TestPrepareBodyDropsEmptyContentMessages(t *testing.T) {
 			t.Fatalf("messages[%d] = %#v, want %#v", i, got[i], want[i])
 		}
 	}
+}
+
+func TestPrepareBodyKeepsToolResultsAndDefersSystem(t *testing.T) {
+	p := newTestWB(t, "workbuddy")
+	msgs := []any{
+		map[string]any{"role": "user", "content": "hi"},
+		map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{
+			map[string]any{"id": "call_1", "type": "function", "function": map[string]any{"name": "f", "arguments": "{}"}},
+			map[string]any{"id": "call_2", "type": "function", "function": map[string]any{"name": "g", "arguments": "{}"}},
+		}},
+		map[string]any{"role": "developer", "content": []any{map[string]any{"type": "input_text", "text": "notice"}}},
+		map[string]any{"role": "tool", "tool_call_id": "call_1", "content": ""},
+		map[string]any{"role": "tool", "tool_call_id": "", "content": "附加目标"},
+		map[string]any{"role": "tool", "tool_call_id": "call_2", "content": "ok"},
+		map[string]any{"role": "user", "content": "after"},
+	}
+	body := map[string]any{"model": "kimi-k3.2-flash", "messages": msgs}
+	if err := p.prepareBody(body); err != nil {
+		t.Fatal(err)
+	}
+	got := body["messages"].([]any)
+	wantRoles := []string{"user", "assistant", "tool", "tool", "system", "user", "user"}
+	if len(got) != len(wantRoles) {
+		t.Fatalf("messages len = %d, want %d: %#v", len(got), len(wantRoles), got)
+	}
+	for i, want := range wantRoles {
+		if role := strField(asStringMap(got[i]), "role"); role != want {
+			t.Fatalf("messages[%d].role = %q, want %q: %#v", i, role, want, got)
+		}
+	}
+	if got := strField(asStringMap(got[2]), "tool_call_id"); got != "call_1" {
+		t.Fatalf("empty tool result dropped or reordered: %#v", got)
+	}
+	if got := testContentText(asStringMap(got[2])["content"]); got != "(empty)" {
+		t.Fatalf("empty tool result content = %q, want (empty)", got)
+	}
+	if got := strField(asStringMap(got[3]), "tool_call_id"); got != "call_2" {
+		t.Fatalf("tool_call_id = %q, want call_2", got)
+	}
+	if got := testContentText(asStringMap(got[4])["content"]); got != "notice" {
+		t.Fatalf("deferred system content = %q", got)
+	}
+	if got := testContentText(asStringMap(got[5])["content"]); got != "附加目标" {
+		t.Fatalf("additional context content = %q", got)
+	}
+	if _, ok := asStringMap(got[5])["tool_call_id"]; ok {
+		t.Fatalf("converted context message still has tool_call_id: %#v", got[5])
+	}
+}
+
+func testContentText(v any) string {
+	switch c := v.(type) {
+	case string:
+		return c
+	case []any:
+		var b strings.Builder
+		for _, pv := range c {
+			if pm := asStringMap(pv); pm != nil {
+				b.WriteString(strField(pm, "text"))
+			}
+		}
+		return b.String()
+	}
+	return ""
 }
