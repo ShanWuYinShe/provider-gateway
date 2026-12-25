@@ -334,6 +334,7 @@ func (a *App) modelsWithDisplayAliases(models []registry.Model) []registry.Model
 }
 
 func (a *App) refreshAllDisplayAliasesLocked() {
+	a.reg.SetDisplayAliases(a.cfg.ModelDisplayNames)
 	for name, rt := range a.runtimes {
 		rt.Cfg = a.cfg.Providers[name]
 		a.reg.ReplaceProvider(name, a.modelsWithDisplayAliases(rt.LiveModels()))

@@ -50,6 +50,10 @@ func TestGenericStaticCatalogAndDiscovery(t *testing.T) {
 	up := discoveryServer(t, http.StatusOK)
 	cfg := &config.Config{
 		Listen: "127.0.0.1:0",
+		ModelDisplayNames: map[string]string{
+			"genx/test/static":  "主力静态",
+			"genx/test/new-one": "发现模型",
+		},
 		Providers: map[string]config.ProviderConfig{
 			"genx": {
 				Type:    "openai-compatible",
@@ -71,6 +75,9 @@ func TestGenericStaticCatalogAndDiscovery(t *testing.T) {
 	if m.Format != registry.FormatAnthropic || m.ContextWindow != 999 || m.MaxTokens != 111 || !m.Reasoning {
 		t.Fatalf("static entry overwritten by discovery: %+v", m)
 	}
+	if m.PublicID() != "genx/test/static" || m.DisplayAlias != "主力静态" {
+		t.Fatalf("static display alias wrong: %+v", m)
+	}
 	// 发现的新模型_defaults 合理。
 	nm := waitForModel(t, reg, "genx/test/new-one")
 	if nm.Format != registry.FormatOpenAI || nm.BaseURL != up.URL || nm.ContextWindow != 2000 || nm.MaxTokens != 777 {
@@ -78,6 +85,9 @@ func TestGenericStaticCatalogAndDiscovery(t *testing.T) {
 	}
 	if len(nm.Input) != 2 || nm.Input[1] != "image" || !nm.Reasoning || strings.Join(nm.ReasoningLevels, ",") != "low,max,persistent" {
 		t.Fatalf("discovered modalities/reasoning wrong: %+v", nm)
+	}
+	if nm.PublicID() != "genx/test/new-one" || nm.DisplayAlias != "发现模型" {
+		t.Fatalf("discovered display alias wrong: %+v", nm)
 	}
 	if _, ok := nm.BaseFor(registry.FormatAnthropic); ok {
 		t.Fatal("generic discovered model must only support openai native")

@@ -119,7 +119,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("anthropic-version") != "" {
 		data := make([]any, 0, len(models))
 		for _, m := range models {
-			data = append(data, map[string]any{"id": m.PublicID(), "type": "model", "display_name": m.DisplayName(), "created_at": "2024-01-01T00:00:00Z"})
+			data = append(data, anthropicModelObject(m))
 		}
 		out := map[string]any{"data": data, "has_more": false}
 		if len(models) > 0 {
@@ -136,23 +136,109 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"object": "list", "data": data})
 }
 
-// modelObject 是 OpenAI 兼容 /v1/models 的模型条目；supported_reasoning_levels
-// 列出该模型可声明的思考等级（不含 off；无思考能力时为 []）。
-// id 保持稳定用于路由，display_name 带费率后缀供 harness 展示。
-func modelObject(m *registry.Model) map[string]any {
-	levels := m.ReasoningLevels
-	if levels == nil {
-		levels = []string{}
+func modelPublicName(m *registry.Model) string {
+	if alias := strings.TrimSpace(m.DisplayAlias); alias != "" {
+		return alias
 	}
-	return map[string]any{
+	return m.PublicID()
+}
+
+func modelInputModalities(input []string) []string {
+	out := make([]string, 0, len(input))
+	seen := make(map[string]bool, len(input))
+	for _, raw := range input {
+		modality := strings.ToLower(strings.TrimSpace(raw))
+		switch modality {
+		case "text", "image", "audio":
+			if !seen[modality] {
+				seen[modality] = true
+				out = append(out, modality)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return []string{"text"}
+	}
+	return out
+}
+
+func modelDefaultReasoningLevel(levels []string) string {
+	valid := make(map[string]bool, len(levels))
+	for _, level := range levels {
+		valid[level] = true
+	}
+	for _, preferred := range []string{"high", "medium", "low", "xhigh", "max", "minimal", "ultra", "persistent"} {
+		if valid[preferred] {
+			return preferred
+		}
+	}
+	if len(levels) > 0 {
+		return levels[0]
+	}
+	return ""
+}
+
+func modelMetadata(m *registry.Model) map[string]any {
+	levels := config.NormalizeReasoningLevels(m.ReasoningLevels)
+	inputModalities := modelInputModalities(m.Input)
+	outputModalities := []string{"text"}
+	supportedParameters := []string{}
+	if m.Reasoning {
+		supportedParameters = append(supportedParameters, "reasoning")
+	}
+	out := map[string]any{
 		"id":                         m.PublicID(),
+		"name":                       modelPublicName(m),
 		"display_name":               m.DisplayName(),
-		"object":                     "model",
-		"created":                    1700000000,
-		"owned_by":                   m.Provider,
+		"input_modalities":           inputModalities,
+		"output_modalities":          outputModalities,
 		"reasoning":                  m.Reasoning,
 		"supported_reasoning_levels": levels,
+		"supported_parameters":       supportedParameters,
+		"architecture": map[string]any{
+			"input_modalities":  inputModalities,
+			"output_modalities": outputModalities,
+		},
 	}
+	if def := modelDefaultReasoningLevel(levels); def != "" {
+		out["default_reasoning_level"] = def
+	}
+	if m.ContextWindow > 0 {
+		out["context_window"] = m.ContextWindow
+		out["context_length"] = m.ContextWindow
+	}
+	if m.MaxTokens > 0 {
+		out["max_output_tokens"] = m.MaxTokens
+		out["max_completion_tokens"] = m.MaxTokens
+	}
+	if m.ContextWindow > 0 || m.MaxTokens > 0 {
+		topProvider := map[string]any{}
+		if m.ContextWindow > 0 {
+			topProvider["context_length"] = m.ContextWindow
+		}
+		if m.MaxTokens > 0 {
+			topProvider["max_completion_tokens"] = m.MaxTokens
+		}
+		out["top_provider"] = topProvider
+	}
+	return out
+}
+
+// modelObject 是 OpenAI 兼容 /v1/models 的模型条目。
+// id 始终是原始可路由模型名；name 优先使用展示别名，display_name 兼容现有调用方。
+func modelObject(m *registry.Model) map[string]any {
+	out := modelMetadata(m)
+	out["object"] = "model"
+	out["created"] = 1700000000
+	out["owned_by"] = m.Provider
+	return out
+}
+
+func anthropicModelObject(m *registry.Model) map[string]any {
+	out := modelMetadata(m)
+	out["type"] = "model"
+	out["created_at"] = "2024-01-01T00:00:00Z"
+	return out
 }
 
 func (s *Server) handleModel(w http.ResponseWriter, r *http.Request) {
@@ -163,7 +249,7 @@ func (s *Server) handleModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Header.Get("anthropic-version") != "" {
-		writeJSON(w, 200, map[string]any{"id": m.PublicID(), "type": "model", "display_name": m.DisplayName(), "created_at": "2024-01-01T00:00:00Z"})
+		writeJSON(w, 200, anthropicModelObject(m))
 		return
 	}
 	writeJSON(w, 200, modelObject(m))

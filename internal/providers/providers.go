@@ -324,6 +324,7 @@ func Build(cfg *config.Config) (*registry.Registry, map[string]*Runtime, error) 
 		return nil, nil, err
 	}
 	reg := registry.New(cfg.Aliases)
+	reg.SetDisplayAliases(cfg.ModelDisplayNames)
 	runtimes := map[string]*Runtime{}
 	for name, pc := range cfg.Providers {
 		rt, err := NewRuntime(cfg, name, pc, reg)
