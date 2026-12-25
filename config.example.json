@@ -12,11 +12,19 @@
     },
     "workbuddy": {
       "type": "workbuddy",
-      "enabled": true
+      "enabled": true,
+      "dailyCheckin": {
+        "enabled": true,
+        "at": "09:00"
+      }
     },
     "workbuddy-ai": {
       "type": "workbuddy",
-      "enabled": true
+      "enabled": true,
+      "dailyCheckin": {
+        "enabled": true,
+        "at": "09:00"
+      }
     },
     "openai": {
       "type": "custom",

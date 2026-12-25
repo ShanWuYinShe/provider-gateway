@@ -23,6 +23,7 @@ func (a *App) startup(ctx context.Context) {
 	windowVisible.ok = true
 	windowVisible.mu.Unlock()
 	go a.core.RunQuotaAutoRefresh(ctx)
+	go a.core.RunDailyCheckins(ctx)
 	a.ctxMu.Lock()
 	a.ctx = ctx
 	a.ctxMu.Unlock()

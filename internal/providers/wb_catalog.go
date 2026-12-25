@@ -98,6 +98,8 @@ type workBuddyProvider struct {
 
 	// quotaBaseOverride 仅测试用：替换 billingBase，生产为空。
 	quotaBaseOverride string
+	// checkinBaseOverride 仅测试用：替换每日签到的 billingBase，生产为空。
+	checkinBaseOverride string
 }
 
 func (p *workBuddyProvider) liveEnabled() bool {

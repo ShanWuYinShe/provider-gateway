@@ -238,3 +238,49 @@ func TestLoadModelDisplayNames(t *testing.T) {
 		t.Fatalf("display name must not become routing alias: %v", cfg.Aliases)
 	}
 }
+
+func TestDailyCheckinDefaultsAndOverrides(t *testing.T) {
+	clearGatewayEnv(t)
+	path := writeConfig(t, `{
+		"providers": {
+			"workbuddy": {"dailyCheckin": {"enabled": false}},
+			"workbuddy-ai": {"dailyCheckin": {"at": "08:30"}}
+		}
+	}`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wb := cfg.Providers["workbuddy"]
+	if wb.DailyCheckinEnabled() || wb.DailyCheckinAt() != DefaultDailyCheckinAt {
+		t.Fatalf("disabled workbuddy checkin = enabled:%v at:%q", wb.DailyCheckinEnabled(), wb.DailyCheckinAt())
+	}
+	ai := cfg.Providers["workbuddy-ai"]
+	if !ai.DailyCheckinEnabled() || ai.DailyCheckinAt() != "08:30" {
+		t.Fatalf("workbuddy-ai checkin = enabled:%v at:%q", ai.DailyCheckinEnabled(), ai.DailyCheckinAt())
+	}
+
+	defaults, err := Load(filepath.Join(t.TempDir(), "absent.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !defaults.Providers["workbuddy"].DailyCheckinEnabled() || defaults.Providers["workbuddy"].DailyCheckinAt() != DefaultDailyCheckinAt {
+		t.Fatalf("omitted workbuddy dailyCheckin must default to enabled at %s", DefaultDailyCheckinAt)
+	}
+}
+
+func TestDailyCheckinValidation(t *testing.T) {
+	clearGatewayEnv(t)
+	cases := map[string]string{
+		"invalid hour":      `{"providers":{"workbuddy":{"dailyCheckin":{"at":"24:00"}}}}`,
+		"single digit hour": `{"providers":{"workbuddy":{"dailyCheckin":{"at":"9:00"}}}}`,
+		"invalid minute":    `{"providers":{"workbuddy":{"dailyCheckin":{"at":"09:60"}}}}`,
+		"non-workbuddy":     `{"providers":{"deepseek":{"dailyCheckin":{"enabled":true}}}}`,
+	}
+	for name, doc := range cases {
+		path := writeConfig(t, doc)
+		if _, err := Load(path); err == nil {
+			t.Fatalf("%s: must be rejected", name)
+		}
+	}
+}

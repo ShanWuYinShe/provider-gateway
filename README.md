@@ -4,7 +4,7 @@
 
 - **DeepSeek 官方 API**（`DEEPSEEK_API_KEY`）：`deepseek-flash`、`deepseek-v4-pro`，OpenAI 兼容端点直连。
 - **OpenCode Go**（`OPENCODE_GO_API_KEY`，回退 `OPENCODE_API_KEY`）：31 个文本模型，按各模型原生 wire（Anthropic / OpenAI Chat / OpenAI Responses）直连；`gemini-4-argon` 走网关 OpenAI 入口（官方文档说明网关自带协议转换）。
-- **WorkBuddy 国内版 / 国际版**（`workbuddy` / `workbuddy-ai`）：复用本机 WorkBuddy 桌面 App 的登录态，自动读取桌面凭据、解密 `$wbEncrypted` 信封、刷新 token、拉取模型目录，聊天走官方 OpenAI 形 `/v2/chat/completions` 并补齐渠道校验头。
+- **WorkBuddy 国内版 / 国际版**（`workbuddy` / `workbuddy-ai`）：复用本机 WorkBuddy 桌面 App 的登录态，自动读取桌面凭据、解密 `$wbEncrypted` 信封、刷新 token、拉取模型目录，聊天走官方 OpenAI 形 `/v2/chat/completions` 并补齐渠道校验头；按北京时间每天自动领取签到积分。
 - **内置 Provider 预设**（`openai` / `openrouter` / `anthropic` / `gemini`）：协议、目录、额度接口与 `quotaFormat` 均内置于程序代码，开启即生效，无需手写自定义端点；
 - **自定义 API 端点**（`custom`）：有公开 API 的其它 provider 可在桌面版用「添加渠道」→「自定义 API 端点」接入；声明 OpenAI Chat / Anthropic Messages / OpenAI Responses 中支持的协议、各协议 base URL、模型列表 URL 与额度 URL，并可用 `quotaFormat` 自定义任意额度 JSON 的字段路径解析。
 
@@ -176,6 +176,7 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 | `providers.<name>.type` | `workbuddy` / `custom`（旧配置中的 `deepseek`、`opencode-go`、`openai-compatible` 自动兼容） |
 | `providers.<name>.apiKeyEnv` | 上游密钥的环境变量名（`apiKey` 字段可直接填值或 `${ENV}` 展开） |
 | `providers.<name>.enabled` | 是否启用该渠道（不启用则其模型不可见、也不会去读凭据） |
+| `providers.<name>.dailyCheckin` | 仅 `type=workbuddy`：每日自动签到配置。`enabled` 缺省 `true`；`at` 为北京时间 `HH:MM`（UTC+8），缺省 `09:00`。示例：`{"enabled":true,"at":"09:00"}`；设为 `{"enabled":false}` 可关闭 |
 | `providers.<name>.models` | 仅激活列表内的模型 id（裸 id）；缺省/`null`=全部激活，`[]`=全部停用。桌面版里逐个勾选即写这个字段 |
 | `providers.<name>.catalog` | `openai-compatible` / `custom`：静态模型目录条目（`id` 必填，`format`/`baseUrl`/`contextWindow`/`maxTokens`/`input`/`reasoning`/`reasoningLevels` 可选，缺省为 OpenAI 格式、渠道基址、纯文本）。`reasoningLevels` 可写 `minimal` / `low` / `medium` / `high` / `xhigh` / `max` / `ultra` / `persistent`，非空时自动视为支持推理。条目元数据优先于自动发现；`openai-compatible` 启动自动拉 `{baseUrl}/models` 补齐发现目录，之后每 30 分钟刷新，失败保留现有目录。桌面版对该类渠道显示「刷新模型列表」按钮 |
 | `providers.<name>.protocols` | 仅 `custom`：受支持协议，取值 `openai` / `anthropic` / `responses`（至少一个）；发现与静态目录的模型都继承该协议集。顺序无关，主协议固定按 OpenAI → Anthropic → Responses 优先 |
@@ -189,7 +190,7 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 | `modelDisplayNames` | 仅覆盖展示名称的映射，如 `{"workbuddy/glm-5.3": "我的主力"}`；费率后缀自动附加，不影响模型 ID 与路由 |
 | `desktop.harnessAutoSync` | 桌面 App 设置：按 harness id（如 `codex`、`dsh`）控制模型目录变化时是否自动同步导出文件；缺省为全部关闭 |
 
-网关会在 `~/.provider-gateway/`（可用 `PROVIDER_GATEWAY_HOME` 改）维护 WorkBuddy 的刷新后凭据副本（0600）与模型目录缓存；桌面端凭据文件只读、永不写回。
+网关会在 `~/.provider-gateway/`（可用 `PROVIDER_GATEWAY_HOME` 改）维护 WorkBuddy 的刷新后凭据副本、模型目录缓存与每日签到状态 `checkin-state.json`（均 0600）；桌面端凭据文件只读、永不写回。
 
 通用 OpenAI 兼容渠道示例（以 OpenRouter 为例，`config.example.json` 里默认停用，填好密钥并启用即可）：
 
@@ -393,6 +394,7 @@ Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原
 - 上游对历史消息校验较严：空内容消息会被过滤（纯工具调用的 assistant 与图片消息保留），空工具结果补 `(empty)` 占位而不是丢弃；无 `call_id` 的附加上下文 `function_call_output`（如 Codex 目标扩展的 `goal_objective`）转为 user 上下文消息，夹在未配对 `tool_calls` 与其结果之间的 system/developer 消息推迟到该批工具结果之后再插入，避免 `a message has empty content` 与 `tool calls and tool results do not match`。
 - 模型目录启动时先用本地缓存（网关自有缓存，或同机 dsh-any-connect 插件的目录缓存），随后后台拉取上游目录刷新，之后每 30 分钟刷新一次；拉取失败保留旧目录。离线且无缓存时回退插件实测的静态名单。
 - token 过期前 5 分钟自动刷新（单飞合并），新凭据只写网关自己的状态文件；上游明确返回 401（服务端提前撤销会话）时按官方协议强制刷新并单飞重放一次，覆盖目录、额度与聊天，刷新 token 同步撤销时明确提示重新登录 WorkBuddy 桌面端。
+- **每日自动签到**：命令行网关与桌面 App（含窗口隐藏到托盘期间）都会在后台按北京时间调度 `workbuddy` / `workbuddy-ai`。默认每天 `09:00` 执行；进程在当天计划时间之后才启动、从睡眠唤醒或错过整点时，会在下一次检查立即补签。每次先查签到活动状态，只有活动开启且当天未签才调用领取接口；已签到、活动未开启或账号不满足参与条件会在当天停止重复请求。网络、鉴权、限流或上游处理失败时按 `15 / 30 / 60` 分钟退避重试（上游明确返回处理中时为 5 分钟），跨日后重新开始；结果与下次重试时间写入 `$PROVIDER_GATEWAY_HOME/checkin-state.json`（默认 `~/.provider-gateway/checkin-state.json`，0600，不含 token）。仅已启用渠道会执行，时间可用 `dailyCheckin.at` 覆盖。
 
 ## 转换与已知限制
 
@@ -444,7 +446,7 @@ Makefile 会在需要时自动安装与 `desktop/go.mod` 匹配的 Wails CLI；L
 
 macOS 桌面构建固定使用 Go 1.26.12（最后支持 macOS 12 的版本），并把 Go、Wails、CLI 与 `Info.plist` 的最低系统版本统一为 12.0；需要其它目标时可执行 `make mac MACOS_DEPLOYMENT_TARGET=<版本>`（不得低于所用 Go 工具链支持的最低 macOS 版本）。当前 Wails 2.15 要求 Go 1.25+，因此 12.0 是保留现有依赖时的兼容下限。
 
-结构：`cmd/gateway` 入口；`internal/config` 配置；`internal/registry` 模型注册与路由；`internal/providers` 三家渠道（WorkBuddy 的凭据/解密/目录/整形分别在 `wb_auth.go`、`wb_token.go`、`wb_catalog.go`、`wb_prepare.go`）；`internal/translate` 跨格式翻译与流式转换；`internal/server` HTTP 服务与分发；`internal/upstream` 上游客户端；`scripts/refresh-opencode-go-models.py` OpenCode Go 目录刷新脚本。
+结构：`cmd/gateway` 入口；`internal/config` 配置；`internal/registry` 模型注册与路由；`internal/providers` 三家渠道（WorkBuddy 的凭据/解密/目录/整形/签到分别在 `wb_auth.go`、`wb_token.go`、`wb_catalog.go`、`wb_prepare.go`、`wb_checkin.go`）；`internal/checkin` 每日自动签到调度与状态；`internal/translate` 跨格式翻译与流式转换；`internal/server` HTTP 服务与分发；`internal/upstream` 上游客户端；`scripts/refresh-opencode-go-models.py` OpenCode Go 目录刷新脚本。
 
 ### OpenCode Go 目录刷新
 
