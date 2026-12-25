@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"providergateway/internal/config"
@@ -53,10 +52,11 @@ func TestOpenCodeQuotaMetrics(t *testing.T) {
 	rt.Cfg = config.ApplyPreset("opencode-go", rt.Cfg)
 	rt.Cfg.QuotaFormat = config.BuiltinPresets["opencode-go"].QuotaFormat
 	res := rt.QueryQuota(context.Background())
-	if res.Status != QuotaStatusOK || len(res.Metrics) != 1 {
+	if res.Status != QuotaStatusOK || len(res.Metrics) != 3 {
 		t.Fatalf("res = %+v", res)
 	}
-	if !strings.Contains(res.Metrics[0].Text, "5小时 25%") || !strings.Contains(res.Metrics[0].Text, "每周 100%") || !strings.Contains(res.Metrics[0].Text, "每月 55%") {
+	if res.Metrics[0].Label != "5 小时" || res.Metrics[0].Percent == nil || *res.Metrics[0].Percent != 25 ||
+		res.Metrics[1].Status != "rate-limited" || res.Metrics[2].Label != "每月" {
 		t.Fatalf("metrics = %+v", res.Metrics)
 	}
 }

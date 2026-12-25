@@ -160,10 +160,10 @@ var BuiltinPresets = map[string]BuiltinPreset{
 		QuotaURL:  "https://opencode.ai/inference/go/v1/usage",
 		QuotaFormat: &QuotaFormat{
 			Label: "OpenCode Go 用量",
-			Values: map[string]string{
-				"5小时": "usage.rolling.percent",
-				"每周":  "usage.weekly.percent",
-				"每月":  "usage.monthly.percent",
+			Windows: []QuotaWindowFormat{
+				{Label: "5 小时", Percent: "usage.rolling.percent", Status: "usage.rolling.status", ResetsAt: "usage.rolling.resetsAt"},
+				{Label: "每周", Percent: "usage.weekly.percent", Status: "usage.weekly.status", ResetsAt: "usage.weekly.resetsAt"},
+				{Label: "每月", Percent: "usage.monthly.percent", Status: "usage.monthly.status", ResetsAt: "usage.monthly.resetsAt"},
 			},
 			Compact: true,
 		},
@@ -275,8 +275,12 @@ func ApplyPreset(name string, pc ProviderConfig) ProviderConfig {
 	if pc.QuotaURL == "" {
 		pc.QuotaURL = preset.QuotaURL
 	}
-	if pc.QuotaFormat == nil && preset.QuotaFormat != nil && pc.QuotaURL != "" {
-		pc.QuotaFormat = preset.QuotaFormat
+	if preset.QuotaFormat != nil && (pc.QuotaURL != "" || preset.QuotaURL != "") {
+		if pc.QuotaFormat == nil {
+			pc.QuotaFormat = cloneQuotaFormat(preset.QuotaFormat)
+		} else if isLegacyOpenCodeGoQuotaFormat(pc.QuotaFormat) {
+			pc.QuotaFormat = cloneQuotaFormat(preset.QuotaFormat)
+		}
 	}
 	if pc.Catalog == nil && (preset.CatalogFn != nil || len(preset.Catalog) > 0) {
 		pc.Catalog = PresetCatalog(preset)
@@ -311,4 +315,33 @@ func PresetCatalog(p BuiltinPreset) []ModelCatalogEntry {
 		return append([]ModelCatalogEntry(nil), p.CatalogFn()...)
 	}
 	return append([]ModelCatalogEntry(nil), p.Catalog...)
+}
+
+func cloneQuotaFormat(q *QuotaFormat) *QuotaFormat {
+	if q == nil {
+		return nil
+	}
+	c := *q
+	if q.Values != nil {
+		c.Values = make(map[string]string, len(q.Values))
+		for k, v := range q.Values {
+			c.Values[k] = v
+		}
+	}
+	if q.Windows != nil {
+		c.Windows = append([]QuotaWindowFormat(nil), q.Windows...)
+	}
+	return &c
+}
+
+// isLegacyOpenCodeGoQuotaFormat 识别早期预设自动写入的旧 values 映射，允许平滑升级；
+// 用户自行改过的 quotaFormat 不匹配此精确结构，保持不动。
+func isLegacyOpenCodeGoQuotaFormat(q *QuotaFormat) bool {
+	if q.Label != "OpenCode Go 用量" || !q.Compact || len(q.Windows) != 0 || len(q.Values) != 3 ||
+		q.Total != "" || q.Used != "" || q.Remaining != "" || q.Unlimited != "" || q.ResetsAt != "" || q.Unit != "" {
+		return false
+	}
+	return q.Values["5小时"] == "usage.rolling.percent" &&
+		q.Values["每周"] == "usage.weekly.percent" &&
+		q.Values["每月"] == "usage.monthly.percent"
 }

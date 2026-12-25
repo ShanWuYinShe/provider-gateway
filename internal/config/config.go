@@ -74,15 +74,24 @@ func NormalizeReasoningLevels(levels []string) []string {
 // `data["a.b"]`，可带 `$` 前缀）。label/unit 是字面展示文本；其他都是 path。
 // remaining 缺失时可由 total-used 推导（反之亦然）。
 type QuotaFormat struct {
-	Label     string            `json:"label,omitempty"`
-	Unit      string            `json:"unit,omitempty"`
-	Total     string            `json:"total,omitempty"`
-	Used      string            `json:"used,omitempty"`
-	Remaining string            `json:"remaining,omitempty"`
-	Unlimited string            `json:"unlimited,omitempty"`
-	ResetsAt  string            `json:"resetsAt,omitempty"`
-	Values    map[string]string `json:"values,omitempty"`  // 额外原样提取：输出名 -> path
-	Compact   bool              `json:"compact,omitempty"` // 只展示剩余额度（或限额窗口），不堆叠明细行
+	Label     string              `json:"label,omitempty"`
+	Unit      string              `json:"unit,omitempty"`
+	Total     string              `json:"total,omitempty"`
+	Used      string              `json:"used,omitempty"`
+	Remaining string              `json:"remaining,omitempty"`
+	Unlimited string              `json:"unlimited,omitempty"`
+	ResetsAt  string              `json:"resetsAt,omitempty"`
+	Values    map[string]string   `json:"values,omitempty"`  // 额外原样提取：输出名 -> path
+	Windows   []QuotaWindowFormat `json:"windows,omitempty"` // 多个限额窗口（如 5 小时 / 周 / 月），每个窗口画一条进度条
+	Compact   bool                `json:"compact,omitempty"` // 只展示剩余额度（或限额窗口），不堆叠明细行
+}
+
+// QuotaWindowFormat 描述一个限额窗口的取数路径；percent 为已用百分比（0–100）。
+type QuotaWindowFormat struct {
+	Label    string `json:"label"`
+	Percent  string `json:"percent"`
+	Status   string `json:"status,omitempty"`
+	ResetsAt string `json:"resetsAt,omitempty"`
 }
 
 func (p ProviderConfig) IsEnabled() bool { return p.Enabled == nil || *p.Enabled }
@@ -134,7 +143,7 @@ func validHTTPURL(raw string) bool {
 }
 
 func validateQuotaFormat(q *QuotaFormat) error {
-	if q.Total == "" && q.Used == "" && q.Remaining == "" && q.Unlimited == "" && len(q.Values) == 0 {
+	if q.Total == "" && q.Used == "" && q.Remaining == "" && q.Unlimited == "" && len(q.Values) == 0 && len(q.Windows) == 0 {
 		return fmt.Errorf("at least one of total, used, remaining, unlimited is required")
 	}
 	for _, field := range []struct {
@@ -157,6 +166,31 @@ func validateQuotaFormat(q *QuotaFormat) error {
 		}
 		if err := jsonpath.Validate(path); err != nil {
 			return fmt.Errorf("values.%s: %w", key, err)
+		}
+	}
+	if len(q.Windows) > 32 {
+		return fmt.Errorf("windows has %d entries (max 32)", len(q.Windows))
+	}
+	seenLabels := map[string]bool{}
+	for i, w := range q.Windows {
+		label := strings.TrimSpace(w.Label)
+		if label == "" {
+			return fmt.Errorf("windows[%d].label is empty", i)
+		}
+		if seenLabels[label] {
+			return fmt.Errorf("windows label %q is duplicated", label)
+		}
+		seenLabels[label] = true
+		if w.Percent == "" {
+			return fmt.Errorf("windows[%s].percent is required", label)
+		}
+		for _, field := range []struct{ name, path string }{{"percent", w.Percent}, {"status", w.Status}, {"resetsAt", w.ResetsAt}} {
+			if field.path == "" {
+				continue
+			}
+			if err := jsonpath.Validate(field.path); err != nil {
+				return fmt.Errorf("windows.%s.%s: %w", label, field.name, err)
+			}
 		}
 	}
 	return nil

@@ -361,7 +361,11 @@ func (rt *Runtime) queryCustomQuota(ctx context.Context, r QuotaResult) QuotaRes
 		}
 		details.Quota = q
 		r.Metrics = quotaMetrics(r)
-		r.Summary = summarizeCustomQuota(q)
+		if len(q.Windows) > 0 {
+			r.Summary = quotaWindowsSummary(q.Label, r.Metrics)
+		} else {
+			r.Summary = summarizeCustomQuota(q)
+		}
 		if r.Summary == "" {
 			r.Summary = summarizeQuotaMetrics(r.Metrics)
 		}

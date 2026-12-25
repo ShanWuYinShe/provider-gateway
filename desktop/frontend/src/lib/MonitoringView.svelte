@@ -74,7 +74,7 @@
   <header class="export-hero">
     <div class="export-hero-text">
       <h1 id="monitorViewTitle">Provider 调用监控</h1>
-      <p class="export-lead">展示本次运行期间的请求状态、Token 消耗、缓存命中率和客户端使用情况。</p>
+      <p class="export-lead">本次运行期间的请求状态、Token 与缓存命中率，重启应用后清空。</p>
     </div>
     <div class="quota-hero-actions">
       <span class="hero-chip">自动刷新</span>
@@ -108,7 +108,7 @@
     <div class="monitor-section-head">
       <div>
         <h2 id="providerMetricsTitle">Provider 状态</h2>
-        <p>各渠道的请求状态与用量。</p>
+        <p>本次运行期间按渠道累计的请求状态与用量。</p>
       </div>
     </div>
     <div class="monitor-table-wrap">
@@ -146,67 +146,50 @@
     </div>
   </section>
 
-  <div class="monitor-two-col">
-    <section class="card monitor-section" aria-labelledby="clientMetricsTitle">
-      <div class="monitor-section-head">
-        <div>
-          <h2 id="clientMetricsTitle">客户端使用</h2>
-          <p>按最近 {monitoring.recentLimit} 条请求统计。</p>
-        </div>
+  <section class="card monitor-section" aria-labelledby="clientMetricsTitle">
+    <div class="monitor-section-head">
+      <div>
+        <h2 id="clientMetricsTitle">客户端使用</h2>
+        <p>按最近 {monitoring.recentLimit} 条请求实时统计。</p>
       </div>
-      {#if (monitoring.clients || []).length}
-        <div class="monitor-table-wrap monitor-clients-scroll">
-          <table class="monitor-table monitor-table-compact">
-            <thead>
+    </div>
+    {#if (monitoring.clients || []).length}
+      <div class="monitor-table-wrap monitor-clients-scroll">
+        <table class="monitor-table monitor-table-compact">
+          <thead>
+            <tr>
+              <th>客户端</th>
+              <th class="num">请求</th>
+              <th class="num">成功率</th>
+              <th class="num">Token</th>
+              <th class="num">缓存命中</th>
+              <th>最近使用</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each monitoring.clients as c (c.client)}
               <tr>
-                <th>客户端</th>
-                <th class="num">请求</th>
-                <th class="num">成功率</th>
-                <th class="num">Token</th>
-                <th class="num">缓存命中</th>
-                <th>最近使用</th>
+                <td><div class="monitor-primary">{c.client}</div></td>
+                <td class="num">{fmtCompact(c.requests)}</td>
+                <td class="num">{fmtRate(c.requests ? c.successRate : null)}</td>
+                <td class="num">{fmtCompact((c.inputTokens || 0) + (c.outputTokens || 0))}</td>
+                <td class="num">{fmtCacheRate(c.cacheHitRate)}</td>
+                <td>{fmtAt(c.lastSeenAt)}</td>
               </tr>
-            </thead>
-            <tbody>
-              {#each monitoring.clients as c (c.client)}
-                <tr>
-                  <td><div class="monitor-primary">{c.client}</div></td>
-                  <td class="num">{fmtCompact(c.requests)}</td>
-                  <td class="num">{fmtRate(c.requests ? c.successRate : null)}</td>
-                  <td class="num">{fmtCompact((c.inputTokens || 0) + (c.outputTokens || 0))}</td>
-                  <td class="num">{fmtCacheRate(c.cacheHitRate)}</td>
-                  <td>{fmtAt(c.lastSeenAt)}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        </div>
-      {:else}
-        <div class="monitor-empty">还没有客户端请求。</div>
-      {/if}
-    </section>
-
-    <section class="card monitor-section" aria-labelledby="recentLimitTitle">
-      <div class="monitor-section-head">
-        <div>
-          <h2 id="recentLimitTitle">统计说明</h2>
-          <p>统计数据仅保存在本机，重启应用后清空。</p>
-        </div>
+            {/each}
+          </tbody>
+        </table>
       </div>
-      <div class="monitor-bounds">
-        <div><b>最近请求</b><span>保留最近 {monitoring.recentLimit} 条</span></div>
-        <div><b>渠道统计</b><span>按渠道累计</span></div>
-        <div><b>客户端统计</b><span>按最近请求统计</span></div>
-        <div><b>错误提示</b><span>过长内容自动省略</span></div>
-      </div>
-    </section>
-  </div>
+    {:else}
+      <div class="monitor-empty">还没有客户端请求。</div>
+    {/if}
+  </section>
 
   <section class="card monitor-section" aria-labelledby="recentRequestsTitle">
     <div class="monitor-section-head">
       <div>
         <h2 id="recentRequestsTitle">最近请求</h2>
-        <p>最近 {monitoring.recentLimit} 条请求，包含失败请求；不会保存请求正文或提示词。</p>
+        <p>最近 {monitoring.recentLimit} 条请求（含失败）；点击错误信息可查看详情，不保存请求正文。</p>
       </div>
     </div>
     {#if (monitoring.recent || []).length}

@@ -160,3 +160,25 @@ func TestCustomQuotaFormatThroughBuild(t *testing.T) {
 		t.Fatalf("summary = %q", res.Summary)
 	}
 }
+
+func TestCustomQuotaWindowsFormat(t *testing.T) {
+	qf := &config.QuotaFormat{
+		Label:   "多窗口",
+		Compact: true,
+		Windows: []config.QuotaWindowFormat{
+			{Label: "5 小时", Percent: "limits[0].used", Status: "limits[0].status", ResetsAt: "limits[0].reset"},
+			{Label: "每周", Percent: "limits[1].used", Status: "limits[1].status"},
+		},
+	}
+	rt := customQuotaRuntime(t, `{"limits":[{"used":"105","status":"rate-limited","reset":"2026-12-25T06:00:00Z"},{"used":42}]}`, qf)
+	res := rt.QueryQuota(context.Background())
+	if res.Status != QuotaStatusOK || len(res.Metrics) != 2 {
+		t.Fatalf("windows result = %+v", res)
+	}
+	if res.Metrics[0].Percent == nil || *res.Metrics[0].Percent != 100 || res.Metrics[0].Status != "rate-limited" || res.Metrics[0].ResetsAt != "2026-12-25T06:00:00Z" {
+		t.Fatalf("clamped/limited window = %+v", res.Metrics[0])
+	}
+	if res.Metrics[1].Percent == nil || *res.Metrics[1].Percent != 42 || res.Metrics[1].Status != "" {
+		t.Fatalf("missing optional window fields = %+v", res.Metrics[1])
+	}
+}

@@ -41,6 +41,15 @@ export function fmtQuotaTime(s) {
   if (isNaN(d.getTime())) return s;
   return d.toLocaleTimeString();
 }
+export function fmtQuotaReset(s) {
+  if (!s) return '';
+  const d = new Date(s);
+  if (isNaN(d.getTime())) return s;
+  const now = new Date();
+  const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  if (d.toDateString() === now.toDateString()) return '今天 ' + hm;
+  return String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + ' ' + hm;
+}
 export const api = () => window.go?.main?.App;
 export async function waitBinding() {
   for (let i = 0; i < 100; i++) {
