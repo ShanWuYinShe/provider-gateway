@@ -51,9 +51,14 @@ func (c *DailyCheckinConfig) IsEnabled() bool {
 	return c == nil || c.Enabled == nil || *c.Enabled
 }
 
-// DailyCheckinEnabled 返回该渠道是否应参与每日自动签到。
+// DailyCheckinEnabled 返回该渠道是否在配置中开启每日自动签到。
 func (p ProviderConfig) DailyCheckinEnabled() bool {
-	return p.IsEnabled() && p.DailyCheckin.IsEnabled()
+	return p.DailyCheckin.IsEnabled()
+}
+
+// DailyCheckinRunnable 返回该渠道当前是否应执行每日自动签到。
+func (p ProviderConfig) DailyCheckinRunnable() bool {
+	return p.IsEnabled() && p.DailyCheckinEnabled()
 }
 
 // DailyCheckinAt 返回每日自动签到时间（北京时间 HH:MM）。
@@ -66,7 +71,8 @@ func (p ProviderConfig) DailyCheckinAt() string {
 	return DefaultDailyCheckinAt
 }
 
-func validDailyCheckinAt(raw string) bool {
+// ValidDailyCheckinAt 判断 raw 是否为规范化的 HH:MM（00:00–23:59）。
+func ValidDailyCheckinAt(raw string) bool {
 	if raw == "" || strings.TrimSpace(raw) != raw {
 		return false
 	}
@@ -275,7 +281,7 @@ func (c *Config) Validate() error {
 			if effectiveType != "workbuddy" {
 				return fmt.Errorf("provider %q: dailyCheckin is only supported for workbuddy providers", name)
 			}
-			if at := strings.TrimSpace(pc.DailyCheckin.At); at != "" && !validDailyCheckinAt(at) {
+			if at := strings.TrimSpace(pc.DailyCheckin.At); at != "" && !ValidDailyCheckinAt(at) {
 				return fmt.Errorf("provider %q: invalid dailyCheckin.at %q (want HH:MM)", name, pc.DailyCheckin.At)
 			}
 		}

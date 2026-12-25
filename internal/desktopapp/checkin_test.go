@@ -1,9 +1,15 @@
 package desktopapp
 
 import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"providergateway/internal/checkin"
 	"providergateway/internal/config"
+	"providergateway/internal/providers"
 )
 
 func TestCheckinTargetsIncludeOnlyEnabledWorkBuddyChannels(t *testing.T) {
@@ -43,5 +49,82 @@ func TestCheckinTargetsIncludeOnlyEnabledWorkBuddyChannels(t *testing.T) {
 	}
 	if got := byName["workbuddy-ai"]; got.enabled || got.at != config.DefaultDailyCheckinAt {
 		t.Fatalf("workbuddy-ai target = %+v", got)
+	}
+}
+
+func TestWorkBuddyDailyCheckinSettingsAndView(t *testing.T) {
+	app, cfgPath := setupApp(t)
+	if err := app.SetWorkBuddyDailyCheckin("workbuddy", true, "08:30"); err != nil {
+		t.Fatal(err)
+	}
+	view := findProvider(t, app.GetState(), "workbuddy").DailyCheckin
+	if view == nil || !view.Enabled || view.At != "08:30" || view.Runnable {
+		t.Fatalf("disabled channel checkin view = %+v", view)
+	}
+	loaded, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded.Providers["workbuddy"].DailyCheckin; got == nil || !got.IsEnabled() || got.At != "08:30" {
+		t.Fatalf("persisted dailyCheckin = %+v", got)
+	}
+
+	if err := app.SetProviderEnabled("workbuddy", true); err != nil {
+		t.Fatal(err)
+	}
+	view = findProvider(t, app.GetState(), "workbuddy").DailyCheckin
+	if view == nil || !view.Runnable {
+		t.Fatalf("enabled channel checkin view = %+v", view)
+	}
+	if err := app.SetWorkBuddyDailyCheckin("workbuddy", true, "25:00"); err == nil || !strings.Contains(err.Error(), "HH:MM") {
+		t.Fatalf("invalid time err = %v", err)
+	}
+	if err := app.SetWorkBuddyDailyCheckin("deepseek", true, "09:00"); err == nil {
+		t.Fatal("non-workbuddy provider must be rejected")
+	}
+
+	calls := 0
+	app.checkinSvc = checkin.New(func() []checkin.Target {
+		return []checkin.Target{{
+			Provider: "workbuddy",
+			Enabled:  true,
+			At:       "08:30",
+			Run: func(context.Context) (providers.CheckinResult, error) {
+				calls++
+				return providers.CheckinResult{
+					Status:     providers.CheckinStatusClaimed,
+					Credit:     100,
+					StreakDays: 3,
+				}, nil
+			},
+		}}
+	}, filepath.Join(t.TempDir(), "checkin-state.json"))
+	if _, err := app.checkinSvc.RunOnce(context.Background(), "workbuddy"); err != nil {
+		t.Fatal(err)
+	}
+	view = findProvider(t, app.GetState(), "workbuddy").DailyCheckin
+	if calls != 1 || view == nil || view.Status != providers.CheckinStatusClaimed || view.Credit != 100 || view.StreakDays != 3 {
+		t.Fatalf("calls=%d checkin view=%+v", calls, view)
+	}
+}
+
+func TestRunWorkBuddyCheckinReturnsFailureInView(t *testing.T) {
+	app, _ := setupApp(t)
+	app.checkinSvc = checkin.New(func() []checkin.Target {
+		return []checkin.Target{{
+			Provider: "workbuddy",
+			Enabled:  true,
+			At:       "09:00",
+			Run: func(context.Context) (providers.CheckinResult, error) {
+				return providers.CheckinResult{}, errors.New("upstream boom")
+			},
+		}}
+	}, filepath.Join(t.TempDir(), "checkin-state.json"))
+	view, err := app.RunWorkBuddyCheckin("workbuddy")
+	if err == nil || !strings.Contains(err.Error(), "upstream boom") {
+		t.Fatalf("run error = %v", err)
+	}
+	if view.Status != "failed" || !strings.Contains(view.Error, "upstream boom") {
+		t.Fatalf("failure view = %+v", view)
 	}
 }

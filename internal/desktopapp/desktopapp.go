@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"providergateway/internal/checkin"
 	"providergateway/internal/config"
 	"providergateway/internal/monitor"
 	"providergateway/internal/providers"
@@ -37,6 +38,7 @@ type App struct {
 	quotaUpdatedAt    string
 	quotaInflight     bool
 	quotaDone         chan struct{}
+	checkinSvc        *checkin.Service
 	monitor           *monitor.Store
 }
 
@@ -68,6 +70,7 @@ func New(cfgPath string) (*App, error) {
 		catalogErrs: map[string]string{}, quotas: map[string]QuotaView{},
 		monitor: monitor.New(monitor.DefaultRecentLimit),
 	}
+	app.checkinSvc = newCheckinService(app)
 	// 初始化时把持久化的展示别名注入注册表，保证导出与目录同步立即使用别名。
 	app.refreshAllDisplayAliasesLocked()
 	app.refreshQuotasLocked()
@@ -92,20 +95,36 @@ type ModelView struct {
 }
 
 type ProviderView struct {
-	Name          string        `json:"name"`
-	Type          string        `json:"type"`
-	Label         string        `json:"label,omitempty"`
-	Description   string        `json:"description,omitempty"`
-	IsBuiltin     bool          `json:"isBuiltin"`
-	Enabled       bool          `json:"enabled"`
-	KeyEnvs       []string      `json:"keyEnvs"`
-	APIKeySet     bool          `json:"apiKeySet"`
-	APIKeyFromEnv string        `json:"apiKeyFromEnv,omitempty"`
-	IsWorkBuddy   bool          `json:"isWorkBuddy"`
-	CatalogErr    string        `json:"catalogErr"`
-	Models        []ModelView   `json:"models"`
-	Endpoint      *EndpointView `json:"endpoint,omitempty"`
-	Quota         *QuotaView    `json:"quota,omitempty"`
+	Name          string            `json:"name"`
+	Type          string            `json:"type"`
+	Label         string            `json:"label,omitempty"`
+	Description   string            `json:"description,omitempty"`
+	IsBuiltin     bool              `json:"isBuiltin"`
+	Enabled       bool              `json:"enabled"`
+	KeyEnvs       []string          `json:"keyEnvs"`
+	APIKeySet     bool              `json:"apiKeySet"`
+	APIKeyFromEnv string            `json:"apiKeyFromEnv,omitempty"`
+	IsWorkBuddy   bool              `json:"isWorkBuddy"`
+	CatalogErr    string            `json:"catalogErr"`
+	Models        []ModelView       `json:"models"`
+	Endpoint      *EndpointView     `json:"endpoint,omitempty"`
+	Quota         *QuotaView        `json:"quota,omitempty"`
+	DailyCheckin  *DailyCheckinView `json:"dailyCheckin,omitempty"`
+}
+
+// DailyCheckinView 是桌面端展示的 WorkBuddy 每日签到设置与最近结果。
+type DailyCheckinView struct {
+	Enabled     bool    `json:"enabled"`
+	Runnable    bool    `json:"runnable"`
+	At          string  `json:"at"`
+	Status      string  `json:"status,omitempty"`
+	Credit      float64 `json:"credit,omitempty"`
+	DailyCredit float64 `json:"dailyCredit,omitempty"`
+	StreakDays  int     `json:"streakDays,omitempty"`
+	Message     string  `json:"message,omitempty"`
+	Error       string  `json:"error,omitempty"`
+	CheckedAt   string  `json:"checkedAt,omitempty"`
+	NextRetryAt string  `json:"nextRetryAt,omitempty"`
 }
 
 // QuotaView 是桌面端展示单个渠道额度的统一视图。
@@ -265,6 +284,9 @@ func (a *App) GetState() State {
 				}
 			}
 			pv.Endpoint = ep
+		}
+		if rt.Type == "workbuddy" {
+			pv.DailyCheckin = a.dailyCheckinViewLocked(name)
 		}
 		enabledSet := map[string]bool{}
 		allEnabled := pc.Models == nil

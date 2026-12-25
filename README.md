@@ -394,7 +394,7 @@ Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原
 - 上游对历史消息校验较严：空内容消息会被过滤（纯工具调用的 assistant 与图片消息保留），空工具结果补 `(empty)` 占位而不是丢弃；无 `call_id` 的附加上下文 `function_call_output`（如 Codex 目标扩展的 `goal_objective`）转为 user 上下文消息，夹在未配对 `tool_calls` 与其结果之间的 system/developer 消息推迟到该批工具结果之后再插入，避免 `a message has empty content` 与 `tool calls and tool results do not match`。
 - 模型目录启动时先用本地缓存（网关自有缓存，或同机 dsh-any-connect 插件的目录缓存），随后后台拉取上游目录刷新，之后每 30 分钟刷新一次；拉取失败保留旧目录。离线且无缓存时回退插件实测的静态名单。
 - token 过期前 5 分钟自动刷新（单飞合并），新凭据只写网关自己的状态文件；上游明确返回 401（服务端提前撤销会话）时按官方协议强制刷新并单飞重放一次，覆盖目录、额度与聊天，刷新 token 同步撤销时明确提示重新登录 WorkBuddy 桌面端。
-- **每日自动签到**：命令行网关与桌面 App（含窗口隐藏到托盘期间）都会在后台按北京时间调度 `workbuddy` / `workbuddy-ai`。默认每天 `09:00` 执行；进程在当天计划时间之后才启动、从睡眠唤醒或错过整点时，会在下一次检查立即补签。每次先查签到活动状态，只有活动开启且当天未签才调用领取接口；已签到、活动未开启或账号不满足参与条件会在当天停止重复请求。网络、鉴权、限流或上游处理失败时按 `15 / 30 / 60` 分钟退避重试（上游明确返回处理中时为 5 分钟），跨日后重新开始；结果与下次重试时间写入 `$PROVIDER_GATEWAY_HOME/checkin-state.json`（默认 `~/.provider-gateway/checkin-state.json`，0600，不含 token）。仅已启用渠道会执行，时间可用 `dailyCheckin.at` 覆盖。
+- **每日自动签到**：命令行网关与桌面 App（含窗口隐藏到托盘期间）都会在后台按北京时间调度 `workbuddy` / `workbuddy-ai`。默认每天 `09:00` 执行；进程在当天计划时间之后才启动、从睡眠唤醒或错过整点时，会在下一次检查立即补签。每次先查签到活动状态，只有活动开启且当天未签才调用领取接口；已签到、活动未开启或账号不满足参与条件会在当天停止重复请求。网络、鉴权、限流或上游处理失败时按 `15 / 30 / 60` 分钟退避重试（上游明确返回处理中时为 5 分钟），跨日后重新开始；结果与下次重试时间写入 `$PROVIDER_GATEWAY_HOME/checkin-state.json`（默认 `~/.provider-gateway/checkin-state.json`，0600，不含 token）。仅已启用渠道会执行，时间可用 `dailyCheckin.at` 覆盖。桌面端唯一入口位于「额度总览」的 WorkBuddy 卡片：显示签到状态，并提供自动签到开关、北京时间与「立即签到」按钮。
 
 ## 转换与已知限制
 

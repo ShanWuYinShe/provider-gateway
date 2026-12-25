@@ -29,6 +29,9 @@ const (
 // 两项 WorkBuddy 产品的签到活动都按北京时间（UTC+8）的自然日重置。
 var beijing = time.FixedZone("UTC+8", 8*60*60)
 
+// Day 返回 t 所在的北京时间自然日（YYYY-MM-DD）。
+func Day(t time.Time) string { return t.In(beijing).Format("2006-01-02") }
+
 // Target 是一个参与每日自动签到的 WorkBuddy 渠道。
 type Target struct {
 	Provider string
@@ -71,6 +74,7 @@ type Service struct {
 	runMu   sync.Mutex
 	mu      sync.Mutex
 	records map[string]Record
+	wake    chan struct{}
 }
 
 // New 创建每日签到服务并读取持久化状态；状态文件损坏时记录告警并从空状态继续，
@@ -87,6 +91,7 @@ func New(targets func() []Target, statePath string) *Service {
 		attemptTimeout: defaultAttempt,
 		logf:           log.Printf,
 		records:        map[string]Record{},
+		wake:           make(chan struct{}, 1),
 	}
 	records, err := readState(statePath)
 	if err != nil {
@@ -109,9 +114,22 @@ func (s *Service) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.wake:
+			s.runDue(ctx)
 		case <-ticker.C:
 			s.runDue(ctx)
 		}
+	}
+}
+
+// Wake 让调度循环立即重新检查一次计划（配置修改后由桌面端调用）。
+func (s *Service) Wake() {
+	if s == nil || s.wake == nil {
+		return
+	}
+	select {
+	case s.wake <- struct{}{}:
+	default:
 	}
 }
 
@@ -120,7 +138,7 @@ func (s *Service) runDue(ctx context.Context) {
 	defer s.runMu.Unlock()
 
 	now := s.now().In(beijing)
-	day := now.Format("2006-01-02")
+	day := Day(now)
 	targets := s.targets()
 	sort.Slice(targets, func(i, j int) bool { return targets[i].Provider < targets[j].Provider })
 
@@ -154,13 +172,38 @@ func (s *Service) runDue(ctx context.Context) {
 	}
 }
 
-func (s *Service) runTarget(ctx context.Context, target Target, day string, prev Record) {
-	runCtx, cancel := context.WithTimeout(ctx, s.attemptTimeout)
+// RunOnce 立即执行某个渠道的签到（用户点击「立即签到」），不受当日计划时间或自动开关限制。
+func (s *Service) RunOnce(ctx context.Context, provider string) (Record, error) {
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+	if s.targets == nil {
+		return Record{}, fmt.Errorf("check-in service is not configured")
+	}
+	var target Target
+	found := false
+	for _, candidate := range s.targets() {
+		if candidate.Provider == provider && candidate.Run != nil {
+			target, found = candidate, true
+			break
+		}
+	}
+	if !found {
+		return Record{}, fmt.Errorf("provider %q does not support WorkBuddy daily check-in", provider)
+	}
+	return s.runTarget(ctx, target, Day(s.now()), s.record(provider))
+}
+
+func (s *Service) runTarget(ctx context.Context, target Target, day string, prev Record) (Record, error) {
+	timeout := s.attemptTimeout
+	if timeout <= 0 {
+		timeout = defaultAttempt
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	res, err := target.Run(runCtx)
 	cancel()
 	if err != nil && ctx.Err() != nil {
 		// 进程退出导致的中断不是上游失败，不写入今日失败状态。
-		return
+		return Record{}, ctx.Err()
 	}
 
 	at := s.now()
@@ -169,10 +212,12 @@ func (s *Service) runTarget(ctx context.Context, target Target, day string, prev
 		CheckedAt: at.UTC().Format(time.RFC3339),
 		Attempts:  1,
 	}
+	var resultErr error
 	if prev.Day == day {
 		rec.Attempts = prev.Attempts + 1
 	}
 	if err != nil {
+		resultErr = err
 		rec.Status = "failed"
 		rec.Error = cleanMessage(err.Error())
 		rec.NextRetryAt = at.Add(s.retryDelay(rec.Attempts)).UTC().Format(time.RFC3339)
@@ -191,6 +236,7 @@ func (s *Service) runTarget(ctx context.Context, target Target, day string, prev
 			rec.Status = "failed"
 			rec.Error = fmt.Sprintf("unknown check-in result status %q", res.Status)
 			rec.NextRetryAt = at.Add(s.retryDelay(rec.Attempts)).UTC().Format(time.RFC3339)
+			resultErr = errors.New(rec.Error)
 		}
 	}
 
@@ -201,12 +247,21 @@ func (s *Service) runTarget(ctx context.Context, target Target, day string, prev
 		s.logf("daily check-in state: %v", saveErr)
 	}
 	s.logRecord(target.Provider, rec)
+	return rec, resultErr
 }
 
 func (s *Service) record(provider string) Record {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.records[provider]
+}
+
+// Lookup 返回渠道最近一次签到记录（只读副本）。
+func (s *Service) Lookup(provider string) (Record, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.records[provider]
+	return rec, ok
 }
 
 func (s *Service) persist() error {

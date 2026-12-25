@@ -218,3 +218,35 @@ func TestServiceTreatsUnknownSuccessStatusAsFailure(t *testing.T) {
 		t.Fatalf("unknown status record = %+v", rec)
 	}
 }
+
+func TestServiceDayUsesBeijingCalendarDay(t *testing.T) {
+	utc := time.Date(2026, time.December, 25, 16, 30, 0, 0, time.UTC)
+	if got := Day(utc); got != "2026-12-26" {
+		t.Fatalf("Beijing day = %q, want 2026-12-26", got)
+	}
+}
+
+func TestServiceRunOnceBypassesScheduleAndReturnsResult(t *testing.T) {
+	now := testTime(2026, time.December, 25, 8, 0)
+	runs := 0
+	target := Target{
+		Provider: "workbuddy",
+		Enabled:  false,
+		At:       "09:00",
+		Run: func(context.Context) (providers.CheckinResult, error) {
+			runs++
+			return providers.CheckinResult{Status: providers.CheckinStatusClaimed, Credit: 100, StreakDays: 3}, nil
+		},
+	}
+	s := quietService(func() []Target { return []Target{target} }, "", &now)
+	rec, err := s.RunOnce(context.Background(), "workbuddy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runs != 1 || rec.Status != providers.CheckinStatusClaimed || rec.Credit != 100 || rec.StreakDays != 3 {
+		t.Fatalf("RunOnce runs=%d rec=%+v", runs, rec)
+	}
+	if _, err := s.RunOnce(context.Background(), "missing"); err == nil {
+		t.Fatal("RunOnce must reject unknown provider")
+	}
+}
