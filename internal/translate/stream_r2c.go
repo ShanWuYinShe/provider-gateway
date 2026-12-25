@@ -164,6 +164,8 @@ type ChatCollector struct {
 	tools     map[int64]*collectTool
 	order     []int64
 	finish    string
+	sawFinish bool
+	errMsg    string
 	usage     map[string]any
 }
 
@@ -173,6 +175,13 @@ func NewChatCollector() *ChatCollector {
 
 func (c *ChatCollector) Push(data map[string]any) {
 	if data == nil {
+		return
+	}
+	if c.errMsg != "" {
+		return
+	}
+	if msg := UpstreamErrorMessage(data); msg != "" {
+		c.errMsg = msg
 		return
 	}
 	if id := sgetStr(data, "id"); id != "" {
@@ -191,6 +200,7 @@ func (c *ChatCollector) Push(data map[string]any) {
 	}
 	if fr := sgetStr(choice, "finish_reason"); fr != "" {
 		c.finish = fr
+		c.sawFinish = true
 	}
 	delta := sgetMap(choice, "delta")
 	if delta == nil {
@@ -229,6 +239,16 @@ func (c *ChatCollector) Push(data map[string]any) {
 			t.args.WriteString(sgetStr(fn, "arguments"))
 		}
 	}
+}
+
+// Error 返回上游流内错误文本；无错误时为空串。
+func (c *ChatCollector) Error() string {
+	return c.errMsg
+}
+
+// SawFinish 表示是否收到过 finish_reason，用于区分正常结束与截断。
+func (c *ChatCollector) SawFinish() bool {
+	return c.sawFinish
 }
 
 func (c *ChatCollector) Result(clientModel string) map[string]any {

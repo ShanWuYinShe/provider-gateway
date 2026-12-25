@@ -36,36 +36,52 @@ func Supported(inbound, upstream registry.Format) bool {
 
 // ConvertRequest 把 inbound 格式的请求体转换成 upstream 格式（model 字段由调用方最后写入）。
 func ConvertRequest(inbound, upstream registry.Format, req map[string]any, m *registry.Model, clientModel string) (map[string]any, error) {
+	out, _, err := ConvertRequestWithContext(inbound, upstream, req, m, clientModel)
+	return out, err
+}
+
+// ConvertRequestWithContext 与 ConvertRequest 相同，并返回响应翻译所需的上下文。
+func ConvertRequestWithContext(inbound, upstream registry.Format, req map[string]any, m *registry.Model, clientModel string) (map[string]any, *RequestContext, error) {
 	if inbound == upstream {
-		return req, nil
+		return req, nil, nil
 	}
 	switch [2]registry.Format{inbound, upstream} {
 	case [2]registry.Format{registry.FormatOpenAI, registry.FormatAnthropic}:
-		return chatToAnthropic(req, m)
+		out, err := chatToAnthropic(req, m)
+		return out, nil, err
 	case [2]registry.Format{registry.FormatAnthropic, registry.FormatOpenAI}:
-		return anthropicToChat(req, m)
+		out, err := anthropicToChat(req, m)
+		return out, nil, err
 	case [2]registry.Format{registry.FormatResponses, registry.FormatOpenAI}:
-		return responsesToChat(req, m)
+		return responsesToChatWithContext(req, m)
 	case [2]registry.Format{registry.FormatOpenAI, registry.FormatResponses}:
-		return chatToResponses(req, m)
+		out, err := chatToResponses(req, m)
+		return out, nil, err
 	case [2]registry.Format{registry.FormatAnthropic, registry.FormatResponses}:
 		chatReq, err := anthropicToChat(req, m)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return chatToResponses(chatReq, m)
+		out, err := chatToResponses(chatReq, m)
+		return out, nil, err
 	case [2]registry.Format{registry.FormatResponses, registry.FormatAnthropic}:
 		chatReq, err := responsesToChat(req, m)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return chatToAnthropic(chatReq, m)
+		out, err := chatToAnthropic(chatReq, m)
+		return out, nil, err
 	}
-	return nil, fmt.Errorf("unsupported conversion %s -> %s", inbound, upstream)
+	return nil, nil, fmt.Errorf("unsupported conversion %s -> %s", inbound, upstream)
 }
 
 // ConvertResponse 把 upstream 非流式响应转换成 inbound 格式。clientModel 为客户端请求的原始模型名。
 func ConvertResponse(inbound, upstream registry.Format, resp map[string]any, m *registry.Model, clientModel string) (map[string]any, error) {
+	return ConvertResponseWithContext(inbound, upstream, resp, m, clientModel, nil)
+}
+
+// ConvertResponseWithContext 与 ConvertResponse 相同，并接收请求翻译阶段的上下文。
+func ConvertResponseWithContext(inbound, upstream registry.Format, resp map[string]any, m *registry.Model, clientModel string, reqCtx *RequestContext) (map[string]any, error) {
 	if inbound == upstream {
 		return resp, nil
 	}
@@ -75,7 +91,7 @@ func ConvertResponse(inbound, upstream registry.Format, resp map[string]any, m *
 	case [2]registry.Format{registry.FormatAnthropic, registry.FormatOpenAI}:
 		return chatRespToAnthropic(resp, m, clientModel)
 	case [2]registry.Format{registry.FormatResponses, registry.FormatOpenAI}:
-		return chatRespToResponses(resp, m, clientModel)
+		return chatRespToResponsesWithTools(resp, m, clientModel, reqCtx.tools())
 	case [2]registry.Format{registry.FormatOpenAI, registry.FormatResponses}:
 		return responsesRespToChat(resp, m, clientModel)
 	case [2]registry.Format{registry.FormatAnthropic, registry.FormatResponses}:
@@ -101,13 +117,18 @@ type StreamConverter interface {
 }
 
 func NewStreamConverter(inbound, upstream registry.Format, m *registry.Model, clientModel string) (StreamConverter, error) {
+	return NewStreamConverterWithContext(inbound, upstream, m, clientModel, nil)
+}
+
+// NewStreamConverterWithContext 与 NewStreamConverter 相同，并接收请求翻译阶段的上下文。
+func NewStreamConverterWithContext(inbound, upstream registry.Format, m *registry.Model, clientModel string, reqCtx *RequestContext) (StreamConverter, error) {
 	switch [2]registry.Format{inbound, upstream} {
 	case [2]registry.Format{registry.FormatOpenAI, registry.FormatAnthropic}:
 		return newAnthropicToChatStream(m, clientModel), nil
 	case [2]registry.Format{registry.FormatAnthropic, registry.FormatOpenAI}:
 		return newChatToAnthropicStream(m, clientModel), nil
 	case [2]registry.Format{registry.FormatResponses, registry.FormatOpenAI}:
-		return newChatToResponsesStream(m, clientModel), nil
+		return newChatToResponsesStreamWithTools(m, clientModel, reqCtx.tools()), nil
 	case [2]registry.Format{registry.FormatOpenAI, registry.FormatResponses}:
 		return newResponsesToChatStream(m, clientModel), nil
 	case [2]registry.Format{registry.FormatAnthropic, registry.FormatResponses}:
@@ -116,4 +137,20 @@ func NewStreamConverter(inbound, upstream registry.Format, m *registry.Model, cl
 		return &chainConverter{first: newAnthropicToChatStream(m, clientModel), second: newChatToResponsesStream(m, clientModel)}, nil
 	}
 	return nil, fmt.Errorf("unsupported stream conversion %s -> %s", inbound, upstream)
+}
+
+// StreamFailureEvent 生成入站协议可识别的流内错误事件。
+func StreamFailureEvent(inbound registry.Format, message string) OutEvent {
+	switch inbound {
+	case registry.FormatResponses:
+		resp := map[string]any{
+			"id": genID("resp_"), "object": "response", "status": "failed",
+			"error": map[string]any{"code": "upstream_error", "message": message},
+		}
+		return OutEvent{Name: "response.failed", Data: map[string]any{"type": "response.failed", "response_id": resp["id"], "response": resp}}
+	case registry.FormatAnthropic:
+		return OutEvent{Name: "error", Data: map[string]any{"type": "error", "error": map[string]any{"type": "api_error", "message": message}}}
+	default:
+		return OutEvent{Data: map[string]any{"error": map[string]any{"message": message, "type": "upstream_error", "code": "upstream_error"}}}
+	}
 }

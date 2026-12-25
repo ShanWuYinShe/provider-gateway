@@ -197,6 +197,48 @@ func usageNums(usage map[string]any) (prompt int64, completion int64, cached int
 	return prompt, completion, cached, reasoning
 }
 
+// UpstreamErrorMessage 从 OpenAI Chat 形响应/流块中提取错误文本；无错误返回 ""。
+func UpstreamErrorMessage(m map[string]any) string {
+	if m == nil {
+		return ""
+	}
+	if raw, ok := m["error"]; ok && raw != nil {
+		switch e := raw.(type) {
+		case string:
+			if e != "" {
+				return e
+			}
+			return ""
+		case map[string]any:
+			for _, key := range []string{"message", "msg"} {
+				if s := sgetStr(e, key); s != "" {
+					return s
+				}
+			}
+			if d := sgetMap(e, "data"); d != nil {
+				for _, key := range []string{"msg", "message"} {
+					if s := sgetStr(d, key); s != "" {
+						return s
+					}
+				}
+			}
+			if len(e) == 0 {
+				return ""
+			}
+			return "upstream stream error"
+		default:
+			return ""
+		}
+	}
+	if sgetStr(m, "type") == "error" {
+		if s := sgetStr(m, "message"); s != "" {
+			return s
+		}
+		return "upstream stream error"
+	}
+	return ""
+}
+
 func chainPush(first StreamConverter, second StreamConverter, eventName string, data map[string]any) ([]OutEvent, error) {
 	mids, err := first.Push(eventName, data)
 	if err != nil {

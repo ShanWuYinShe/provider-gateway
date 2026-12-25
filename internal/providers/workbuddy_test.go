@@ -201,7 +201,7 @@ func TestPrepareBodyKeepsToolResultsAndDefersSystem(t *testing.T) {
 	p := newTestWB(t, "workbuddy")
 	msgs := []any{
 		map[string]any{"role": "user", "content": "hi"},
-		map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{
+		map[string]any{"role": "assistant", "content": nil, "reasoning_content": "think", "tool_calls": []any{
 			map[string]any{"id": "call_1", "type": "function", "function": map[string]any{"name": "f", "arguments": "{}"}},
 			map[string]any{"id": "call_2", "type": "function", "function": map[string]any{"name": "g", "arguments": "{}"}},
 		}},
@@ -224,6 +224,9 @@ func TestPrepareBodyKeepsToolResultsAndDefersSystem(t *testing.T) {
 		if role := strField(asStringMap(got[i]), "role"); role != want {
 			t.Fatalf("messages[%d].role = %q, want %q: %#v", i, role, want, got)
 		}
+	}
+	if got := strField(asStringMap(got[1]), "reasoning_content"); got != "think" {
+		t.Fatalf("assistant reasoning_content = %q, want think", got)
 	}
 	if got := strField(asStringMap(got[2]), "tool_call_id"); got != "call_1" {
 		t.Fatalf("empty tool result dropped or reordered: %#v", got)
