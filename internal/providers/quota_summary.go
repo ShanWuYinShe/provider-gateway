@@ -13,7 +13,7 @@ import (
 // a consistent way to show balances, usage meters and custom formats.
 type QuotaMetric struct {
 	Label    string   `json:"label,omitempty"`
-	Kind     string   `json:"kind"` // balance / used / remaining / total / unlimited / info
+	Kind     string   `json:"kind"` // balance / used / remaining / total / unlimited / info / window
 	Text     string   `json:"text"`
 	Percent  *float64 `json:"percent,omitempty"` // 0-100, used fraction when known
 	ResetsAt string   `json:"resetsAt,omitempty"`
@@ -64,7 +64,56 @@ func percentOf(remain, total float64) *float64 {
 	return &pct
 }
 
+func isQuotaWindowLimited(w QuotaWindow) bool {
+	if strings.EqualFold(strings.TrimSpace(w.Status), "rate-limited") || strings.EqualFold(strings.TrimSpace(w.Status), "limited") {
+		return true
+	}
+	return w.Percent != nil && *w.Percent >= 100
+}
+
+func quotaWindowMetric(w QuotaWindow) QuotaMetric {
+	m := QuotaMetric{Label: w.Label, Kind: "window", Status: w.Status, ResetsAt: w.ResetsAt}
+	if isQuotaWindowLimited(w) {
+		m.Status = "rate-limited"
+	}
+	switch {
+	case w.Percent != nil:
+		m.Percent = w.Percent
+		m.Text = "已用 " + quotaNum(*w.Percent) + "%"
+	case strings.TrimSpace(w.Status) != "":
+		m.Text = w.Status
+	default:
+		m.Text = "—"
+	}
+	if m.Status == "rate-limited" {
+		m.Detail = "已触发限额限流，重置后恢复"
+	}
+	return m
+}
+
+func quotaWindowsSummary(label string, metrics []QuotaMetric) string {
+	parts := make([]string, 0, len(metrics))
+	for _, m := range metrics {
+		part := m.Label + " " + m.Text
+		if m.Status == "rate-limited" {
+			part += "（已限流）"
+		}
+		parts = append(parts, part)
+	}
+	if label != "" {
+		return label + "：" + strings.Join(parts, " · ")
+	}
+	return strings.Join(parts, " · ")
+}
+
 func customQuotaMetrics(q *CustomQuota) []QuotaMetric {
+	if len(q.Windows) > 0 {
+		out := make([]QuotaMetric, 0, len(q.Windows))
+		for _, w := range q.Windows {
+			out = append(out, quotaWindowMetric(w))
+		}
+		return out
+	}
 	label := q.Label
 	if label == "" {
 		label = "额度"
@@ -102,6 +151,13 @@ func customQuotaMetrics(q *CustomQuota) []QuotaMetric {
 }
 
 func compactQuotaMetrics(q *CustomQuota, label, unit string) []QuotaMetric {
+	if len(q.Windows) > 0 {
+		out := make([]QuotaMetric, 0, len(q.Windows))
+		for _, w := range q.Windows {
+			out = append(out, quotaWindowMetric(w))
+		}
+		return out
+	}
 	if q.Unlimited != nil && *q.Unlimited {
 		return []QuotaMetric{{Label: label, Kind: "unlimited", Text: "无限", ResetsAt: q.ResetsAt}}
 	}

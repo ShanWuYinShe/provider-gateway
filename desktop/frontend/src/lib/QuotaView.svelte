@@ -1,6 +1,6 @@
 <script>
   import { ui, refresh, selectProvider, showError } from './store.svelte.js';
-  import { fmtQuotaTime, providerTypeLabel } from './utils.js';
+  import { fmtQuotaTime, fmtQuotaReset, providerTypeLabel } from './utils.js';
 
   function statusOf(q) {
     const map = {
@@ -12,17 +12,34 @@
     };
     return map[q.status] || [q.status || '未知', 'chip-muted'];
   }
+  function windowMeters(q) {
+    return (q.metrics || []).filter((m) => m.kind === 'window');
+  }
+  function meterBarClass(m) {
+    if (m.status === 'rate-limited') return 'is-danger';
+    if (typeof m.percent === 'number' && m.percent >= 80) return 'is-warn';
+    return '';
+  }
+  function meterValueText(m) {
+    if (typeof m.percent === 'number') return '已用 ' + Number(m.percent.toFixed(2)) + '%';
+    if (m.status === 'rate-limited') return '已限流';
+    return '—';
+  }
   function bodyOf(q) {
+    const meters = windowMeters(q);
+    if (meters.length) {
+      return { kind: 'windows', meters, hint: '' };
+    }
     const m = (q.metrics || [])[0];
     if (m) {
       const pct = typeof m.percent === 'number' ? Math.max(0, Math.min(100, m.percent)) : null;
-      return { label: m.label || m.kind, text: m.text, percent: pct, resetsAt: m.resetsAt || '', hint: '' };
+      return { kind: 'single', label: m.label || m.kind, text: m.text, percent: pct, resetsAt: m.resetsAt || '', hint: '' };
     }
-    if (q.status === 'ok') return { label: '', text: q.summary || '暂无额度明细', percent: null, resetsAt: '', hint: '' };
-    if (q.status === 'no_key') return { label: '', text: '—', percent: null, resetsAt: '', hint: '设置密钥后即可查询额度' };
-    if (q.status === 'error') return { label: '', text: '—', percent: null, resetsAt: '', hint: q.error || '额度查询失败', isError: true };
-    if (q.status === 'unsupported') return { label: '', text: '—', percent: null, resetsAt: '', hint: q.error || '该渠道没有配置额度接口' };
-    return { label: '', text: '—', percent: null, resetsAt: '', hint: '正在查询额度…' };
+    if (q.status === 'ok') return { kind: 'single', label: '', text: q.summary || '暂无额度明细', percent: null, resetsAt: '', hint: '' };
+    if (q.status === 'no_key') return { kind: 'single', label: '', text: '—', percent: null, resetsAt: '', hint: '设置密钥后即可查询额度' };
+    if (q.status === 'error') return { kind: 'single', label: '', text: '—', percent: null, resetsAt: '', hint: q.error || '额度查询失败', isError: true };
+    if (q.status === 'unsupported') return { kind: 'single', label: '', text: '—', percent: null, resetsAt: '', hint: q.error || '该渠道没有配置额度接口' };
+    return { kind: 'single', label: '', text: '—', percent: null, resetsAt: '', hint: '正在查询额度…' };
   }
   function busyKey(name) { return 'quota:' + name; }
   function quotaOf(p) { return p.quota || { status: 'loading' }; }
@@ -57,7 +74,7 @@
   <header class="export-hero">
     <div class="export-hero-text">
       <h1 id="quotaViewTitle">Provider 额度总览</h1>
-      <p class="export-lead">实时查看各渠道剩余额度；没有额度数据时会如实标明，不会显示估算值。</p>
+      <p class="export-lead">实时查看各渠道剩余额度与各周期限额用量，支持单独刷新指定渠道。</p>
     </div>
     <div class="quota-hero-actions">
       <span class="hero-chip" id="quotaUpdatedText">更新于 {fmtQuotaTime(ui.state?.quotaUpdatedAt)}</span>
@@ -78,15 +95,38 @@
           <span class={"chip " + statusOfQuota(p)[1]} title={quotaOf(p).error || quotaOf(p).summary || ''}>{statusOfQuota(p)[0]}</span>
         </div>
         <div class="quota-metric">
-          {#if bodyOfQuota(p).label}
-            <div class="quota-metric-label">{bodyOfQuota(p).label}</div>
+          {#if bodyOfQuota(p).kind === 'windows'}
+            <div class="quota-windows">
+              {#each bodyOfQuota(p).meters as m (m.label)}
+                <div class="quota-window" title={m.detail || ''}>
+                  <div class="quota-window-head">
+                    <span class="quota-window-label">{m.label}</span>
+                    <span class={"quota-window-value" + (meterBarClass(m) ? ' ' + meterBarClass(m) : '')}>
+                      {#if m.status === 'rate-limited'}<em>限流中</em>{/if}{meterValueText(m)}
+                    </span>
+                  </div>
+                  {#if typeof m.percent === 'number'}
+                    <div class={"quota-bar" + (meterBarClass(m) ? ' ' + meterBarClass(m) : '')} role="img" aria-label={m.label + ' 已用 ' + Math.round(m.percent) + '%'}>
+                      <span style={'width:' + Math.max(0, Math.min(100, m.percent)) + '%'}></span>
+                    </div>
+                  {/if}
+                  {#if m.resetsAt || m.detail}
+                    <div class="quota-window-sub">{#if m.resetsAt}重置 {fmtQuotaReset(m.resetsAt)}{/if}{#if !m.resetsAt && m.detail}{m.detail}{/if}</div>
+                  {/if}
+                </div>
+              {/each}
+            </div>
+          {:else}
+            {#if bodyOfQuota(p).label}
+              <div class="quota-metric-label">{bodyOfQuota(p).label}</div>
+            {/if}
+            <div class="quota-metric-text" title={bodyOfQuota(p).text}>{bodyOfQuota(p).text}</div>
+            {#if bodyOfQuota(p).percent !== null}
+              <div class="quota-bar" role="img" aria-label={'已用 ' + Math.round(bodyOfQuota(p).percent) + '%'}><span style={'width:' + bodyOfQuota(p).percent + '%'}></span></div>
+            {/if}
+            {#if bodyOfQuota(p).resetsAt}<div class="quota-metric-sub">重置：{fmtQuotaReset(bodyOfQuota(p).resetsAt)}</div>{/if}
+            {#if bodyOfQuota(p).hint}<div class={"quota-metric-hint" + (bodyOfQuota(p).isError ? " is-error" : "")} title={bodyOfQuota(p).hint}>{bodyOfQuota(p).hint}</div>{/if}
           {/if}
-          <div class="quota-metric-text" title={bodyOfQuota(p).text}>{bodyOfQuota(p).text}</div>
-          {#if bodyOfQuota(p).percent !== null}
-            <div class="quota-bar" role="img" aria-label={'已用 ' + Math.round(bodyOfQuota(p).percent) + '%'}><span style={'width:' + bodyOfQuota(p).percent + '%'}></span></div>
-          {/if}
-          {#if bodyOfQuota(p).resetsAt}<div class="quota-metric-sub">重置：{bodyOfQuota(p).resetsAt}</div>{/if}
-          {#if bodyOfQuota(p).hint}<div class={"quota-metric-hint" + (bodyOfQuota(p).isError ? " is-error" : "")} title={bodyOfQuota(p).hint}>{bodyOfQuota(p).hint}</div>{/if}
         </div>
         <div class="quota-card-foot">
           <span>{p.enabled ? '渠道已启用' : '渠道已停用'}</span>

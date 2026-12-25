@@ -69,16 +69,26 @@ curl -H 'Authorization: Bearer <网关key>' 'http://127.0.0.1:11435/v1/quota?pro
       }
     },
     {
-      "provider": "opencode-go", "type": "opencode-go", "enabled": true,
+      "provider": "opencode-go", "type": "custom", "enabled": true,
       "status": "ok", "kind": "usage", "checkedAt": "2026-12-18T02:00:00Z",
-      "summary": "已用 5 小时 30% · 每周 50% · 每月 50%",
+      "summary": "OpenCode Go 用量：5 小时 已用 30% · 每周 已用 50% · 每月 已用 50%",
       "details": {
-        "meters": [
-          {"id": "rolling", "label": "5 小时", "status": "ok", "percent": 30, "resetsAt": "2026-12-18T07:00:00Z"},
-          {"id": "weekly", "label": "每周", "status": "ok", "percent": 50, "resetsAt": "2026-12-21T00:00:00Z"},
-          {"id": "monthly", "label": "每月", "status": "ok", "percent": 50, "resetsAt": "2027-01-01T00:00:00Z"}
-        ]
-      }
+        "httpStatus": 200,
+        "body": {"usage": {"rolling": {"status": "ok", "percent": 30}, "weekly": {"status": "ok", "percent": 50}, "monthly": {"status": "ok", "percent": 50}}},
+        "quota": {
+          "label": "OpenCode Go 用量", "compact": true,
+          "windows": [
+            {"label": "5 小时", "percent": 30, "status": "ok"},
+            {"label": "每周", "percent": 50, "status": "ok"},
+            {"label": "每月", "percent": 50, "status": "ok"}
+          ]
+        }
+      },
+      "metrics": [
+        {"label": "5 小时", "kind": "window", "text": "已用 30%", "percent": 30, "status": "ok"},
+        {"label": "每周", "kind": "window", "text": "已用 50%", "percent": 50, "status": "ok"},
+        {"label": "每月", "kind": "window", "text": "已用 50%", "percent": 50, "status": "ok"}
+      ]
     }
   ]
 }
@@ -89,7 +99,7 @@ curl -H 'Authorization: Bearer <网关key>' 'http://127.0.0.1:11435/v1/quota?pro
 | provider / type | kind | details 字段与来源 |
 | --- | --- | --- |
 | `deepseek` | `balance` | `available`、`balances[{currency,total,granted,toppedUp}]`；来自 `{baseUrl}/user/balance` |
-| `opencode-go` | `usage` | `meters[{id,label,status,percent,resetsAt}]`；`rolling`=5 小时、`weekly`=每周、`monthly`=每月；`percent` 是**已用**比例 0–100，`rate-limited` 表示已用尽；来自 `{baseUrl}/v1/usage` |
+| `opencode-go` | `usage` | `details.quota.windows` / `metrics`（`kind: "window"`）按 5 小时 / 每周 / 每月各输出一条，`percent` 是**已用**比例 0–100，`status: "rate-limited"` 表示已限流，`resetsAt` 为各窗口重置时间；来自 `{baseUrl}/v1/usage`（`usage.rolling` / `usage.weekly` / `usage.monthly`），桌面端每个窗口画一条进度条 |
 | `openrouter`（`openai-compatible`，名字为 `openrouter` 或 baseUrl 为 openrouter.ai） | `credits` | `isFreeTier`、`limit`、`limitRemaining`、`limitReset`、`usage`、`usageDaily`、`usageWeekly`、`usageMonthly`、`expiresAt`、`freeModelDailyRequests`、`credits{totalCredits,totalUsage,remaining}`；`/key` 成功而 `/credits` 失败时仍 `ok` 并带 `creditsError` |
 | `workbuddy` / `workbuddy-ai` | `credits` | `total`、`accounts[{packageName,remain,size}]`（按当前登录态聚合积分包）；来自 billing `get-user-resource` |
 | 其它 `openai-compatible` | — | `status: unsupported`，不伪造数据 |
@@ -144,7 +154,7 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 | 名称 | 类型 | 用途 | 内置额度能力 |
 | --- | --- | --- | --- |
 | `deepseek` | `custom` | 官方三协议直转 | `GET /user/balance` 余额 |
-| `opencode-go` | `custom` | 三协议网关静态模型目录 | `GET /v1/usage` 日/周/月用量窗口 |
+| `opencode-go` | `custom` | 三协议网关静态模型目录 | `GET /v1/usage` 5 小时/周/月用量窗口 |
 | `workbuddy` / `workbuddy-ai` | `workbuddy` | 桌面登录态 | billing 积分包 |
 | `openai` | `custom` | Responses 协议，`gpt-6.3-astra` 含 `persistent` 思考等级 | `GET /v1/dashboard/billing/subscription` 订阅额度 |
 | `openrouter` | `custom` | OpenRouter 模型与免费层 | `GET /key` 额度（`quotaFormat`） |
@@ -170,7 +180,7 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 | `providers.<name>.protocolUrls` | 仅 `custom`：按协议覆盖 base URL，例如 `{"anthropic":"https://api.example.com/anthropic"}`；未设的协议用 `baseUrl`。值是 base，不是完整端点（网关会拼固定路径） |
 | `providers.<name>.modelsUrl` | 仅 `custom`：模型列表 GET URL；缺省 `{baseUrl}/models`。响应解析 `{data:[{id,...}]}`（OpenAI / Anthropic 模型列表同形） |
 | `providers.<name>.quotaUrl` | 仅 `custom`：额度查询 GET URL；空 = `/v1/quota` 返回 `unsupported`。2xx JSON 原文放 `details.body`，非 JSON 原文放 `details.raw` |
-| `providers.<name>.quotaFormat` | 仅 `custom` 且需 `quotaUrl`：额度响应解析格式（JSON 对象，路径映射见「自定义额度 JSON 解析」）。`total` / `used` / `remaining` / `unlimited` 至少写一个；配了才生成 `details.quota` 与 `summary` |
+| `providers.<name>.quotaFormat` | 仅 `custom` 且需 `quotaUrl`：额度响应解析格式（JSON 对象，路径映射见「自定义额度 JSON 解析」）。`total` / `used` / `remaining` / `unlimited` / `windows` / `values` 至少配一项；配了才生成 `details.quota` 与 `summary` |
 | `providers.workbuddy*.authFile` | 显式指定 WorkBuddy 桌面凭据文件。默认优先探测 WorkBuddy 5.13.1+ 的新数据目录 `~/.workbuddy/auth/`（国际版 `~/.workbuddy-ai/auth/`）下的对应文件，未找到时回退旧路径（macOS `~/Library/Application Support/CodeBuddyExtension/Data/Public/auth/`，Windows `%LOCALAPPDATA%\\CodeBuddyExtension\\Data\\Public\\auth\\`，Linux `~/.config/CodeBuddyExtension/Data/Public/auth/`）；环境变量 `WORKBUDDY_AUTH_FILE` / `WORKBUDDY_AI_AUTH_FILE` 亦可 |
 | `providers.workbuddy*.electronBin` | Electron 解密助手路径。默认自动定位桌面 App：macOS 为 App 包内 `Contents/MacOS/Electron`；Windows 会跳过根目录启动器 `WorkBuddy.exe`，在 `versions\\<version>\\` 下寻找带 `version` 与 `resources\\app.asar` 的 `WorkBuddy-app.exe`（取最高版本）并兼容旧版根目录布局；环境变量 `WORKBUDDY_ELECTRON_BIN` / `WORKBUDDY_AI_ELECTRON_BIN` 亦可显式指定 |
 | `aliases` | 请求路由别名映射（指向 `provider/model` 或裸 id） |
@@ -244,13 +254,14 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 
 | 统一输出字段 | 作用 | 是否必须 | `quotaFormat` 里怎么写 | 没有时 |
 | --- | --- | --- | --- | --- |
-| `total` / `used` / `remaining` | 总额 / 已用 / 剩余 | 三选一即可（或与 `unlimited` 四选一） | Provider 响应 JSON 的路径（数字或数字字符串） | 填两项会自动算第三项；都没填且也没填 `unlimited` 会报错 |
+| `total` / `used` / `remaining` | 总额 / 已用 / 剩余 | 与 `unlimited` / `windows` / `values` 多选一 | Provider 响应 JSON 的路径（数字或数字字符串） | 填两项会自动算第三项；都没填且也没填 `unlimited` 会报错 |
 | `unlimited` | 是否无限额 | 可选（可替代上面三项） | 路径（`true`/`false` 或 `"true"`/`"false"`） | 不显示「无限」；为 `true` 时显示「无限」且不推算金额 |
 | `label` | 显示名称 | 可选 | 直接写字面文字（如 `"DeepSeek 余额"`） | 不显示自定义名称 |
 | `unit` | 金额单位 | 可选 | 直接写字面文字（如 `"USD"` / `"CNY"`） | 只显示数字，不带单位 |
 | `resetsAt` | 重置时间 | 可选 | 路径（字符串或数字，转成字符串） | 不显示重置时间 |
+| `windows` | 多周期限额窗口（5 小时/周/月等） | 与金额四选一 | `[{"label":"5 小时","percent":"路径","status":"路径","resetsAt":"路径"}]`；`label` 与 `percent` 必填，`percent` 为**已用**百分比 0–100，`status` / `resetsAt` 可选且缺失路径不报错 | 不显示多窗口进度条 |
 | `values` | 额外字段 | 可选 | `{显示名: 路径}`，最多 32 个，原样提取到 `details.quota.values` | 不提取额外字段 |
-| `compact` | 只显示一条剩余额度 | 可选 | 直接写 `true` / `false` | 默认逐项显示金额明细 |
+| `compact` | 只显示剩余额度或窗口列表 | 可选 | 直接写 `true` / `false` | 默认逐项显示金额明细 |
 
 `quotaFormat` 就是「统一字段 → Provider 响应路径」的映射：从响应的整个 JSON 根开始，用 `.` 逐层往下，数组用 `[0]`，也支持 `data["a.b"]`、`$.data.balance`。例如 Provider 返回 `{"data":{"balance":{"remaining":12.5}}}`，填 `{"unit":"USD","remaining":"data.balance.remaining"}` 即可让网关输出 `details.quota.remaining = 12.5` 并显示在额度总览。路径不存在、值类型不对或响应不是 JSON 会报错；路径值为 `null` 视为未设；留空则不映射，只展示原始响应。
 
@@ -401,9 +412,9 @@ Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原
 
 `desktop/` 下是 Wails v2 桌面应用（与命令行版共用同一套核心：配置、注册表、三家适配、翻译与 HTTP 服务）。左侧栏固定显示工作区入口与网关设置，渠道列表独立滚动：每个渠道显示启用状态与「已启用/总数」计数，底部有醒目的「添加渠道」入口（内置预设一键添加 + 自定义端点），网关监听地址、网关密钥与启停按钮也在此处或顶部状态栏；右侧是渠道卡片、模型工作区与专门的 Harness 导出页：模型工具栏提供独立搜索（空格分词 AND 匹配）与「只显示已启用」筛选开关，可逐个勾选模型，也可对搜索匹配结果「启用筛选结果」或「只启用筛选结果」，渠道卡片支持整渠道启停、编辑/删除自定义端点、修改上游密钥（WorkBuddy 渠道使用桌面登录态，只显示「检查登录状态」而不显示通用 API Key 输入框；其余渠道密钥默认掩码显示并可切换查看）、刷新模型目录并检查 WorkBuddy 登录态；每个模型行显示可路由模型 ID 与独立费率标签，「复制 ID」一键复制 `provider/model`（顶部显示并支持复制统一 API URL）；Harness 导出页按启用模型生成 Codex 模型目录 `provider-gateway-models.json` 与 DSH YAML 补丁。所有改动自动写入配置文件（默认 `~/.provider-gateway/config.json`，与命令行版 `-config` 可指同一文件）。
 
-「额度总览」页以紧凑卡片集中展示每个 provider 的剩余额度（WorkBuddy 显示剩余 credits、DeepSeek 显示剩余金额、OpenCode Go 显示日/周/月余额，均由额度 JSON 的 `quotaFormat` 统一配置），自动刷新并支持手动「刷新额度」；未设置密钥显示「未设置密钥」，未配置额度接口显示「不支持」，不伪造数据。渠道卡片顶部也显示额度状态徽标。
+「额度总览」页以紧凑卡片集中展示每个 provider 的剩余额度与限额用量（WorkBuddy 显示剩余 credits、DeepSeek 显示剩余金额、OpenCode Go 的 5 小时 / 每周 / 每月限额分别显示进度条与已用百分比、各窗口重置时间，限流时标红；由额度 JSON 的 `quotaFormat` 统一配置，配 `windows` 即可为任意自定义渠道开启多窗口进度条），自动刷新并支持手动「刷新额度」；未设置密钥显示「未设置密钥」，未配置额度接口显示「不支持」，不伪造数据。渠道卡片顶部也显示额度状态徽标。
 
-桌面端会在后台每 5 分钟自动刷新一次全部渠道额度（首次启动时立即刷新，也可在「额度总览」页手动刷新）。「调用监控」页展示当前进程内的 Provider 调用状态：请求数、成功率、平均耗时、输入/输出 Token、缓存命中率和最近请求；客户端使用情况根据 `User-Agent` 归类，也可以通过 `X-Client-Name` 或 `X-Provider-Gateway-Client` 显式指定。为控制内存，最近请求只保留最多 100 条的固定环形缓冲，Provider 累计指标仅按已配置渠道聚合，客户端统计从最近请求窗口实时派生；不保存请求正文或提示词，重启后内存指标清空。
+桌面端会在后台每 5 分钟自动刷新一次全部渠道额度（首次启动时立即刷新，「额度总览」页支持手动刷新全部或单个渠道）。「调用监控」页展示当前进程内的 Provider 调用状态：请求数、成功率、平均耗时、输入/输出 Token、缓存命中率和最近请求；客户端使用情况根据 `User-Agent` 归类，也可以通过 `X-Client-Name` 或 `X-Provider-Gateway-Client` 显式指定。为控制内存，最近请求只保留最多 100 条的固定环形缓冲，Provider 累计指标仅按已配置渠道聚合，客户端统计从最近请求窗口实时派生；不保存请求正文或提示词，重启后内存指标清空。
 
 关闭主窗口时应用只隐藏到系统托盘（Windows 通知区域、macOS 菜单栏、Linux StatusNotifierItem / AppIndicator 区域），网关继续在后台运行；左键单击托盘图标显示主窗口，右键打开托盘菜单（「显示主窗口」「启动网关」「停止网关」「退出」），只有「退出」（或系统应用菜单的退出）会真正停止网关并结束进程。Linux 托盘通过 D-Bus StatusNotifierItem 实现（`fyne.io/systray`，无需编译期安装 `libayatana-appindicator`），桌面环境需提供 StatusNotifierItem 宿主（KDE Plasma 自带；Ubuntu/GNOME 需启用 AppIndicator 扩展等）。
 

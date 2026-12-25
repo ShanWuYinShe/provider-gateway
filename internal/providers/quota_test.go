@@ -83,11 +83,16 @@ func TestOpenCodeGoQuota(t *testing.T) {
 		t.Fatalf("path=%q auth=%q", path, auth)
 	}
 	q := assertCustomQuota(t, res)
-	if q.Values["5小时"] != float64(5) || q.Values["每月"] != float64(55) {
-		t.Fatalf("window values = %+v", q.Values)
+	if len(q.Windows) != 3 || q.Windows[0].Label != "5 小时" || q.Windows[0].Percent == nil || *q.Windows[0].Percent != 5 ||
+		q.Windows[1].Status != "rate-limited" || q.Windows[1].ResetsAt != "2026-12-21T00:00:00.000Z" {
+		t.Fatalf("window values = %+v", q.Windows)
 	}
-	if len(res.Metrics) != 1 || !strings.Contains(res.Metrics[0].Text, "5小时") || !strings.Contains(res.Metrics[0].Text, "每月") {
+	if len(res.Metrics) != 3 || res.Metrics[0].Kind != "window" || res.Metrics[0].Text != "已用 5%" ||
+		res.Metrics[1].Status != "rate-limited" || res.Metrics[1].Percent == nil || *res.Metrics[1].Percent != 100 {
 		t.Fatalf("metrics = %+v", res.Metrics)
+	}
+	if !strings.Contains(res.Summary, "5 小时 已用 5%") || !strings.Contains(res.Summary, "每周 已用 100%（已限流）") || !strings.Contains(res.Summary, "每月 已用 55%") {
+		t.Fatalf("summary = %q", res.Summary)
 	}
 }
 

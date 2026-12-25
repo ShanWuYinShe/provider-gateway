@@ -37,7 +37,7 @@
   <header class="export-hero">
     <div class="export-hero-text">
       <h1 id="harnessExportsTitle">Harness 导出</h1>
-      <p class="export-lead">按当前<b>已启用</b>的模型生成不同 harness 需要的文件。每个 harness 可单独开启自动同步，刷新模型列表或调整启用状态时自动更新对应导出文件；后续接入的 harness 会自动出现在这里。</p>
+      <p class="export-lead">按当前<b>已启用</b>的模型生成对应 harness 的配置文件；开启自动同步后，模型列表或启用状态变化时自动更新。</p>
     </div>
     <div class="export-hero-actions">
       <div class="auto-sync-bulk" role="group" aria-label="自动同步导出文件批量开关">

@@ -100,3 +100,30 @@ func TestBuiltinPresetNamesDeterministic(t *testing.T) {
 		t.Fatal("openai preset missing")
 	}
 }
+
+func TestOpenCodeGoLegacyQuotaFormatUpgrade(t *testing.T) {
+	legacy := &QuotaFormat{
+		Label: "OpenCode Go 用量",
+		Values: map[string]string{
+			"5小时": "usage.rolling.percent",
+			"每周":  "usage.weekly.percent",
+			"每月":  "usage.monthly.percent",
+		},
+		Compact: true,
+	}
+	pc := ApplyPreset("opencode-go", ProviderConfig{Type: "custom", QuotaURL: BuiltinPresets["opencode-go"].QuotaURL, QuotaFormat: legacy})
+	if len(pc.QuotaFormat.Windows) != 3 || len(pc.QuotaFormat.Values) != 0 {
+		t.Fatalf("legacy quotaFormat not upgraded: %+v", pc.QuotaFormat)
+	}
+	// 克隆后修改不能污染全局内置预设。
+	pc.QuotaFormat.Windows[0].Label = "changed"
+	if BuiltinPresets["opencode-go"].QuotaFormat.Windows[0].Label != "5 小时" {
+		t.Fatalf("preset quotaFormat mutated: %+v", BuiltinPresets["opencode-go"].QuotaFormat)
+	}
+	// 用户自定义改过的 quotaFormat 不被覆盖。
+	custom := &QuotaFormat{Label: "我的用量", Values: map[string]string{"自定义": "a.b"}}
+	pc = ApplyPreset("opencode-go", ProviderConfig{Type: "custom", QuotaFormat: custom})
+	if pc.QuotaFormat.Label != "我的用量" || pc.QuotaFormat.Values["自定义"] != "a.b" || len(pc.QuotaFormat.Windows) != 0 {
+		t.Fatalf("custom quotaFormat overwritten: %+v", pc.QuotaFormat)
+	}
+}

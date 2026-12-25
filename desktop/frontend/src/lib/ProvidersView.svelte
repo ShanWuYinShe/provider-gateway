@@ -281,9 +281,6 @@
 
       <div class="model-section">
         {#if models.length}
-          <div class="model-list-bar">
-            <span>勾选即对网关启用该模型；点击「复制 ID」可复制可路由的模型标识。</span>
-          </div>
           <div class="model-list">
             {#each models as m (m.id)}
               <div class={"model-row " + (m.enabled ? "is-enabled" : "disabled")}>
@@ -307,7 +304,7 @@
                 </div>
                 <div class="m-actions">
                   <button class="btn btn-small btn-ghost" aria-label={'设置模型别名 ' + m.publicId} title="设置展示别名（不影响路由 ID）" onclick={() => openAliasDialog(p, m)}><Icon name="edit" size={13} />别名</button>
-                  <button class="btn btn-small btn-ghost" aria-label={'复制模型 ID ' + routeId(p, m)} title={'复制模型 ID：' + routeId(p, m)} onclick={() => copyText(routeId(p, m), 'model:' + p.name + ':' + m.id)}><Icon name="copy" size={13} />{ui.copied['model:' + p.name + ':' + m.id] ? '已复制' : '复制 ID'}</button>
+                  <button class="btn btn-small btn-ghost" aria-label={'复制可路由模型 ID ' + routeId(p, m)} title={'复制模型 ID：' + routeId(p, m)} onclick={() => copyText(routeId(p, m), 'model:' + p.name + ':' + m.id)}><Icon name="copy" size={13} />{ui.copied['model:' + p.name + ':' + m.id] ? '已复制' : '复制 ID'}</button>
                 </div>
               </div>
             {/each}

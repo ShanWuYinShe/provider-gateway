@@ -133,7 +133,7 @@
           </label>
           <label class="form-field"><span>额度响应解析格式（可选，JSON）</span>
             <textarea id="epQuotaFormat" class="code-textarea" rows="5" bind:value={ui.endpointForm.quotaFormat} spellcheck="false" autocomplete="off" placeholder={'{ "unit": "USD", "remaining": "data.balance.remaining" }'}></textarea>
-            <small>指定如何从额度接口 JSON 中取余额/用量；字段取值规则与示例见下方「字段说明」。</small>
+            <small>指定如何从额度接口 JSON 中取余额/用量（支持多周期限额窗口）；规则与示例见下方「字段说明」。</small>
           </label>
           <details class="quota-examples">
             <summary>字段说明（是否必填 / 缺失后果）+ 填写示例</summary>
@@ -146,8 +146,9 @@
                 <tr><td><code>label</code></td><td>显示名称（直接写字面文字）</td><td>可选</td><td>不显示自定义名称</td></tr>
                 <tr><td><code>unit</code></td><td>金额单位，如 USD / CNY（直接写字面文字）</td><td>可选</td><td>只显示数字，不带单位</td></tr>
                 <tr><td><code>resetsAt</code></td><td>重置时间（填路径）</td><td>可选</td><td>不显示重置时间</td></tr>
+                <tr><td><code>windows</code></td><td>多周期限额进度条数组，每项含 <code>label</code>、<code>percent</code>（已用 0–100），可选 <code>status</code> / <code>resetsAt</code></td><td>与金额字段多选一（<code>label</code> / <code>percent</code> 必填）</td><td>不显示多窗口进度条</td></tr>
                 <tr><td><code>values</code></td><td>额外展示字段：<code>显示名 → 路径</code>，最多 32 个</td><td>可选</td><td>不提取额外字段</td></tr>
-                <tr><td><code>compact</code></td><td>只显示一条剩余额度，设为 <code>true</code></td><td>可选</td><td>默认逐项显示金额明细</td></tr>
+                <tr><td><code>compact</code></td><td>只显示剩余额度或窗口列表，设为 <code>true</code></td><td>可选</td><td>默认逐项显示金额明细</td></tr>
               </tbody>
             </table>
             <p><b>异常：</b>路径不存在、值类型不对、响应不是 JSON，额度查询会失败并显示错误；路径值为 <code>null</code> 视为未设置；留空整个格式则不解析，只显示原始响应。</p>
@@ -162,6 +163,12 @@
               <pre>服务商响应 &#123;"data":&#123;"limit":20,"used":5.5&#125;&#125;
 格式 &#123;"unit":"USD","total":"data.limit","used":"data.used"&#125;
 网关输出 &#123;"unit":"USD","total":20,"used":5.5,"remaining":14.5,"summary":"剩余 14.5 USD · 已用 5.5 / 20 USD"&#125;</pre>
+            </div>
+            <div class="quota-example">
+              <b>示例 · 5 小时 / 每周 / 每月限额进度条</b>
+              <pre>响应 &#123;"usage":&#123;"rolling":&#123;"percent":2,"resetsAt":"2026-12-25T06:11:44Z"&#125;,"weekly":&#123;"percent":37&#125;&#125;&#125;
+格式 &#123;"label":"套餐用量","windows":[&#123;"label":"5 小时","percent":"usage.rolling.percent","resetsAt":"usage.rolling.resetsAt"&#125;,&#123;"label":"每周","percent":"usage.weekly.percent"&#125;]&#125;
+网关输出 &#123;"windows":[&#123;"label":"5 小时","percent":2&#125;,&#123;"label":"每周","percent":37&#125;]&#125;</pre>
             </div>
             <div class="quota-example">
               <b>示例 · 无限额标记 + 额外字段</b>

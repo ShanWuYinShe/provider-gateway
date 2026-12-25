@@ -21,7 +21,16 @@ type CustomQuota struct {
 	Unlimited *bool          `json:"unlimited,omitempty"`
 	ResetsAt  string         `json:"resetsAt,omitempty"`
 	Values    map[string]any `json:"values,omitempty"`
+	Windows   []QuotaWindow  `json:"windows,omitempty"`
 	Compact   bool           `json:"compact,omitempty"`
+}
+
+// QuotaWindow 是一个限额窗口的归一化用量；Percent 为已用百分比（0–100）。
+type QuotaWindow struct {
+	Label    string   `json:"label"`
+	Percent  *float64 `json:"percent,omitempty"`
+	Status   string   `json:"status,omitempty"`
+	ResetsAt string   `json:"resetsAt,omitempty"`
 }
 
 func lookupQuotaValue(root any, field, path string) (any, error) {
@@ -171,6 +180,46 @@ func parseCustomQuota(root any, qf *config.QuotaFormat) (*CustomQuota, error) {
 			v := *q.Used + *q.Remaining
 			q.Total = &v
 		}
+	}
+	for _, wf := range qf.Windows {
+		label := strings.TrimSpace(wf.Label)
+		w := QuotaWindow{Label: label}
+		v, err := lookupQuotaValue(root, "windows."+label+".percent", wf.Percent)
+		if err != nil {
+			return nil, err
+		}
+		if w.Percent, err = quotaFloatValue("windows."+label+".percent", wf.Percent, v); err != nil {
+			return nil, err
+		}
+		if w.Percent != nil {
+			clamped := clampPercent(*w.Percent)
+			w.Percent = &clamped
+		}
+		if wf.Status != "" {
+			v, ok, err := jsonpath.Lookup(root, wf.Status)
+			if err != nil {
+				return nil, fmt.Errorf("windows.%s.status: %w", label, err)
+			}
+			if ok && v != nil {
+				w.Status, err = quotaStringValue("windows."+label+".status", wf.Status, v)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		if wf.ResetsAt != "" {
+			v, ok, err := jsonpath.Lookup(root, wf.ResetsAt)
+			if err != nil {
+				return nil, fmt.Errorf("windows.%s.resetsAt: %w", label, err)
+			}
+			if ok && v != nil {
+				w.ResetsAt, err = quotaStringValue("windows."+label+".resetsAt", wf.ResetsAt, v)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		q.Windows = append(q.Windows, w)
 	}
 	return q, nil
 }
