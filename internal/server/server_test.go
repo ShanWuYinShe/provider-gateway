@@ -545,6 +545,59 @@ func TestModelsEndpointIncludesReasoningLevels(t *testing.T) {
 	}
 }
 
+func TestModelObjectsExposeAliasAndCapabilities(t *testing.T) {
+	m := &registry.Model{
+		Provider:        "acme",
+		ID:              "vision-model",
+		ContextWindow:   128000,
+		MaxTokens:       16384,
+		Input:           []string{"text", "image", "text", "unknown"},
+		Reasoning:       true,
+		ReasoningLevels: []string{"low", "high", "max"},
+		DisplayAlias:    "主力视觉",
+	}
+	open := modelObject(m)
+	if open["id"] != "acme/vision-model" || open["name"] != "主力视觉" || open["display_name"] != "主力视觉" {
+		t.Fatalf("openai names = id %v name %v display %v", open["id"], open["name"], open["display_name"])
+	}
+	for key, want := range map[string]any{
+		"context_window":          128000,
+		"context_length":          128000,
+		"max_output_tokens":       16384,
+		"max_completion_tokens":   16384,
+		"default_reasoning_level": "high",
+	} {
+		if open[key] != want {
+			t.Fatalf("openai %s = %v, want %v", key, open[key], want)
+		}
+	}
+	if got := open["input_modalities"]; fmt.Sprint(got) != "[text image]" {
+		t.Fatalf("input_modalities = %#v", got)
+	}
+	if got := open["output_modalities"]; fmt.Sprint(got) != "[text]" {
+		t.Fatalf("output_modalities = %#v", got)
+	}
+	if got := open["supported_parameters"]; fmt.Sprint(got) != "[reasoning]" {
+		t.Fatalf("supported_parameters = %#v", got)
+	}
+	architecture := open["architecture"].(map[string]any)
+	if fmt.Sprint(architecture["input_modalities"]) != "[text image]" ||
+		fmt.Sprint(architecture["output_modalities"]) != "[text]" {
+		t.Fatalf("architecture = %#v", architecture)
+	}
+	topProvider := open["top_provider"].(map[string]any)
+	if topProvider["context_length"] != 128000 || topProvider["max_completion_tokens"] != 16384 {
+		t.Fatalf("top_provider = %#v", topProvider)
+	}
+
+	anth := anthropicModelObject(m)
+	if anth["type"] != "model" || anth["id"] != "acme/vision-model" || anth["name"] != "主力视觉" ||
+		fmt.Sprint(anth["input_modalities"]) != "[text image]" ||
+		fmt.Sprint(anth["supported_reasoning_levels"]) != "[low high max]" {
+		t.Fatalf("anthropic model object = %#v", anth)
+	}
+}
+
 func TestPassthroughModelNameRewritten(t *testing.T) {
 	gw, _ := setupServer(t, "", nil)
 	code, body := doPost(t, gw.URL+"/v1/chat/completions", `{"model":"deepseek/deepseek-flash","messages":[{"role":"user","content":"hi"}]}`, nil)

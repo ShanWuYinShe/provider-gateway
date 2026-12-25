@@ -60,6 +60,45 @@ func TestReplaceProviderReportsChange(t *testing.T) {
 	}
 }
 
+func TestDisplayAliasesSurviveRegistrationAndReplacement(t *testing.T) {
+	r := New(nil)
+	r.SetDisplayAliases(map[string]string{"deepseek/deepseek-flash": "  主力快闪  "})
+	r.Add(testModel("deepseek", "deepseek-flash"))
+
+	m, err := r.Resolve("deepseek/deepseek-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.PublicID() != "deepseek/deepseek-flash" || m.DisplayName() != "主力快闪" {
+		t.Fatalf("registered model = id %q display %q", m.PublicID(), m.DisplayName())
+	}
+	if _, err := r.Resolve("主力快闪"); err == nil {
+		t.Fatal("display alias must not become a routing name")
+	}
+
+	replacement := testModel("deepseek", "deepseek-flash")
+	replacement.ContextWindow = 2000
+	if !r.ReplaceProvider("deepseek", []Model{replacement}) {
+		t.Fatal("catalog refresh must be reported")
+	}
+	m, err = r.Resolve("deepseek/deepseek-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.DisplayAlias != "主力快闪" || m.DisplayName() != "主力快闪" {
+		t.Fatalf("alias lost after replacement: %+v", m)
+	}
+
+	r.SetDisplayAliases(nil)
+	m, err = r.Resolve("deepseek/deepseek-flash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.DisplayAlias != "" || m.DisplayName() != "deepseek/deepseek-flash" {
+		t.Fatalf("alias not cleared: %+v", m)
+	}
+}
+
 func TestSupportedFormatsOrder(t *testing.T) {
 	m := testModel("deepseek", "deepseek-flash")
 	got := m.SupportedFormats()

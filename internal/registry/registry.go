@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -72,19 +73,46 @@ func (m *Model) SupportedFormats() []Format {
 }
 
 type Registry struct {
-	mu       sync.RWMutex
-	byPublic map[string]*Model
-	byBare   map[string][]*Model
-	aliases  map[string]string
-	models   []*Model
+	mu             sync.RWMutex
+	byPublic       map[string]*Model
+	byBare         map[string][]*Model
+	aliases        map[string]string
+	displayAliases map[string]string
+	models         []*Model
 }
 
 func New(aliases map[string]string) *Registry {
-	r := &Registry{byPublic: map[string]*Model{}, byBare: map[string][]*Model{}, aliases: aliases}
+	r := &Registry{
+		byPublic:       map[string]*Model{},
+		byBare:         map[string][]*Model{},
+		aliases:        aliases,
+		displayAliases: map[string]string{},
+	}
 	if r.aliases == nil {
 		r.aliases = map[string]string{}
 	}
 	return r
+}
+
+// SetDisplayAliases 设置按 provider/model 索引的展示别名。
+// 展示别名随模型注册与目录刷新自动应用，不影响 PublicID、路由与请求。
+func (r *Registry) SetDisplayAliases(aliases map[string]string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.displayAliases = make(map[string]string, len(aliases))
+	for publicID, alias := range aliases {
+		if alias = strings.TrimSpace(alias); alias != "" {
+			r.displayAliases[publicID] = alias
+		}
+	}
+	for _, m := range r.models {
+		m.DisplayAlias = r.displayAliases[m.PublicID()]
+	}
+}
+
+func (r *Registry) prepareModelLocked(m Model) Model {
+	m.DisplayAlias = r.displayAliases[m.PublicID()]
+	return m
 }
 
 func (r *Registry) Add(m Model) {
@@ -94,7 +122,7 @@ func (r *Registry) Add(m Model) {
 }
 
 func (r *Registry) addLocked(m Model) {
-	mm := m
+	mm := r.prepareModelLocked(m)
 	r.models = append(r.models, &mm)
 	r.byPublic[mm.PublicID()] = &mm
 	r.byBare[mm.ID] = append(r.byBare[mm.ID], &mm)
@@ -104,6 +132,11 @@ func (r *Registry) addLocked(m Model) {
 func (r *Registry) ReplaceProvider(provider string, models []Model) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	prepared := make([]Model, len(models))
+	for i, m := range models {
+		prepared[i] = r.prepareModelLocked(m)
+	}
+	models = prepared
 	var old []Model
 	kept := make([]*Model, 0, len(r.models))
 	for _, m := range r.models {

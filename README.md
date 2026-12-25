@@ -25,7 +25,9 @@
 
 所有模型共用同一个 API URL，网关只做中转与协议转换：请求体里的 `model` 填 `provider/model` 全名（或无歧义的裸名）即路由到对应渠道。harness 只需配置一次 base URL（`http://127.0.0.1:11435/v1`），切换模型改请求里的 `model` 字段即可。
 
-OpenAI 形的模型列表与单模型响应额外带 `reasoning`（是否支持思考）和 `supported_reasoning_levels`（支持的思考等级数组，如 `["low", "high", "max"]`，保留来源顺序且不含 off；不支持思考或未知时为空数组 `[]`）。DeepSeek 与 OpenCode Go 按 pi-ai 目录的 `reasoning` / `thinkingLevelMap` 计算，WorkBuddy 国内/国际按目录的 `reasoning.supportedEfforts`（缺失时回退默认档位）填充；自定义与通用 OpenAI 兼容渠道可在 `catalog[].reasoningLevels` 显式声明等级（包括 `ultra` / `persistent`），自动发现响应里的 `supported_reasoning_levels` 也会被采用，未提供时为空。
+OpenAI 形模型列表/单模型与 Anthropic 形模型目录都会返回供 harness 自动配置使用的能力字段：`id` 始终是原始可路由的 `provider/model`；`name` 在设置展示别名时使用别名，否则使用原始 `provider/model`；`display_name` 保留带费率后缀的展示名。能力字段包括 `context_window`（兼容 `context_length`）、`max_output_tokens`（兼容 `max_completion_tokens`）、`input_modalities`、`output_modalities`、`architecture.input_modalities` / `architecture.output_modalities`、`reasoning`、`supported_reasoning_levels`、`default_reasoning_level` 与 `supported_parameters`。输入模态缺省为 `["text"]`，当前仅识别 `text` / `image` / `audio`；输出模态为 `["text"]`。
+
+`supported_reasoning_levels` 保留来源顺序且不含 off，如 `["low", "high", "max"]`；不支持思考或未知时为空数组 `[]`。DeepSeek 与 OpenCode Go 按 pi-ai 目录的 `reasoning` / `thinkingLevelMap` 计算，WorkBuddy 国内/国际按目录的 `reasoning.supportedEfforts`（缺失时回退默认档位）填充；自定义与通用 OpenAI 兼容渠道可在 `catalog[].reasoningLevels` 显式声明等级（包括 `ultra` / `persistent`），自动发现响应里的 `supported_reasoning_levels` 也会被采用，未提供时为空。
 
 三种入站格式任意组合都能调任意模型：同格式时请求原样透传（只改写 `model` 与鉴权头，最大限度保留 `reasoning_content`、缓存标记、签名思考块等上游细节）；跨格式时网关做请求/响应/流式事件翻译。
 
@@ -122,7 +124,7 @@ curl -H 'Authorization: Bearer <网关key>' 'http://127.0.0.1:11435/v1/quota?pro
 
 WorkBuddy 等按模型不同费率的渠道会从上游目录读取 `billing.credits` 倍率，并把费率附在对外展示的模型名后，例如 `workbuddy/glm-5.3 (x0.69)`、`workbuddy-ai/hy4.1-flash (免费)`（未知费率不追加后缀）。`/v1/models`（OpenAI 与 Anthropic 形）的 `display_name` 与 Codex 模型目录的 `display_name` 会显示带后缀的名字；桌面版模型行把费率作为独立标签展示，「复制 ID」按钮复制可路由的 `provider/model`；Codex 目录的 `slug` 与 `/v1/models` 的 `id` 保持原始 `provider/model`，请求路由与 `providers.<name>.models` 激活列表仍使用裸 ID。
 
-桌面版模型行的「别名」按钮可单独修改展示名称（清空即恢复默认，未启用模型也可编辑）；配置保存在 `modelDisplayNames`（按 `provider/model` 索引）。别名只替换展示名的基础部分，费率后缀仍自动附加，模型 ID、路由与激活列表不变；Codex 目录的 `display_name`、DSH 导出的 `name`、桌面版模型行（模型 ID 下方）与调用监控的最近请求模型列都会显示别名，Harness 导出文件的 `slug` / `id` 仍保持原始 `provider/model`。
+桌面版模型行的「别名」按钮可单独修改展示名称（清空即恢复默认，未启用模型也可编辑）；配置保存在 `modelDisplayNames`（按 `provider/model` 索引）。别名只替换展示名的基础部分，费率后缀仍自动附加，模型 ID、路由与激活列表不变；`/v1/models` 的 `name` 与 `display_name`、Codex 目录的 `display_name`、DSH 导出的 `name`、桌面版模型行（模型 ID 下方）与调用监控的最近请求模型列都会显示别名，`/v1/models` 的 `id`、Harness 导出文件的 `slug` / `id` 仍保持原始 `provider/model`。
 
 ## 快速开始
 
