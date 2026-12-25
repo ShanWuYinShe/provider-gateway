@@ -126,7 +126,7 @@ func hasWbMessageContent(content any) bool {
 				if t, ok := pm["text"].(string); ok && t != "" {
 					return true
 				}
-			case "image_url", "image":
+			case "image_url", "input_image", "image":
 				return true
 			}
 		}
@@ -136,7 +136,16 @@ func hasWbMessageContent(content any) bool {
 }
 
 // sanitizeWbMessage 去掉会让上游拒绝的空内容消息；保留带 tool_calls 的纯工具调用消息。
+// tool/function 结果与调用成对存在，不能因空内容被丢弃，否则会触发
+// "tool calls and tool results do not match"；空结果改用占位文本。
 func sanitizeWbMessage(m map[string]any) (map[string]any, bool) {
+	role := strField(m, "role")
+	if role == "tool" || role == "function" {
+		if !hasWbMessageContent(m["content"]) {
+			m["content"] = "(empty)"
+		}
+		return m, true
+	}
 	if calls, ok := m["tool_calls"].([]any); ok && len(calls) > 0 {
 		return m, true
 	}
@@ -150,15 +159,47 @@ func (p *workBuddyProvider) prepareBody(body map[string]any) error {
 	body["stream"] = true
 	if arr, ok := body["messages"].([]any); ok {
 		msgs := make([]any, 0, len(arr))
+		var deferred []any
+		pendingToolCalls := map[string]int{}
+		pendingCount := 0
+		addPendingToolCall := func(callID string) {
+			if strings.TrimSpace(callID) == "" {
+				return
+			}
+			pendingToolCalls[callID]++
+			pendingCount++
+		}
+		releasePendingToolCall := func(callID string) {
+			if strings.TrimSpace(callID) == "" {
+				return
+			}
+			if n := pendingToolCalls[callID]; n > 0 {
+				if n == 1 {
+					delete(pendingToolCalls, callID)
+				} else {
+					pendingToolCalls[callID] = n - 1
+				}
+				pendingCount--
+			}
+		}
+		flushDeferred := func() {
+			if pendingCount > 0 || len(deferred) == 0 {
+				return
+			}
+			msgs = append(msgs, deferred...)
+			deferred = nil
+		}
 		for _, mv := range arr {
 			mm, ok := mv.(map[string]any)
 			if !ok {
 				continue
 			}
-			if mm["role"] == "developer" {
+			role := strField(mm, "role")
+			if role == "developer" {
 				mm["role"] = "system"
+				role = "system"
 			}
-			if mm["role"] == "system" {
+			if role == "system" {
 				switch c := mm["content"].(type) {
 				case string:
 					mm["content"] = sanitizeWbText(c)
@@ -172,10 +213,44 @@ func (p *workBuddyProvider) prepareBody(body map[string]any) error {
 					}
 				}
 			}
-			if kept, ok := sanitizeWbMessage(mm); ok {
-				msgs = append(msgs, kept)
+			if role == "tool" && strings.TrimSpace(strField(mm, "tool_call_id")) == "" {
+				// 无 call_id 的“工具结果”不是工具调用回执（如 Codex 目标扩展的附加上下文输出）；
+				// 转为 user 上下文消息，避免上游报 tool calls 与 tool results 不匹配。
+				if !hasWbMessageContent(mm["content"]) {
+					continue
+				}
+				mm["role"] = "user"
+				delete(mm, "tool_call_id")
+				role = "user"
+			}
+			if pendingCount > 0 && (role == "system" || role == "user") {
+				// 严格上游不接受 system/developer 消息夹在未配对的 tool_call 与其结果之间；
+				// 暂存到当前工具调用批次全部配对后再插入，内容不变。
+				if kept, ok := sanitizeWbMessage(mm); ok {
+					deferred = append(deferred, kept)
+				}
+				continue
+			}
+			kept, ok := sanitizeWbMessage(mm)
+			if !ok {
+				continue
+			}
+			if role == "assistant" {
+				if calls, ok := kept["tool_calls"].([]any); ok {
+					for _, tv := range calls {
+						if tm, ok := tv.(map[string]any); ok {
+							addPendingToolCall(strField(tm, "id"))
+						}
+					}
+				}
+			}
+			msgs = append(msgs, kept)
+			if role == "tool" {
+				releasePendingToolCall(strField(kept, "tool_call_id"))
+				flushDeferred()
 			}
 		}
+		msgs = append(msgs, deferred...)
 		body["messages"] = msgs
 	}
 	normalizeWbToolChoice(body)

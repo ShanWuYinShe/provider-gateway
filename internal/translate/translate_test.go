@@ -116,6 +116,33 @@ func TestResponsesToChatAndBack(t *testing.T) {
 	}
 }
 
+func TestResponsesToChatAdditionalContextAndDeferredSystem(t *testing.T) {
+	req := mustMap(t, `{"model":"x","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]},{"type":"function_call","call_id":"c1","name":"f","arguments":"{}"},{"type":"message","role":"developer","content":[{"type":"input_text","text":"notice"}]},{"type":"function_call_output","id":"fco_1","name":"goal_objective","namespace":"agent","output":"keep going"},{"type":"function_call_output","call_id":"c1","output":"done"}]}`)
+	out, err := responsesToChat(req, testModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := sgetArr(out, "messages")
+	wantRoles := []string{"user", "assistant", "tool", "developer", "user"}
+	if len(msgs) != len(wantRoles) {
+		t.Fatalf("messages len = %d, want %d: %#v", len(msgs), len(wantRoles), msgs)
+	}
+	for i, want := range wantRoles {
+		if got := sgetStr(smap(msgs[i]), "role"); got != want {
+			t.Fatalf("messages[%d].role = %q, want %q: %#v", i, got, want, msgs)
+		}
+	}
+	if got := sgetStr(smap(msgs[2]), "tool_call_id"); got != "c1" {
+		t.Fatalf("tool_call_id = %q, want c1", got)
+	}
+	if got := textOfContent(smap(msgs[3])["content"]); got != "notice" {
+		t.Fatalf("deferred developer content = %q", got)
+	}
+	if got := textOfContent(smap(msgs[4])["content"]); got != "keep going" {
+		t.Fatalf("additional context content = %q", got)
+	}
+}
+
 func TestStreamAnthropicToChat(t *testing.T) {
 	conv := newAnthropicToChatStream(testModel(), "deepseek/deepseek-flash")
 	evts := []struct {
