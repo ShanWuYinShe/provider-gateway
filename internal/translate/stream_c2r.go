@@ -22,6 +22,7 @@ type c2rItem struct {
 	outIdx int64
 	id     string
 	tool   *c2rTool
+	text   strings.Builder
 }
 
 type chatToResponsesStream struct {
@@ -34,7 +35,6 @@ type chatToResponsesStream struct {
 	nextOut       int64
 	items         []*c2rItem
 	reasoning     *c2rItem
-	reasoningText strings.Builder
 	message       *c2rItem
 	messageText   strings.Builder
 	tools         map[int64]*c2rTool
@@ -80,9 +80,10 @@ func (s *chatToResponsesStream) closeReasoning() []OutEvent {
 	}
 	it := s.reasoning
 	s.reasoning = nil
-	text := s.reasoningText.String()
+	text := it.text.String()
 	part := map[string]any{"type": "summary_text", "text": text}
-	item := map[string]any{"type": "reasoning", "id": it.id, "summary": []any{part}}
+	content := map[string]any{"type": "reasoning_text", "text": text}
+	item := map[string]any{"type": "reasoning", "id": it.id, "summary": []any{part}, "content": []any{content}}
 	return []OutEvent{
 		{Name: "response.reasoning_summary_text.done", Data: map[string]any{"type": "response.reasoning_summary_text.done", "item_id": it.id, "output_index": it.outIdx, "summary_index": 0, "text": text}},
 		{Name: "response.reasoning_summary_part.done", Data: map[string]any{"type": "response.reasoning_summary_part.done", "item_id": it.id, "output_index": it.outIdx, "summary_index": 0, "part": part}},
@@ -150,13 +151,14 @@ func (s *chatToResponsesStream) Push(eventName string, data map[string]any) ([]O
 			s.nextOut++
 			s.reasoning = it
 			s.items = append(s.items, it)
-			item := map[string]any{"type": "reasoning", "id": it.id, "summary": []any{}}
+			item := map[string]any{"type": "reasoning", "id": it.id, "summary": []any{}, "content": []any{}}
 			out = append(out, OutEvent{Name: "response.output_item.added", Data: map[string]any{"type": "response.output_item.added", "output_index": it.outIdx, "item": item}})
 			part := map[string]any{"type": "summary_text", "text": ""}
 			out = append(out, OutEvent{Name: "response.reasoning_summary_part.added", Data: map[string]any{"type": "response.reasoning_summary_part.added", "item_id": it.id, "output_index": it.outIdx, "summary_index": 0, "part": part}})
 		}
-		s.reasoningText.WriteString(reasoning)
+		s.reasoning.text.WriteString(reasoning)
 		out = append(out, OutEvent{Name: "response.reasoning_summary_text.delta", Data: map[string]any{"type": "response.reasoning_summary_text.delta", "item_id": s.reasoning.id, "output_index": s.reasoning.outIdx, "summary_index": 0, "delta": reasoning}})
+		out = append(out, OutEvent{Name: "response.reasoning_text.delta", Data: map[string]any{"type": "response.reasoning_text.delta", "item_id": s.reasoning.id, "output_index": s.reasoning.outIdx, "content_index": 0, "delta": reasoning}})
 	}
 	if content, ok := delta["content"].(string); ok && content != "" {
 		if s.message == nil {
@@ -218,7 +220,13 @@ func (s *chatToResponsesStream) finalOutput() []any {
 	for _, it := range s.items {
 		switch it.kind {
 		case "reasoning":
-			out = append(out, map[string]any{"type": "reasoning", "id": it.id, "summary": []any{map[string]any{"type": "summary_text", "text": s.reasoningText.String()}}})
+			text := it.text.String()
+			out = append(out, map[string]any{
+				"type":    "reasoning",
+				"id":      it.id,
+				"summary": []any{map[string]any{"type": "summary_text", "text": text}},
+				"content": []any{map[string]any{"type": "reasoning_text", "text": text}},
+			})
 		case "message":
 			out = append(out, map[string]any{"type": "message", "id": it.id, "status": "completed", "role": "assistant", "content": []any{map[string]any{"type": "output_text", "text": s.messageText.String(), "annotations": []any{}}}})
 		case "tool":

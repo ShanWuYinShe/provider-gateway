@@ -394,6 +394,7 @@ Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原
 ## 转换与已知限制
 
 - 跨格式翻译覆盖：消息（文本/图片/工具调用与结果）、工具定义与 `tool_choice`、推理档位（`reasoning_effort` ↔ Anthropic `thinking` 预算 ↔ Responses `reasoning.effort`）、`max_tokens` / `stop`、三方流式事件互转、usage 汇总。
+- 翻译为 Responses 时，上游原始思考文本会同时写入 reasoning item 的 `summary`（`response.reasoning_summary_text.*`）与 `content`（`response.reasoning_text.delta`）：ChatGPT App 用前者生成折叠行标题、用后者渲染展开后的正文；原生 Responses 同格式透传不改写。
 - 结构化输出跨格式有翻译：Responses `text.format` ↔ Chat `response_format` ↔ Anthropic `output_config.format`；Chat 的 `json_object` 转 Anthropic 无等价写法，会被丢弃。
 - 请求结构化输出（`json_schema`/`json_object`）且走翻译路径时，网关会去掉模型正文首尾的 markdown 代码围栏（部分上游不严格遵守 `response_format`、以围栏包裹 JSON）；同格式透传不做此处理。
 - 翻译路径下历史消息里的思考文本在【转入 Anthropic】时会丢弃未签名思考块（Anthropic 对签名有校验），文本与工具调用不受影响；同格式透传不受此限制。

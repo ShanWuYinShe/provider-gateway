@@ -66,6 +66,35 @@ func sgetArr(m map[string]any, key string) []any {
 	return sarr(m[key])
 }
 
+// responsesReasoningText 提取 Responses reasoning item 中最完整的文本。
+// content 保存原始推理正文，summary 保存单行回顾；旧客户端可能只有后者。
+func responsesReasoningText(item map[string]any) string {
+	var b strings.Builder
+	for _, cv := range sgetArr(item, "content") {
+		cm := smap(cv)
+		if cm == nil {
+			continue
+		}
+		switch sgetStr(cm, "type") {
+		case "reasoning_text", "text":
+			b.WriteString(sgetStr(cm, "text"))
+		}
+	}
+	if b.Len() > 0 {
+		return b.String()
+	}
+	for _, sv := range sgetArr(item, "summary") {
+		sm := smap(sv)
+		if sm == nil {
+			continue
+		}
+		if t := sgetStr(sm, "type"); t == "" || t == "summary_text" || t == "text" {
+			b.WriteString(sgetStr(sm, "text"))
+		}
+	}
+	return b.String()
+}
+
 // textOfContent 从字符串或 parts 数组中提取纯文本（text/input_text/output_text）。
 func textOfContent(content any) string {
 	switch c := content.(type) {

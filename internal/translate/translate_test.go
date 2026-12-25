@@ -233,6 +233,73 @@ func TestStreamChatToAnthropicAndResponses(t *testing.T) {
 	}
 }
 
+func TestStreamChatToResponsesPopulatesReasoningSummaryAndContent(t *testing.T) {
+	conv := newChatToResponsesStream(testModel(), "public/model")
+	var summary, content strings.Builder
+	for _, raw := range []string{
+		`{"id":"x","choices":[{"index":0,"delta":{"reasoning_content":"think"}}]}`,
+		`{"id":"x","choices":[{"index":0,"delta":{"reasoning_content":"ing"}}]}`,
+		`{"id":"x","choices":[{"index":0,"delta":{"content":"answer"}}]}`,
+		`{"id":"x","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+	} {
+		outs, err := conv.Push("", mustMap(t, raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, out := range outs {
+			switch out.Name {
+			case "response.reasoning_summary_text.delta":
+				summary.WriteString(sgetStr(out.Data, "delta"))
+			case "response.reasoning_text.delta":
+				index, ok := sgetNum(out.Data, "content_index")
+				if !ok || index != 0 {
+					t.Fatalf("reasoning content_index = %v", out.Data["content_index"])
+				}
+				content.WriteString(sgetStr(out.Data, "delta"))
+			}
+		}
+	}
+	if summary.String() != "thinking" || content.String() != "thinking" {
+		t.Fatalf("summary=%q content=%q", summary.String(), content.String())
+	}
+	fin, err := conv.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var completed map[string]any
+	for _, out := range fin {
+		switch out.Name {
+		case "response.completed":
+			completed = sgetMap(out.Data, "response")
+		case "response.output_item.done":
+			if item := sgetMap(out.Data, "item"); sgetStr(item, "type") == "reasoning" {
+				assertResponsesReasoning(t, item, "thinking")
+			}
+		}
+	}
+	if completed == nil {
+		t.Fatal("response.completed missing")
+	}
+	output := sgetArr(completed, "output")
+	if len(output) != 2 {
+		t.Fatalf("completed output = %v", output)
+	}
+	assertResponsesReasoning(t, smap(output[0]), "thinking")
+}
+
+func assertResponsesReasoning(t *testing.T, item map[string]any, want string) {
+	t.Helper()
+	if sgetStr(item, "type") != "reasoning" {
+		t.Fatalf("item type = %v", item)
+	}
+	summary := sgetArr(item, "summary")
+	content := sgetArr(item, "content")
+	if len(summary) != 1 || sgetStr(smap(summary[0]), "text") != want ||
+		len(content) != 1 || sgetStr(smap(content[0]), "type") != "reasoning_text" || sgetStr(smap(content[0]), "text") != want {
+		t.Fatalf("reasoning summary/content = %v / %v", summary, content)
+	}
+}
+
 func TestCollectorAggregates(t *testing.T) {
 	c := NewChatCollector()
 	c.Push(mustMap(t, `{"id":"chatcmpl-1","choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}`))
@@ -288,6 +355,7 @@ func TestResponseConversions(t *testing.T) {
 	if kinds != "reasoning,message,function_call," {
 		t.Fatalf("output kinds = %s (%v)", kinds, output)
 	}
+	assertResponsesReasoning(t, smap(output[0]), "why")
 	chat2, err := responsesRespToChat(respResp, testModel(), "public/model")
 	if err != nil {
 		t.Fatal(err)
@@ -295,6 +363,43 @@ func TestResponseConversions(t *testing.T) {
 	choice2 := smap(sgetArr(chat2, "choices")[0])
 	if sgetStr(choice2, "finish_reason") != "tool_calls" {
 		t.Fatalf("roundtrip finish = %v", choice2["finish_reason"])
+	}
+}
+
+func TestResponsesRawReasoningPreservedWhenConvertingToChat(t *testing.T) {
+	resp := mustMap(t, `{
+		"id":"resp_1",
+		"object":"response",
+		"status":"completed",
+		"output":[
+			{"type":"reasoning","id":"rs_1","summary":[],"content":[{"type":"reasoning_text","text":"full trace"}]},
+			{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"answer"}]}
+		]
+	}`)
+	chatResp, err := responsesRespToChat(resp, testModel(), "public/model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := sgetMap(smap(sgetArr(chatResp, "choices")[0]), "message")
+	if message["reasoning_content"] != "full trace" {
+		t.Fatalf("response reasoning_content = %v", message["reasoning_content"])
+	}
+
+	req := mustMap(t, `{
+		"model":"public/model",
+		"input":[
+			{"type":"reasoning","id":"rs_1","summary":[],"content":[{"type":"reasoning_text","text":"history trace"}]},
+			{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]},
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"next"}]}
+		]
+	}`)
+	chatReq, err := responsesToChat(req, testModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages := sgetArr(chatReq, "messages")
+	if len(messages) == 0 || sgetStr(smap(messages[0]), "reasoning_content") != "history trace" {
+		t.Fatalf("request reasoning_content = %v", messages)
 	}
 }
 

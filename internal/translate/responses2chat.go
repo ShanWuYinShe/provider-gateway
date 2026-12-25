@@ -91,14 +91,8 @@ func responsesToChat(req map[string]any, m *registry.Model) (map[string]any, err
 				}
 				messages = append(messages, map[string]any{"role": "tool", "tool_call_id": sgetStr(im, "call_id"), "content": content})
 			case "reasoning":
-				var summary strings.Builder
-				for _, sv := range sgetArr(im, "summary") {
-					if sm := smap(sv); sm != nil {
-						summary.WriteString(sgetStr(sm, "text"))
-					}
-				}
-				if summary.Len() > 0 {
-					messages = append(messages, map[string]any{"role": "assistant", "content": nil, "reasoning_content": summary.String()})
+				if reasoning := responsesReasoningText(im); reasoning != "" {
+					messages = append(messages, map[string]any{"role": "assistant", "content": nil, "reasoning_content": reasoning})
 				}
 			}
 		}
@@ -354,11 +348,7 @@ func responsesRespToChat(resp map[string]any, m *registry.Model, clientModel str
 				}
 			}
 		case "reasoning":
-			for _, sv := range sgetArr(im, "summary") {
-				if sm := smap(sv); sm != nil {
-					thinkB.WriteString(sgetStr(sm, "text"))
-				}
-			}
+			thinkB.WriteString(responsesReasoningText(im))
 		case "function_call":
 			toolCalls = append(toolCalls, map[string]any{"id": sgetStr(im, "call_id"), "type": "function", "function": map[string]any{"name": sgetStr(im, "name"), "arguments": sgetStr(im, "arguments")}})
 		}
@@ -415,7 +405,12 @@ func chatRespToResponses(resp map[string]any, m *registry.Model, clientModel str
 		rc = sgetStr(message, "reasoning")
 	}
 	if rc != "" {
-		output = append(output, map[string]any{"type": "reasoning", "id": genID("rs_"), "summary": []any{map[string]any{"type": "summary_text", "text": rc}}})
+		output = append(output, map[string]any{
+			"type":    "reasoning",
+			"id":      genID("rs_"),
+			"summary": []any{map[string]any{"type": "summary_text", "text": rc}},
+			"content": []any{map[string]any{"type": "reasoning_text", "text": rc}},
+		})
 	}
 	text := textOfContent(message["content"])
 	if text != "" {
