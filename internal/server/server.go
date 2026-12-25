@@ -326,6 +326,7 @@ func (s *Server) handleCompletion(inbound registry.Format) http.HandlerFunc {
 		usage.format = upstreamFormat
 		sameFormat := inbound == upstreamFormat
 		var upBody map[string]any
+		var reqCtx *translate.RequestContext
 		if sameFormat {
 			upBody = req
 			upBody["model"] = m.ID
@@ -339,7 +340,7 @@ func (s *Server) handleCompletion(inbound registry.Format) http.HandlerFunc {
 				writeError(w, inbound, 400, fmt.Sprintf("conversion %s -> %s for model %s not supported", inbound, upstreamFormat, m.PublicID()), "invalid_request_error")
 				return
 			}
-			upBody, err = translate.ConvertRequest(inbound, upstreamFormat, req, m, modelName)
+			upBody, reqCtx, err = translate.ConvertRequestWithContext(inbound, upstreamFormat, req, m, modelName)
 			if err != nil {
 				writeError(w, inbound, 400, "convert request: "+err.Error(), "invalid_request_error")
 				return
@@ -412,7 +413,7 @@ func (s *Server) handleCompletion(inbound registry.Format) http.HandlerFunc {
 		}
 		structured := wantsStructuredJSON(upBody, upstreamFormat)
 		if collectMode {
-			s.writeCollected(w, resp, inbound, upstreamFormat, m, modelName, structured, usage)
+			s.writeCollected(w, resp, inbound, upstreamFormat, m, modelName, structured, usage, reqCtx)
 			return
 		}
 		if sameFormat {
@@ -420,9 +421,9 @@ func (s *Server) handleCompletion(inbound registry.Format) http.HandlerFunc {
 			return
 		}
 		if stream {
-			s.pipeConverted(w, resp, inbound, upstreamFormat, m, modelName, structured, usage)
+			s.pipeConverted(w, resp, inbound, upstreamFormat, m, modelName, structured, usage, reqCtx)
 		} else {
-			s.writeConverted(w, resp, inbound, upstreamFormat, m, modelName, structured, usage)
+			s.writeConverted(w, resp, inbound, upstreamFormat, m, modelName, structured, usage, reqCtx)
 		}
 	}
 }
@@ -542,7 +543,7 @@ func (fw flushWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (s *Server) writeConverted(w http.ResponseWriter, resp *http.Response, inbound, upstreamFormat registry.Format, m *registry.Model, clientModel string, structured bool, usage *usageTracker) {
+func (s *Server) writeConverted(w http.ResponseWriter, resp *http.Response, inbound, upstreamFormat registry.Format, m *registry.Model, clientModel string, structured bool, usage *usageTracker, reqCtx *translate.RequestContext) {
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
 		writeError(w, inbound, 502, "read upstream: "+err.Error(), "upstream_error")
@@ -555,8 +556,14 @@ func (s *Server) writeConverted(w http.ResponseWriter, resp *http.Response, inbo
 		writeError(w, inbound, 502, "invalid upstream JSON: "+err.Error(), "upstream_error")
 		return
 	}
+	if upstreamFormat == registry.FormatOpenAI {
+		if msg := translate.UpstreamErrorMessage(upResp); msg != "" {
+			writeError(w, inbound, 502, msg, "upstream_error")
+			return
+		}
+	}
 	usage.Observe(upResp)
-	out, err := translate.ConvertResponse(inbound, upstreamFormat, upResp, m, clientModel)
+	out, err := translate.ConvertResponseWithContext(inbound, upstreamFormat, upResp, m, clientModel, reqCtx)
 	if err != nil {
 		writeError(w, inbound, 502, "convert response: "+err.Error(), "upstream_error")
 		return
@@ -568,7 +575,7 @@ func (s *Server) writeConverted(w http.ResponseWriter, resp *http.Response, inbo
 }
 
 // writeCollected 处理强制流式上游在客户端要非流式时的聚合：收 SSE chunks，拼成完整响应后按入站格式返回。
-func (s *Server) writeCollected(w http.ResponseWriter, resp *http.Response, inbound, upstreamFormat registry.Format, m *registry.Model, clientModel string, structured bool, usage *usageTracker) {
+func (s *Server) writeCollected(w http.ResponseWriter, resp *http.Response, inbound, upstreamFormat registry.Format, m *registry.Model, clientModel string, structured bool, usage *usageTracker, reqCtx *translate.RequestContext) {
 	collector := translate.NewChatCollector()
 	err := readSSE(resp.Body, func(name string, data map[string]any, raw string) error {
 		if raw == "[DONE]" || data == nil {
@@ -582,6 +589,14 @@ func (s *Server) writeCollected(w http.ResponseWriter, resp *http.Response, inbo
 		writeError(w, inbound, 502, "collect upstream stream: "+err.Error(), "upstream_error")
 		return
 	}
+	if msg := collector.Error(); msg != "" {
+		writeError(w, inbound, 502, msg, "upstream_error")
+		return
+	}
+	if !collector.SawFinish() {
+		writeError(w, inbound, 502, "upstream stream ended without finish_reason", "upstream_error")
+		return
+	}
 	chatResp := collector.Result(clientModel)
 	if inbound == registry.FormatOpenAI {
 		if structured {
@@ -590,7 +605,7 @@ func (s *Server) writeCollected(w http.ResponseWriter, resp *http.Response, inbo
 		writeJSON(w, 200, chatResp)
 		return
 	}
-	out, err := translate.ConvertResponse(inbound, upstreamFormat, chatResp, m, clientModel)
+	out, err := translate.ConvertResponseWithContext(inbound, upstreamFormat, chatResp, m, clientModel, reqCtx)
 	if err != nil {
 		writeError(w, inbound, 502, "convert response: "+err.Error(), "upstream_error")
 		return
@@ -601,8 +616,8 @@ func (s *Server) writeCollected(w http.ResponseWriter, resp *http.Response, inbo
 	writeJSON(w, 200, out)
 }
 
-func (s *Server) pipeConverted(w http.ResponseWriter, resp *http.Response, inbound, upstreamFormat registry.Format, m *registry.Model, clientModel string, structured bool, usage *usageTracker) {
-	conv, err := translate.NewStreamConverter(inbound, upstreamFormat, m, clientModel)
+func (s *Server) pipeConverted(w http.ResponseWriter, resp *http.Response, inbound, upstreamFormat registry.Format, m *registry.Model, clientModel string, structured bool, usage *usageTracker, reqCtx *translate.RequestContext) {
+	conv, err := translate.NewStreamConverterWithContext(inbound, upstreamFormat, m, clientModel, reqCtx)
 	if err != nil {
 		writeError(w, inbound, 500, err.Error(), "server_error")
 		return
@@ -646,6 +661,7 @@ func (s *Server) pipeConverted(w http.ResponseWriter, resp *http.Response, inbou
 		outs, _ := conv.Finish()
 		writeOuts(outs)
 	} else {
+		writeOuts([]translate.OutEvent{translate.StreamFailureEvent(inbound, "upstream stream error: "+err.Error())})
 		log.Printf("stream convert %s->%s model=%s: %v", upstreamFormat, inbound, m.PublicID(), err)
 	}
 }
@@ -670,13 +686,30 @@ func readSSE(body io.Reader, fn func(name string, data map[string]any, raw strin
 		if strings.TrimSpace(raw) == "" {
 			return nil
 		}
-		var m map[string]any
 		dec := json.NewDecoder(strings.NewReader(raw))
 		dec.UseNumber()
-		if err := dec.Decode(&m); err != nil {
-			return fmt.Errorf("decode SSE data: %w", err)
+		decoded := false
+		for {
+			var m map[string]any
+			err := dec.Decode(&m)
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				if !decoded {
+					return fmt.Errorf("decode SSE data: %w", err)
+				}
+				break
+			}
+			decoded = true
+			if err := fn(name, m, raw); err != nil {
+				return err
+			}
 		}
-		return fn(name, m, raw)
+		if !decoded {
+			return nil
+		}
+		return nil
 	}
 	for scanner.Scan() {
 		line := scanner.Text()

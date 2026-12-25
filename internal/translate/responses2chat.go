@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"fmt"
 	"strings"
 
 	"providergateway/internal/registry"
@@ -66,7 +67,72 @@ func responsesChatContentNonEmpty(content any) bool {
 	return false
 }
 
+func responsesReasoningText(im map[string]any) string {
+	join := func(v any) string {
+		var b strings.Builder
+		for _, raw := range sgetArr(map[string]any{"parts": v}, "parts") {
+			pm := smap(raw)
+			if pm == nil {
+				continue
+			}
+			t := sgetStr(pm, "text")
+			if t == "" {
+				t = sgetStr(pm, "thinking")
+			}
+			if t == "" {
+				continue
+			}
+			if b.Len() > 0 {
+				b.WriteString("\n\n")
+			}
+			b.WriteString(t)
+		}
+		return b.String()
+	}
+	if t := join(im["content"]); t != "" {
+		return t
+	}
+	return join(im["summary"])
+}
+
+func chatContentParts(content any) []any {
+	switch c := content.(type) {
+	case []any:
+		return c
+	case string:
+		if c != "" {
+			return []any{map[string]any{"type": "text", "text": c}}
+		}
+	}
+	return nil
+}
+
+func chatContentFromParts(parts []any) any {
+	if len(parts) == 0 {
+		return nil
+	}
+	allText := true
+	var b strings.Builder
+	for _, pv := range parts {
+		pm := smap(pv)
+		if pm == nil || sgetStr(pm, "type") != "text" {
+			allText = false
+			break
+		}
+		b.WriteString(sgetStr(pm, "text"))
+	}
+	if allText {
+		return b.String()
+	}
+	return parts
+}
+
 func responsesToChat(req map[string]any, m *registry.Model) (map[string]any, error) {
+	out, _, err := responsesToChatWithContext(req, m)
+	return out, err
+}
+
+func responsesToChatWithContext(req map[string]any, m *registry.Model) (map[string]any, *RequestContext, error) {
 	out := map[string]any{}
 	var messages []any
 	pendingToolCalls := map[string]int{}
@@ -102,18 +168,43 @@ func responsesToChat(req map[string]any, m *registry.Model) (map[string]any, err
 	if ins := sgetStr(req, "instructions"); ins != "" {
 		messages = append(messages, map[string]any{"role": "system", "content": ins})
 	}
-	appendAssistantTool := func(callID, name, args string) {
-		if len(messages) > 0 {
-			if last, ok := messages[len(messages)-1].(map[string]any); ok && last["role"] == "assistant" {
-				if _, hasTools := last["tool_calls"]; hasTools {
-					last["tool_calls"] = append(last["tool_calls"].([]any), map[string]any{"id": callID, "type": "function", "function": map[string]any{"name": name, "arguments": args}})
-					addPendingToolCall(callID)
-					return
+	assistantOpen := false
+	var assistantParts []any
+	var assistantCalls []any
+	var assistantReasoning strings.Builder
+	flushAssistant := func() {
+		if assistantOpen {
+			content := chatContentFromParts(assistantParts)
+			if !responsesChatContentNonEmpty(content) {
+				content = nil
+			}
+			if content != nil || len(assistantCalls) > 0 {
+				msg := map[string]any{"role": "assistant", "content": content}
+				if assistantReasoning.Len() > 0 {
+					msg["reasoning_content"] = assistantReasoning.String()
+				}
+				if len(assistantCalls) > 0 {
+					msg["tool_calls"] = assistantCalls
+				}
+				messages = append(messages, msg)
+				for _, tv := range assistantCalls {
+					if tm, ok := tv.(map[string]any); ok {
+						addPendingToolCall(sgetStr(tm, "id"))
+					}
 				}
 			}
 		}
-		messages = append(messages, map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{map[string]any{"id": callID, "type": "function", "function": map[string]any{"name": name, "arguments": args}}}})
-		addPendingToolCall(callID)
+		assistantOpen = false
+		assistantParts = nil
+		assistantCalls = nil
+		assistantReasoning.Reset()
+	}
+	appendAssistantCall := func(callID, name, args string) {
+		assistantOpen = true
+		assistantCalls = append(assistantCalls, map[string]any{
+			"id": callID, "type": "function",
+			"function": map[string]any{"name": name, "arguments": args},
+		})
 	}
 	switch input := req["input"].(type) {
 	case string:
@@ -130,19 +221,51 @@ func responsesToChat(req map[string]any, m *registry.Model) (map[string]any, err
 				if role == "" {
 					role = "user"
 				}
+				if role == "assistant" {
+					assistantOpen = true
+					assistantParts = append(assistantParts, chatContentParts(responsesContentToChatParts(im["content"]))...)
+					rc := sgetStr(im, "reasoning_content")
+					if rc == "" {
+						rc = sgetStr(im, "reasoning")
+					}
+					if rc != "" {
+						if assistantReasoning.Len() > 0 {
+							assistantReasoning.WriteString("\n\n")
+						}
+						assistantReasoning.WriteString(rc)
+					}
+					continue
+				}
+				flushAssistant()
 				content := responsesContentToChatParts(im["content"])
 				msg := map[string]any{"role": role, "content": content}
-				if role == "assistant" {
-					msg["reasoning_content"] = ""
-				}
 				if pendingCount > 0 && (role == "system" || role == "developer") {
 					deferred = append(deferred, msg)
 					continue
 				}
 				messages = append(messages, msg)
 			case "function_call":
-				appendAssistantTool(sgetStr(im, "call_id"), sgetStr(im, "name"), sgetStr(im, "arguments"))
-			case "function_call_output":
+				callID := sgetStr(im, "call_id")
+				if callID == "" {
+					callID = sgetStr(im, "id")
+				}
+				name := sgetStr(im, "name")
+				if ns := sgetStr(im, "namespace"); ns != "" {
+					name = flattenNamespaceToolName(ns, name)
+				}
+				appendAssistantCall(callID, name, sgetStr(im, "arguments"))
+			case "custom_tool_call":
+				callID := sgetStr(im, "call_id")
+				if callID == "" {
+					callID = sgetStr(im, "id")
+				}
+				name := sgetStr(im, "name")
+				if ns := sgetStr(im, "namespace"); ns != "" {
+					name = flattenNamespaceToolName(ns, name)
+				}
+				appendAssistantCall(callID, name, customToolArguments(sgetStr(im, "input")))
+			case "function_call_output", "custom_tool_call_output":
+				flushAssistant()
 				output := im["output"]
 				content := output
 				if _, isStr := output.(string); !isStr {
@@ -167,48 +290,28 @@ func responsesToChat(req map[string]any, m *registry.Model) (map[string]any, err
 				releasePendingToolCall(callID)
 				flushDeferred()
 			case "reasoning":
-				var summary strings.Builder
-				for _, sv := range sgetArr(im, "summary") {
-					if sm := smap(sv); sm != nil {
-						summary.WriteString(sgetStr(sm, "text"))
-					}
+				if assistantOpen {
+					flushAssistant()
 				}
-				if summary.Len() > 0 {
-					messages = append(messages, map[string]any{"role": "assistant", "content": nil, "reasoning_content": summary.String()})
+				if text := responsesReasoningText(im); text != "" {
+					if assistantReasoning.Len() > 0 {
+						assistantReasoning.WriteString("\n\n")
+					}
+					assistantReasoning.WriteString(text)
 				}
 			}
 		}
 	}
+	flushAssistant()
 	messages = append(messages, deferred...)
 	out["messages"] = messages
-	var tools []any
-	for _, tv := range sgetArr(req, "tools") {
-		tm := smap(tv)
-		if tm == nil || sgetStr(tm, "type") != "function" {
-			continue
-		}
-		fn := map[string]any{"name": sgetStr(tm, "name"), "description": sgetStr(tm, "description"), "parameters": tm["parameters"]}
-		if fn["parameters"] == nil {
-			fn["parameters"] = map[string]any{"type": "object", "properties": map[string]any{}}
-		}
-		if v, ok := tm["strict"]; ok {
-			fn["strict"] = v
-		}
-		tools = append(tools, map[string]any{"type": "function", "function": fn})
-	}
+	tools, toolMeta := responsesToolsToChat(req["tools"])
 	if len(tools) > 0 {
 		out["tools"] = tools
 	}
 	if tc, ok := req["tool_choice"]; ok {
-		switch t := tc.(type) {
-		case string:
-			out["tool_choice"] = t
-		case map[string]any:
-			if sgetStr(t, "type") == "function" {
-				out["tool_choice"] = map[string]any{"type": "function", "function": map[string]any{"name": sgetStr(t, "name")}}
-			} else if s := sgetStr(t, "type"); s != "" {
-				out["tool_choice"] = s
-			}
+		if choice := responsesToolChoiceToChat(tc, toolMeta); choice != nil {
+			out["tool_choice"] = choice
 		}
 	}
 	if v, ok := sgetNum(req, "max_output_tokens"); ok {
@@ -231,7 +334,11 @@ func responsesToChat(req map[string]any, m *registry.Model) (map[string]any, err
 	if rf, ok := responsesFormatToChatResponseFormat(req); ok {
 		out["response_format"] = rf
 	}
-	return out, nil
+	var ctx *RequestContext
+	if len(toolMeta) > 0 {
+		ctx = &RequestContext{Tools: toolMeta}
+	}
+	return out, ctx, nil
 }
 
 func chatContentToResponsesParts(content any) []any {
@@ -474,6 +581,13 @@ func responsesRespToChat(resp map[string]any, m *registry.Model, clientModel str
 }
 
 func chatRespToResponses(resp map[string]any, m *registry.Model, clientModel string) (map[string]any, error) {
+	return chatRespToResponsesWithTools(resp, m, clientModel, nil)
+}
+
+func chatRespToResponsesWithTools(resp map[string]any, m *registry.Model, clientModel string, tools map[string]ToolMeta) (map[string]any, error) {
+	if msg := UpstreamErrorMessage(resp); msg != "" {
+		return nil, fmt.Errorf("upstream error: %s", msg)
+	}
 	choices := sgetArr(resp, "choices")
 	var message map[string]any
 	finish := "stop"
@@ -509,7 +623,7 @@ func chatRespToResponses(resp map[string]any, m *registry.Model, clientModel str
 			name = sgetStr(fn, "name")
 			args = sgetStr(fn, "arguments")
 		}
-		output = append(output, map[string]any{"type": "function_call", "id": genID("fc_"), "call_id": sgetStr(tm, "id"), "name": name, "arguments": args, "status": "completed"})
+		output = append(output, chatToolCallToResponsesItem(sgetStr(tm, "id"), name, args, "", tools))
 	}
 	status := "completed"
 	var incomplete any

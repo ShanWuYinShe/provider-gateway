@@ -397,6 +397,9 @@ Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原
 ## 转换与已知限制
 
 - 跨格式翻译覆盖：消息（文本/图片/工具调用与结果）、工具定义与 `tool_choice`、推理档位（`reasoning_effort` ↔ Anthropic `thinking` 预算 ↔ Responses `reasoning.effort`）、`max_tokens` / `stop`、三方流式事件互转、usage 汇总。
+- Responses ↔ Chat 转换保留 `custom` / `namespace` 工具：custom 工具以带单字符串 `input` 参数的 function 形式发往 Chat 上游，返回时还原为 `custom_tool_call`；namespace 子工具展平为 `namespace__tool` 并在响应中还原 `name` + `namespace`，历史中的 custom/namespace 调用与结果同步转换。
+- 同一轮 Responses 的 `reasoning`、assistant 正文与并行工具调用合并为一条 Chat assistant 消息，推理内容写入 `reasoning_content`，不会因空内容过滤被丢弃。
+- 转换流遇到 Chat 上游 SSE 错误帧、HTTP 200 错误正文或缺少 `finish_reason` 的截断流时，按入站协议返回失败/错误事件，不伪造正常完成；同一 SSE `data:` 帧中的多个 JSON 对象按顺序处理。
 - 结构化输出跨格式有翻译：Responses `text.format` ↔ Chat `response_format` ↔ Anthropic `output_config.format`；Chat 的 `json_object` 转 Anthropic 无等价写法，会被丢弃。
 - 请求结构化输出（`json_schema`/`json_object`）且走翻译路径时，网关会去掉模型正文首尾的 markdown 代码围栏（部分上游不严格遵守 `response_format`、以围栏包裹 JSON）；同格式透传不做此处理。
 - 翻译路径下历史消息里的思考文本在【转入 Anthropic】时会丢弃未签名思考块（Anthropic 对签名有校验），文本与工具调用不受影响；同格式透传不受此限制。

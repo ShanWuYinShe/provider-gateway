@@ -748,6 +748,107 @@ func TestUpstreamStandardErrorPassthrough(t *testing.T) {
 	}
 }
 
+func TestResponsesCustomToolRestoreAndStreamFailure(t *testing.T) {
+	var lastBody map[string]any
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var m map[string]any
+		_ = json.Unmarshal(body, &m)
+		lastBody = m
+		userText := ""
+		if msgs, ok := m["messages"].([]any); ok {
+			for _, mv := range msgs {
+				mm, _ := mv.(map[string]any)
+				if mm != nil && mm["role"] == "user" {
+					userText, _ = mm["content"].(string)
+				}
+			}
+		}
+		switch userText {
+		case "tool":
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"id":"chatcmpl-1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"done","tool_calls":[{"id":"call_p","type":"function","function":{"name":"apply_patch","arguments":"{\"input\":\"PATCH\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":2}}`)
+		case "http-error":
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"error":{"message":"json exploded"}}`)
+		case "stream-error":
+			w.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(w, "data: {\"error\":{\"message\":\"stream exploded\"}}\n\n")
+		case "stream-truncated":
+			w.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"}}]}\n\n")
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"id":"chatcmpl-1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
+		}
+	}))
+	defer up.Close()
+	reg := registry.New(nil)
+	reg.Add(registry.Model{Provider: "acme", ID: "o-model", Format: registry.FormatOpenAI, BaseURL: up.URL, ContextWindow: 1000, MaxTokens: 1000})
+	rt := &providers.Runtime{Name: "acme", Type: "acme", Cfg: config.ProviderConfig{APIKey: "k"}}
+	cfg := &config.Config{Listen: "127.0.0.1:0", Providers: map[string]config.ProviderConfig{"acme": {Type: "acme", APIKey: "k"}}}
+	gw := httptest.NewServer(New(cfg, reg, map[string]*providers.Runtime{"acme": rt}).Handler())
+	defer gw.Close()
+
+	// Responses custom 工具经 Chat 上游调用后，响应必须还原为 custom_tool_call。
+	code, body := doPost(t, gw.URL+"/v1/responses", `{"model":"acme/o-model","input":"tool","tools":[{"type":"custom","name":"apply_patch"}]}`, nil)
+	if code != 200 || !strings.Contains(body, `"type":"custom_tool_call"`) || !strings.Contains(body, `"input":"PATCH"`) || strings.Contains(body, `"type":"function_call"`) {
+		t.Fatalf("custom tool response code=%d body=%s", code, body)
+	}
+	tools, _ := lastBody["tools"].([]any)
+	if len(tools) != 1 || sgetStrForTest(tools[0], "function", "name") != "apply_patch" {
+		t.Fatalf("upstream tools = %#v", lastBody["tools"])
+	}
+	if !strings.Contains(fmt.Sprint(lastBody["tools"]), "string") {
+		t.Fatalf("custom tool schema lost input string: %#v", lastBody["tools"])
+	}
+
+	// HTTP 200 的 Chat 错误 JSON 不能被当成空成功。
+	code, body = doPost(t, gw.URL+"/v1/responses", `{"model":"acme/o-model","input":"http-error"}`, nil)
+	if code != 502 || !strings.Contains(body, "json exploded") {
+		t.Fatalf("HTTP 200 error body code=%d body=%s", code, body)
+	}
+
+	// HTTP 200 SSE 错误帧必须转成 response.failed，不能伪造 response.completed。
+	code, body = doPost(t, gw.URL+"/v1/responses", `{"model":"acme/o-model","input":"stream-error","stream":true}`, nil)
+	if code != 200 || !strings.Contains(body, "response.failed") || !strings.Contains(body, "stream exploded") || strings.Contains(body, "response.completed") {
+		t.Fatalf("stream error code=%d body=%s", code, body)
+	}
+
+	// 没有 finish_reason 的截断流同样必须报错。
+	code, body = doPost(t, gw.URL+"/v1/responses", `{"model":"acme/o-model","input":"stream-truncated","stream":true}`, nil)
+	if code != 200 || !strings.Contains(body, "response.failed") || strings.Contains(body, "response.completed") {
+		t.Fatalf("truncated stream code=%d body=%s", code, body)
+	}
+}
+
+func sgetStrForTest(v any, keys ...string) string {
+	cur := v
+	for _, k := range keys {
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return ""
+		}
+		cur = m[k]
+	}
+	s, _ := cur.(string)
+	return s
+}
+
+func TestReadSSEMultipleJSONObjectsPerFrame(t *testing.T) {
+	var got []string
+	err := readSSE(strings.NewReader("data: {\"a\":1}{\"a\":2}\n\n"), func(name string, data map[string]any, raw string) error {
+		got = append(got, fmt.Sprint(data["a"]))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ",") != "1,2" {
+		t.Fatalf("decoded objects = %v", got)
+	}
+}
+
 func TestPricedModelExposedAndRoutable(t *testing.T) {
 	_, fake := setupServer(t, "")
 	// 给已启用的 deepseek-flash 附加费率，模拟 WorkBuddy 这类按模型计价的渠道。

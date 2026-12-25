@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"fmt"
 	"strings"
 
 	"providergateway/internal/registry"
@@ -14,6 +15,9 @@ type c2rTool struct {
 	id      string
 	callID  string
 	name    string
+	meta    ToolMeta
+	hasMeta bool
+	added   bool
 	args    strings.Builder
 }
 
@@ -22,6 +26,7 @@ type c2rItem struct {
 	outIdx int64
 	id     string
 	tool   *c2rTool
+	text   strings.Builder
 }
 
 type chatToResponsesStream struct {
@@ -34,10 +39,9 @@ type chatToResponsesStream struct {
 	nextOut       int64
 	items         []*c2rItem
 	reasoning     *c2rItem
-	reasoningText strings.Builder
 	message       *c2rItem
-	messageText   strings.Builder
 	tools         map[int64]*c2rTool
+	toolMeta      map[string]ToolMeta
 	finishReason  string
 	promptTok     int64
 	completionTok int64
@@ -46,7 +50,14 @@ type chatToResponsesStream struct {
 }
 
 func newChatToResponsesStream(m *registry.Model, clientModel string) *chatToResponsesStream {
-	return &chatToResponsesStream{m: m, clientModel: clientModel, respID: genID("resp_"), created: nowUnix(), tools: map[int64]*c2rTool{}}
+	return newChatToResponsesStreamWithTools(m, clientModel, nil)
+}
+
+func newChatToResponsesStreamWithTools(m *registry.Model, clientModel string, tools map[string]ToolMeta) *chatToResponsesStream {
+	return &chatToResponsesStream{
+		m: m, clientModel: clientModel, respID: genID("resp_"), created: nowUnix(),
+		tools: map[int64]*c2rTool{}, toolMeta: tools,
+	}
 }
 
 func (s *chatToResponsesStream) baseResponse(status string, output []any, usage map[string]any) map[string]any {
@@ -80,7 +91,7 @@ func (s *chatToResponsesStream) closeReasoning() []OutEvent {
 	}
 	it := s.reasoning
 	s.reasoning = nil
-	text := s.reasoningText.String()
+	text := it.text.String()
 	part := map[string]any{"type": "summary_text", "text": text}
 	item := map[string]any{"type": "reasoning", "id": it.id, "summary": []any{part}}
 	return []OutEvent{
@@ -96,7 +107,7 @@ func (s *chatToResponsesStream) closeMessage() []OutEvent {
 	}
 	it := s.message
 	s.message = nil
-	text := s.messageText.String()
+	text := it.text.String()
 	part := map[string]any{"type": "output_text", "text": text, "annotations": []any{}}
 	item := map[string]any{"type": "message", "id": it.id, "status": "completed", "role": "assistant", "content": []any{part}}
 	return []OutEvent{
@@ -106,17 +117,83 @@ func (s *chatToResponsesStream) closeMessage() []OutEvent {
 	}
 }
 
+func (s *chatToResponsesStream) emitToolAdded(t *c2rTool) []OutEvent {
+	if t.added || strings.TrimSpace(t.name) == "" {
+		return nil
+	}
+	if t.callID == "" {
+		t.callID = fmt.Sprintf("call_%d", t.chatIdx)
+	}
+	t.meta, t.hasMeta = s.toolMeta[t.name]
+	custom := t.hasMeta && t.meta.Kind == toolKindCustom
+	if custom {
+		t.id = genID("ctc_")
+	} else {
+		t.id = genID("fc_")
+	}
+	t.added = true
+	t.outIdx = s.nextOut
+	s.nextOut++
+	s.items = append(s.items, &c2rItem{kind: "tool", outIdx: t.outIdx, id: t.id, tool: t})
+	if custom {
+		item := map[string]any{
+			"type": "custom_tool_call", "id": t.id, "status": "in_progress",
+			"call_id": t.callID, "name": t.meta.Name, "input": "",
+		}
+		if t.meta.Namespace != "" {
+			item["namespace"] = t.meta.Namespace
+		}
+		return []OutEvent{{Name: "response.output_item.added", Data: map[string]any{"type": "response.output_item.added", "output_index": t.outIdx, "item": item}}}
+	}
+	item := map[string]any{
+		"type": "function_call", "id": t.id, "status": "in_progress",
+		"call_id": t.callID, "name": t.name, "arguments": "",
+	}
+	if t.hasMeta && t.meta.Namespace != "" {
+		item["name"] = t.meta.Name
+		item["namespace"] = t.meta.Namespace
+	}
+	out := []OutEvent{{Name: "response.output_item.added", Data: map[string]any{"type": "response.output_item.added", "output_index": t.outIdx, "item": item}}}
+	if args := t.args.String(); args != "" {
+		out = append(out, OutEvent{Name: "response.function_call_arguments.delta", Data: map[string]any{"type": "response.function_call_arguments.delta", "item_id": t.id, "output_index": t.outIdx, "delta": args}})
+	}
+	return out
+}
+
 func (s *chatToResponsesStream) closeTool(t *c2rTool) []OutEvent {
-	item := map[string]any{"type": "function_call", "id": t.id, "call_id": t.callID, "name": t.name, "arguments": t.args.String(), "status": "completed"}
+	if !t.added {
+		return nil
+	}
+	args := t.args.String()
+	item := chatToolCallToResponsesItem(t.callID, t.name, args, t.id, s.toolMeta)
+	if t.hasMeta && t.meta.Kind == toolKindCustom {
+		input := customToolInputFromArguments(args)
+		return []OutEvent{
+			{Name: "response.custom_tool_call_input.delta", Data: map[string]any{"type": "response.custom_tool_call_input.delta", "item_id": t.id, "output_index": t.outIdx, "delta": input}},
+			{Name: "response.custom_tool_call_input.done", Data: map[string]any{"type": "response.custom_tool_call_input.done", "item_id": t.id, "output_index": t.outIdx, "input": input}},
+			{Name: "response.output_item.done", Data: map[string]any{"type": "response.output_item.done", "output_index": t.outIdx, "item": item}},
+		}
+	}
 	return []OutEvent{
-		{Name: "response.function_call_arguments.done", Data: map[string]any{"type": "response.function_call_arguments.done", "item_id": t.id, "output_index": t.outIdx, "arguments": t.args.String()}},
+		{Name: "response.function_call_arguments.done", Data: map[string]any{"type": "response.function_call_arguments.done", "item_id": t.id, "output_index": t.outIdx, "arguments": args}},
 		{Name: "response.output_item.done", Data: map[string]any{"type": "response.output_item.done", "output_index": t.outIdx, "item": item}},
 	}
 }
 
+func (s *chatToResponsesStream) failureEvents(msg string) []OutEvent {
+	resp := s.baseResponse("failed", s.finalOutput(), s.usageMap())
+	resp["error"] = map[string]any{"code": "upstream_error", "message": msg}
+	return []OutEvent{{Name: "response.failed", Data: map[string]any{"type": "response.failed", "response_id": s.respID, "response": resp}}}
+}
+
 func (s *chatToResponsesStream) Push(eventName string, data map[string]any) ([]OutEvent, error) {
-	if data == nil {
+	if s.finished || data == nil {
 		return nil, nil
+	}
+	if msg := UpstreamErrorMessage(data); msg != "" {
+		s.finished = true
+		out := s.ensureStarted()
+		return append(out, s.failureEvents(msg)...), nil
 	}
 	var out []OutEvent
 	out = append(out, s.ensureStarted()...)
@@ -155,7 +232,7 @@ func (s *chatToResponsesStream) Push(eventName string, data map[string]any) ([]O
 			part := map[string]any{"type": "summary_text", "text": ""}
 			out = append(out, OutEvent{Name: "response.reasoning_summary_part.added", Data: map[string]any{"type": "response.reasoning_summary_part.added", "item_id": it.id, "output_index": it.outIdx, "summary_index": 0, "part": part}})
 		}
-		s.reasoningText.WriteString(reasoning)
+		s.reasoning.text.WriteString(reasoning)
 		out = append(out, OutEvent{Name: "response.reasoning_summary_text.delta", Data: map[string]any{"type": "response.reasoning_summary_text.delta", "item_id": s.reasoning.id, "output_index": s.reasoning.outIdx, "summary_index": 0, "delta": reasoning}})
 	}
 	if content, ok := delta["content"].(string); ok && content != "" {
@@ -170,7 +247,7 @@ func (s *chatToResponsesStream) Push(eventName string, data map[string]any) ([]O
 			part := map[string]any{"type": "output_text", "text": "", "annotations": []any{}}
 			out = append(out, OutEvent{Name: "response.content_part.added", Data: map[string]any{"type": "response.content_part.added", "item_id": it.id, "output_index": it.outIdx, "content_index": 0, "part": part}})
 		}
-		s.messageText.WriteString(content)
+		s.message.text.WriteString(content)
 		out = append(out, OutEvent{Name: "response.output_text.delta", Data: map[string]any{"type": "response.output_text.delta", "item_id": s.message.id, "output_index": s.message.outIdx, "content_index": 0, "delta": content}})
 	}
 	for _, tv := range sgetArr(delta, "tool_calls") {
@@ -192,18 +269,22 @@ func (s *chatToResponsesStream) Push(eventName string, data map[string]any) ([]O
 		if t == nil {
 			out = append(out, s.closeReasoning()...)
 			out = append(out, s.closeMessage()...)
-			t = &c2rTool{chatIdx: ci, outIdx: s.nextOut, id: genID("fc_"), callID: sgetStr(tm, "id"), name: name}
-			s.nextOut++
+			t = &c2rTool{chatIdx: ci, callID: sgetStr(tm, "id"), name: name}
 			s.tools[ci] = t
-			s.items = append(s.items, &c2rItem{kind: "tool", outIdx: t.outIdx, id: t.id, tool: t})
-			item := map[string]any{"type": "function_call", "id": t.id, "call_id": t.callID, "name": t.name, "arguments": "", "status": "in_progress"}
-			out = append(out, OutEvent{Name: "response.output_item.added", Data: map[string]any{"type": "response.output_item.added", "output_index": t.outIdx, "item": item}})
-		}
-		if name != "" && t.name == "" {
-			t.name = name
+		} else {
+			if id := sgetStr(tm, "id"); id != "" && t.callID == "" {
+				t.callID = id
+			}
+			if name != "" && t.name == "" {
+				t.name = name
+			}
 		}
 		if args != "" {
 			t.args.WriteString(args)
+		}
+		if !t.added {
+			out = append(out, s.emitToolAdded(t)...)
+		} else if args != "" && !(t.hasMeta && t.meta.Kind == toolKindCustom) {
 			out = append(out, OutEvent{Name: "response.function_call_arguments.delta", Data: map[string]any{"type": "response.function_call_arguments.delta", "item_id": t.id, "output_index": t.outIdx, "delta": args}})
 		}
 	}
@@ -218,11 +299,13 @@ func (s *chatToResponsesStream) finalOutput() []any {
 	for _, it := range s.items {
 		switch it.kind {
 		case "reasoning":
-			out = append(out, map[string]any{"type": "reasoning", "id": it.id, "summary": []any{map[string]any{"type": "summary_text", "text": s.reasoningText.String()}}})
+			text := it.text.String()
+			out = append(out, map[string]any{"type": "reasoning", "id": it.id, "summary": []any{map[string]any{"type": "summary_text", "text": text}}})
 		case "message":
-			out = append(out, map[string]any{"type": "message", "id": it.id, "status": "completed", "role": "assistant", "content": []any{map[string]any{"type": "output_text", "text": s.messageText.String(), "annotations": []any{}}}})
+			text := it.text.String()
+			out = append(out, map[string]any{"type": "message", "id": it.id, "status": "completed", "role": "assistant", "content": []any{map[string]any{"type": "output_text", "text": text, "annotations": []any{}}}})
 		case "tool":
-			out = append(out, map[string]any{"type": "function_call", "id": it.tool.id, "call_id": it.tool.callID, "name": it.tool.name, "arguments": it.tool.args.String(), "status": "completed"})
+			out = append(out, chatToolCallToResponsesItem(it.tool.callID, it.tool.name, it.tool.args.String(), it.tool.id, s.toolMeta))
 		}
 	}
 	if out == nil {
@@ -238,6 +321,9 @@ func (s *chatToResponsesStream) Finish() ([]OutEvent, error) {
 	s.finished = true
 	var out []OutEvent
 	out = append(out, s.ensureStarted()...)
+	if s.finishReason == "" {
+		return append(out, s.failureEvents("upstream stream ended without finish_reason")...), nil
+	}
 	out = append(out, s.closeReasoning()...)
 	out = append(out, s.closeMessage()...)
 	for _, it := range s.items {

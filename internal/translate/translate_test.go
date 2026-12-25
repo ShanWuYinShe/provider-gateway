@@ -628,3 +628,325 @@ func TestChatThinkingOmitsEmptySignature(t *testing.T) {
 		}
 	}
 }
+
+func TestResponsesToChatCustomNamespaceToolsAndReasoning(t *testing.T) {
+	req := mustMap(t, `{
+		"model":"x",
+		"instructions":"sys",
+		"input":[
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"fix it"}]},
+			{"type":"reasoning","summary":[{"type":"summary_text","text":"think"}]},
+			{"type":"message","role":"assistant","content":[{"type":"output_text","text":"working"}]},
+			{"type":"custom_tool_call","call_id":"c1","name":"apply_patch","input":"*** Begin Patch\n*** End Patch"},
+			{"type":"custom_tool_call_output","call_id":"c1","output":"ok"},
+			{"type":"function_call","call_id":"c2","namespace":"mcp","name":"search","arguments":"{\"q\":\"x\"}"},
+			{"type":"function_call_output","call_id":"c2","output":"found"}
+		],
+		"tools":[
+			{"type":"function","name":"exec_command","description":"run","parameters":{"type":"object"}},
+			{"type":"custom","name":"apply_patch","description":"patch","format":{"grammar":"*** Begin Patch"}},
+			{"type":"namespace","name":"mcp","tools":[
+				{"type":"function","name":"search","description":"search","parameters":{"type":"object"}},
+				{"type":"custom","name":"patch","description":"ns patch"}
+			]}
+		],
+		"tool_choice":{"type":"custom","name":"apply_patch"}
+	}`)
+	out, ctx, err := responsesToChatWithContext(req, testModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ctx == nil {
+		t.Fatal("missing request context")
+	}
+	for _, tc := range []struct {
+		name, kind, origName, namespace string
+	}{
+		{"exec_command", toolKindFunction, "exec_command", ""},
+		{"apply_patch", toolKindCustom, "apply_patch", ""},
+		{"mcp__search", toolKindNamespace, "search", "mcp"},
+		{"mcp__patch", toolKindCustom, "patch", "mcp"},
+	} {
+		meta, ok := ctx.Tools[tc.name]
+		if !ok || meta.Kind != tc.kind || meta.Name != tc.origName || meta.Namespace != tc.namespace {
+			t.Fatalf("tool meta %q = %+v (ok=%v)", tc.name, meta, ok)
+		}
+	}
+	tools := sgetArr(out, "tools")
+	if len(tools) != 4 {
+		t.Fatalf("tools len = %d: %v", len(tools), tools)
+	}
+	var patchTool map[string]any
+	for _, tv := range tools {
+		tm := smap(tv)
+		fn := sgetMap(tm, "function")
+		if sgetStr(fn, "name") == "apply_patch" {
+			patchTool = fn
+		}
+	}
+	if patchTool == nil {
+		t.Fatalf("apply_patch tool missing: %v", tools)
+	}
+	if desc := sgetStr(patchTool, "description"); !strings.Contains(desc, "Input format:") {
+		t.Fatalf("custom tool format not preserved in description: %q", desc)
+	}
+	params := sgetMap(patchTool, "parameters")
+	inputProp := sgetMap(sgetMap(params, "properties"), "input")
+	if sgetStr(inputProp, "type") != "string" {
+		t.Fatalf("custom tool input schema = %v", params)
+	}
+	choice := sgetMap(out, "tool_choice")
+	if sgetStr(sgetMap(choice, "function"), "name") != "apply_patch" {
+		t.Fatalf("tool_choice = %v", out["tool_choice"])
+	}
+	msgs := sgetArr(out, "messages")
+	wantRoles := []string{"system", "user", "assistant", "tool", "assistant", "tool"}
+	if len(msgs) != len(wantRoles) {
+		t.Fatalf("messages len = %d, want %d: %#v", len(msgs), len(wantRoles), msgs)
+	}
+	for i, want := range wantRoles {
+		if got := sgetStr(smap(msgs[i]), "role"); got != want {
+			t.Fatalf("messages[%d].role = %q, want %q: %#v", i, got, want, msgs)
+		}
+	}
+	assistant := smap(msgs[2])
+	if got := textOfContent(assistant["content"]); got != "working" {
+		t.Fatalf("assistant content = %q", got)
+	}
+	if got := sgetStr(assistant, "reasoning_content"); got != "think" {
+		t.Fatalf("assistant reasoning_content = %q", got)
+	}
+	calls := sgetArr(assistant, "tool_calls")
+	if len(calls) != 1 {
+		t.Fatalf("assistant tool_calls = %v", calls)
+	}
+	call := smap(calls[0])
+	if sgetStr(call, "id") != "c1" || sgetStr(sgetMap(call, "function"), "name") != "apply_patch" {
+		t.Fatalf("custom tool call = %v", call)
+	}
+	var customArgs map[string]any
+	if err := json.Unmarshal([]byte(sgetStr(sgetMap(call, "function"), "arguments")), &customArgs); err != nil {
+		t.Fatal(err)
+	}
+	if customArgs["input"] != "*** Begin Patch\n*** End Patch" {
+		t.Fatalf("custom tool input = %#v", customArgs["input"])
+	}
+	nsCalls := sgetArr(smap(msgs[4]), "tool_calls")
+	if len(nsCalls) != 1 || sgetStr(sgetMap(smap(nsCalls[0]), "function"), "name") != "mcp__search" {
+		t.Fatalf("namespace tool calls = %#v", nsCalls)
+	}
+}
+
+func TestResponsesResponseRestoresCustomAndNamespaceTools(t *testing.T) {
+	req := mustMap(t, `{"model":"x","tools":[
+		{"type":"custom","name":"apply_patch"},
+		{"type":"namespace","name":"mcp","tools":[{"type":"function","name":"search","parameters":{"type":"object"}}]}
+	]}`)
+	_, ctx, err := responsesToChatWithContext(req, testModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := mustMap(t, `{"id":"chatcmpl-1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"done","tool_calls":[{"id":"call_p","type":"function","function":{"name":"apply_patch","arguments":"{\"input\":\"*** Begin Patch\"}"}},{"id":"call_s","type":"function","function":{"name":"mcp__search","arguments":"{\"q\":\"x\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":2}}`)
+	out, err := ConvertResponseWithContext(registry.FormatResponses, registry.FormatOpenAI, resp, testModel(), "x", ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := sgetArr(out, "output")
+	if len(output) != 3 {
+		t.Fatalf("output len = %d: %#v", len(output), output)
+	}
+	custom := smap(output[1])
+	if sgetStr(custom, "type") != "custom_tool_call" || sgetStr(custom, "name") != "apply_patch" || sgetStr(custom, "input") != "*** Begin Patch" || sgetStr(custom, "call_id") != "call_p" {
+		t.Fatalf("custom tool item = %#v", custom)
+	}
+	ns := smap(output[2])
+	if sgetStr(ns, "type") != "function_call" || sgetStr(ns, "name") != "search" || sgetStr(ns, "namespace") != "mcp" || sgetStr(ns, "call_id") != "call_s" {
+		t.Fatalf("namespace tool item = %#v", ns)
+	}
+}
+
+func TestChatToResponsesStreamCustomToolsErrorsAndTruncation(t *testing.T) {
+	req := mustMap(t, `{"model":"x","tools":[
+		{"type":"custom","name":"apply_patch"},
+		{"type":"namespace","name":"mcp","tools":[{"type":"function","name":"search","parameters":{"type":"object"}}]}
+	]}`)
+	_, ctx, err := responsesToChatWithContext(req, testModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv, err := NewStreamConverterWithContext(registry.FormatResponses, registry.FormatOpenAI, testModel(), "x", ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks := []string{
+		`{"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_p","type":"function","function":{"name":"apply_patch","arguments":"{\"input\":"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"abc\"}"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_s","type":"function","function":{"name":"mcp__search","arguments":"{\"q\":\"x\"}"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+	}
+	var events []OutEvent
+	for _, chunk := range chunks {
+		outs, err := conv.Push("", mustMap(t, chunk))
+		if err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, outs...)
+	}
+	fin, err := conv.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	events = append(events, fin...)
+	foundCustomDone := false
+	foundCustomAdded := false
+	foundNamespaceDone := false
+	completed := false
+	for _, ev := range events {
+		switch ev.Name {
+		case "response.output_item.added":
+			item := sgetMap(ev.Data, "item")
+			if sgetStr(item, "type") == "custom_tool_call" && sgetStr(item, "name") == "apply_patch" && sgetStr(item, "input") == "" {
+				foundCustomAdded = true
+			}
+		case "response.custom_tool_call_input.done":
+			if sgetStr(ev.Data, "input") == "abc" {
+				foundCustomDone = true
+			}
+		case "response.output_item.done":
+			item := sgetMap(ev.Data, "item")
+			if sgetStr(item, "type") == "custom_tool_call" && sgetStr(item, "input") == "abc" {
+				foundCustomDone = true
+			}
+			if sgetStr(item, "type") == "function_call" && sgetStr(item, "name") == "search" && sgetStr(item, "namespace") == "mcp" {
+				foundNamespaceDone = true
+			}
+		case "response.completed":
+			completed = true
+			output := sgetArr(sgetMap(ev.Data, "response"), "output")
+			if len(output) != 2 {
+				t.Fatalf("completed output len = %d: %#v", len(output), output)
+			}
+			if sgetStr(smap(output[0]), "type") != "custom_tool_call" || sgetStr(smap(output[1]), "namespace") != "mcp" {
+				t.Fatalf("completed output = %#v", output)
+			}
+		}
+	}
+	if !foundCustomAdded || !foundCustomDone || !foundNamespaceDone || !completed {
+		t.Fatalf("stream events missing custom/namespace output: added=%v customDone=%v nsDone=%v completed=%v events=%#v", foundCustomAdded, foundCustomDone, foundNamespaceDone, completed, events)
+	}
+
+	// 上游在 HTTP 200 SSE 里返回错误：转成 response.failed，且不伪造 completed。
+	errConv, _ := NewStreamConverterWithContext(registry.FormatResponses, registry.FormatOpenAI, testModel(), "x", ctx)
+	outs, err := errConv.Push("", mustMap(t, `{"error":{"message":"stream exploded"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := false
+	for _, ev := range outs {
+		if ev.Name == "response.completed" {
+			t.Fatalf("error stream must not complete: %#v", ev)
+		}
+		if ev.Name == "response.failed" {
+			failed = true
+			resp := sgetMap(ev.Data, "response")
+			if sgetStr(sgetMap(resp, "error"), "message") != "stream exploded" {
+				t.Fatalf("failed response = %#v", resp)
+			}
+		}
+	}
+	if !failed {
+		t.Fatalf("error stream did not emit response.failed: %#v", outs)
+	}
+	if rest, _ := errConv.Finish(); len(rest) != 0 {
+		t.Fatalf("error stream finish = %#v", rest)
+	}
+
+	// 没有 finish_reason 的截断流：Finish 必须报 failed，不能伪造 completed。
+	truncConv, _ := NewStreamConverterWithContext(registry.FormatResponses, registry.FormatOpenAI, testModel(), "x", ctx)
+	if _, err := truncConv.Push("", mustMap(t, `{"choices":[{"index":0,"delta":{"content":"partial"}}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	fin, err = truncConv.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed = false
+	for _, ev := range fin {
+		if ev.Name == "response.completed" {
+			t.Fatalf("truncated stream must not complete: %#v", ev)
+		}
+		if ev.Name == "response.failed" {
+			failed = true
+		}
+	}
+	if !failed {
+		t.Fatalf("truncated stream did not emit response.failed: %#v", fin)
+	}
+}
+
+func TestChatToResponsesStreamLateCustomToolName(t *testing.T) {
+	req := mustMap(t, `{"model":"x","tools":[{"type":"custom","name":"apply_patch"}]}`)
+	_, ctx, err := responsesToChatWithContext(req, testModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv, err := NewStreamConverterWithContext(registry.FormatResponses, registry.FormatOpenAI, testModel(), "x", ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outs1, err := conv.Push("", mustMap(t, `{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_late","type":"function","function":{"name":"","arguments":"{\"input\":\"late\"}"}}]}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range outs1 {
+		if ev.Name == "response.output_item.added" {
+			t.Fatalf("tool item added before name was usable: %#v", ev)
+		}
+	}
+	outs2, err := conv.Push("", mustMap(t, `{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"apply_patch"}}]},"finish_reason":"tool_calls"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	added := false
+	for _, ev := range outs2 {
+		if ev.Name == "response.output_item.added" {
+			item := sgetMap(ev.Data, "item")
+			if sgetStr(item, "type") == "custom_tool_call" && sgetStr(item, "name") == "apply_patch" {
+				added = true
+			}
+		}
+	}
+	if !added {
+		t.Fatalf("custom tool not added after late name: %#v", outs2)
+	}
+	fin, err := conv.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundInput := false
+	for _, ev := range fin {
+		if ev.Name == "response.custom_tool_call_input.done" && sgetStr(ev.Data, "input") == "late" {
+			foundInput = true
+		}
+	}
+	if !foundInput {
+		t.Fatalf("late custom input missing: %#v", fin)
+	}
+}
+
+func TestChatCollectorDetectsErrorAndMissingFinish(t *testing.T) {
+	errCollector := NewChatCollector()
+	errCollector.Push(mustMap(t, `{"error":{"message":"boom"}}`))
+	if errCollector.Error() != "boom" {
+		t.Fatalf("collector error = %q", errCollector.Error())
+	}
+	trunc := NewChatCollector()
+	trunc.Push(mustMap(t, `{"choices":[{"index":0,"delta":{"content":"hi"}}]}`))
+	if trunc.SawFinish() {
+		t.Fatal("collector saw finish too early")
+	}
+	trunc.Push(mustMap(t, `{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`))
+	if !trunc.SawFinish() {
+		t.Fatal("collector did not record finish_reason")
+	}
+}
