@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
+	"providergateway/internal/checkin"
 	"providergateway/internal/config"
 	"providergateway/internal/providers"
 	"providergateway/internal/server"
@@ -58,13 +60,18 @@ func main() {
 		ReadHeaderTimeout: 30 * time.Second,
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	dailyCheckin := checkin.New(func() []checkin.Target {
+		return checkinTargets(cfg, runtimes)
+	}, filepath.Join(providers.StateDir(), "checkin-state.json"))
+	go dailyCheckin.Run(ctx)
+
 	go func() {
-		sigCh := make(chan os.Signal, 1)
-		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-		<-sigCh
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_ = srv.Shutdown(ctx)
+		_ = srv.Shutdown(shutdownCtx)
 	}()
 
 	log.Printf("listening on http://%s (config %s)", cfg.Listen, *configPath)
@@ -74,4 +81,22 @@ func main() {
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("serve: %v", err)
 	}
+}
+
+func checkinTargets(cfg *config.Config, runtimes map[string]*providers.Runtime) []checkin.Target {
+	targets := make([]checkin.Target, 0, len(runtimes))
+	for name, rt := range runtimes {
+		if rt == nil || rt.Type != "workbuddy" {
+			continue
+		}
+		pc := cfg.Providers[name]
+		runtime := rt
+		targets = append(targets, checkin.Target{
+			Provider: name,
+			Enabled:  pc.DailyCheckinEnabled(),
+			At:       pc.DailyCheckinAt(),
+			Run:      runtime.Checkin,
+		})
+	}
+	return targets
 }

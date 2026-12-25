@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"providergateway/internal/jsonpath"
 )
@@ -16,15 +17,16 @@ import (
 // ProviderConfig 是一个上游渠道的配置。
 // APIKeyEnv 指向环境变量名（优先）；APIKey 支持 ${ENV} 形式展开，留空则从环境变量取。
 type ProviderConfig struct {
-	Type        string              `json:"type,omitempty"`
-	APIKeyEnv   string              `json:"apiKeyEnv,omitempty"`
-	APIKey      string              `json:"apiKey,omitempty"`
-	BaseURL     string              `json:"baseUrl,omitempty"`
-	Enabled     *bool               `json:"enabled,omitempty"`
-	AuthFile    string              `json:"authFile,omitempty"`    // workbuddy: 显式指定桌面凭据文件
-	ElectronBin string              `json:"electronBin,omitempty"` // workbuddy: Electron 解密助手路径
-	Models      []string            `json:"models"`                // 不加 omitempty：空列表须落盘表示「全部不激活」，null 表示全部激活      // 非空=仅激活列表内的模型 id（裸 id）；空=全部激活
-	Catalog     []ModelCatalogEntry `json:"catalog,omitempty"`     // 静态模型目录（条目元数据优先于自动发现结果）
+	Type         string              `json:"type,omitempty"`
+	APIKeyEnv    string              `json:"apiKeyEnv,omitempty"`
+	APIKey       string              `json:"apiKey,omitempty"`
+	BaseURL      string              `json:"baseUrl,omitempty"`
+	Enabled      *bool               `json:"enabled,omitempty"`
+	AuthFile     string              `json:"authFile,omitempty"`     // workbuddy: 显式指定桌面凭据文件
+	ElectronBin  string              `json:"electronBin,omitempty"`  // workbuddy: Electron 解密助手路径
+	DailyCheckin *DailyCheckinConfig `json:"dailyCheckin,omitempty"` // 仅 workbuddy：每日自动签到
+	Models       []string            `json:"models"`                 // 不加 omitempty：空列表须落盘表示「全部不激活」，null 表示全部激活      // 非空=仅激活列表内的模型 id（裸 id）；空=全部激活
+	Catalog      []ModelCatalogEntry `json:"catalog,omitempty"`      // 静态模型目录（条目元数据优先于自动发现结果）
 
 	// 以下为 type=custom 的自定义 API 端点参数（openai-compatible 不支持）：
 	Protocols    []string          `json:"protocols,omitempty"`    // 支持的协议：openai / anthropic / responses
@@ -32,6 +34,44 @@ type ProviderConfig struct {
 	ModelsURL    string            `json:"modelsUrl,omitempty"`    // 模型列表 GET URL；缺省 {baseUrl}/models
 	QuotaURL     string            `json:"quotaUrl,omitempty"`     // 额度查询 GET URL；空=不支持
 	QuotaFormat  *QuotaFormat      `json:"quotaFormat,omitempty"`  // 额度响应字段映射（不配则 details 只带原始 body）
+}
+
+// DefaultDailyCheckinAt 是 WorkBuddy 每日自动签到的默认时间（北京时间 UTC+8）。
+const DefaultDailyCheckinAt = "09:00"
+
+// DailyCheckinConfig 控制 WorkBuddy 渠道的每日自动签到。
+// Enabled 省略时默认开启；At 为北京时间 HH:MM，省略时默认 09:00。
+type DailyCheckinConfig struct {
+	Enabled *bool  `json:"enabled,omitempty"`
+	At      string `json:"at,omitempty"`
+}
+
+// IsEnabled 返回每日自动签到是否开启；未配置时默认开启。
+func (c *DailyCheckinConfig) IsEnabled() bool {
+	return c == nil || c.Enabled == nil || *c.Enabled
+}
+
+// DailyCheckinEnabled 返回该渠道是否应参与每日自动签到。
+func (p ProviderConfig) DailyCheckinEnabled() bool {
+	return p.IsEnabled() && p.DailyCheckin.IsEnabled()
+}
+
+// DailyCheckinAt 返回每日自动签到时间（北京时间 HH:MM）。
+func (p ProviderConfig) DailyCheckinAt() string {
+	if p.DailyCheckin != nil {
+		if at := strings.TrimSpace(p.DailyCheckin.At); at != "" {
+			return at
+		}
+	}
+	return DefaultDailyCheckinAt
+}
+
+func validDailyCheckinAt(raw string) bool {
+	if raw == "" || strings.TrimSpace(raw) != raw {
+		return false
+	}
+	t, err := time.Parse("15:04", raw)
+	return err == nil && t.Format("15:04") == raw
 }
 
 // ModelCatalogEntry 是通用 OpenAI 兼容渠道的静态目录条目，空字段取默认值：
@@ -231,6 +271,14 @@ func (c *Config) Validate() error {
 		if pc.BaseURL != "" && !validHTTPURL(pc.BaseURL) {
 			return fmt.Errorf("provider %q: invalid baseUrl %q", name, pc.BaseURL)
 		}
+		if pc.DailyCheckin != nil {
+			if effectiveType != "workbuddy" {
+				return fmt.Errorf("provider %q: dailyCheckin is only supported for workbuddy providers", name)
+			}
+			if at := strings.TrimSpace(pc.DailyCheckin.At); at != "" && !validDailyCheckinAt(at) {
+				return fmt.Errorf("provider %q: invalid dailyCheckin.at %q (want HH:MM)", name, pc.DailyCheckin.At)
+			}
+		}
 		seenCatalog := map[string]bool{}
 		for _, e := range pc.Catalog {
 			if e.ID == "" {
@@ -400,6 +448,20 @@ func Load(path string) (*Config, error) {
 				}
 				if pc.ElectronBin != "" {
 					merged.ElectronBin = pc.ElectronBin
+				}
+				if pc.DailyCheckin != nil {
+					if merged.DailyCheckin == nil {
+						merged.DailyCheckin = &DailyCheckinConfig{}
+					} else {
+						clone := *merged.DailyCheckin
+						merged.DailyCheckin = &clone
+					}
+					if pc.DailyCheckin.Enabled != nil {
+						merged.DailyCheckin.Enabled = pc.DailyCheckin.Enabled
+					}
+					if pc.DailyCheckin.At != "" {
+						merged.DailyCheckin.At = pc.DailyCheckin.At
+					}
 				}
 				if pc.Models != nil {
 					merged.Models = pc.Models

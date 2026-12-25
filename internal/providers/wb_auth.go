@@ -84,6 +84,9 @@ func gatewayStateDir() string {
 	return filepath.Join(home, ".provider-gateway")
 }
 
+// StateDir 返回网关保存 WorkBuddy 凭据副本、目录缓存与签到状态的目录。
+func StateDir() string { return gatewayStateDir() }
+
 func (p *workBuddyProvider) authEnvName() string {
 	if p.name == "workbuddy-ai" {
 		return "WORKBUDDY_AI_AUTH_FILE"
