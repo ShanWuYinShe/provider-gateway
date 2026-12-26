@@ -228,6 +228,10 @@ export function isCheckinBusy(name, action) {
   return Boolean(ui.busy[name + ':checkin:' + action]);
 }
 
+export function isDailyCheckinDone(view) {
+  return view?.status === 'claimed' || view?.status === 'already';
+}
+
 export async function setWorkBuddyDailyCheckin(name, enabled, at) {
   const key = name + ':checkin:config';
   if (ui.busy[key]) return;
@@ -245,6 +249,8 @@ export async function setWorkBuddyDailyCheckin(name, enabled, at) {
 export async function runWorkBuddyCheckin(name) {
   const key = name + ':checkin:run';
   if (ui.busy[key]) return;
+  const provider = (ui.state?.providers || []).find((p) => p.name === name);
+  if (isDailyCheckinDone(provider?.dailyCheckin)) return;
   ui.busy[key] = true;
   try {
     await api().RunWorkBuddyCheckin(name);

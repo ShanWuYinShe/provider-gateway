@@ -1,5 +1,5 @@
 <script>
-  import { ui, refresh, selectProvider, showError, dailyCheckinMeta, isCheckinBusy, setWorkBuddyDailyCheckin, runWorkBuddyCheckin } from './store.svelte.js';
+  import { ui, refresh, selectProvider, showError, dailyCheckinMeta, isCheckinBusy, isDailyCheckinDone, setWorkBuddyDailyCheckin, runWorkBuddyCheckin } from './store.svelte.js';
   import { fmtQuotaTime, fmtQuotaReset, providerTypeLabel } from './utils.js';
 
   function statusOf(q) {
@@ -46,6 +46,7 @@
   function statusOfQuota(p) { return statusOf(quotaOf(p)); }
   function bodyOfQuota(p) { return bodyOf(quotaOf(p)); }
   function checkinMetaOf(p) { return dailyCheckinMeta(p.dailyCheckin); }
+  function checkinDoneOf(p) { return isDailyCheckinDone(p.dailyCheckin); }
   async function refreshQuotas() {
     if (ui.busy[busyKey('all')]) return;
     ui.busy[busyKey('all')] = true;
@@ -152,8 +153,8 @@
                 <span>北京时间</span>
               </label>
               <button type="button" class="btn btn-small btn-primary checkin-run" id={'btnQuotaCheckin-' + p.name}
-                disabled={isCheckinBusy(p.name, 'run')}
-                title="使用当前 WorkBuddy 桌面登录态立即签到"
+                disabled={isCheckinBusy(p.name, 'run') || checkinDoneOf(p)}
+                title={checkinDoneOf(p) ? '今日已签到，无需重复领取' : '使用当前 WorkBuddy 桌面登录态立即签到'}
                 onclick={() => runWorkBuddyCheckin(p.name)}>
                 {isCheckinBusy(p.name, 'run') ? '签到中…' : '立即签到'}
               </button>
