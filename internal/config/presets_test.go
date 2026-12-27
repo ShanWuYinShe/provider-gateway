@@ -91,6 +91,39 @@ func TestPresetProviderConfigForAllBuiltins(t *testing.T) {
 	}
 }
 
+func TestCommonProviderPresetEndpoints(t *testing.T) {
+	tests := map[string]struct {
+		baseURL  string
+		keyEnv   string
+		modelsAt string
+	}{
+		"moonshot":    {"https://api.moonshot.cn/v1", "MOONSHOT_API_KEY", "https://api.moonshot.cn/v1/models"},
+		"zhipu":       {"https://open.bigmodel.cn/api/paas/v4", "ZHIPU_API_KEY", "https://open.bigmodel.cn/api/paas/v4/models"},
+		"dashscope":   {"https://dashscope.aliyuncs.com/compatible-mode/v1", "DASHSCOPE_API_KEY", "https://dashscope.aliyuncs.com/compatible-mode/v1/models"},
+		"siliconflow": {"https://api.siliconflow.cn/v1", "SILICONFLOW_API_KEY", "https://api.siliconflow.cn/v1/models"},
+		"xai":         {"https://api.x.ai/v1", "XAI_API_KEY", "https://api.x.ai/v1/models"},
+		"groq":        {"https://api.groq.com/openai/v1", "GROQ_API_KEY", "https://api.groq.com/openai/v1/models"},
+		"mistral":     {"https://api.mistral.ai/v1", "MISTRAL_API_KEY", "https://api.mistral.ai/v1/models"},
+		"together":    {"https://api.together.xyz/v1", "TOGETHER_API_KEY", "https://api.together.xyz/v1/models"},
+		"cerebras":    {"https://api.cerebras.ai/v1", "CEREBRAS_API_KEY", "https://api.cerebras.ai/v1/models"},
+		"nvidia":      {"https://integrate.api.nvidia.com/v1", "NVIDIA_API_KEY", "https://integrate.api.nvidia.com/v1/models"},
+		"ollama":      {"http://localhost:11434/v1", "", "http://localhost:11434/v1/models"},
+		"lmstudio":    {"http://localhost:1234/v1", "", "http://localhost:1234/v1/models"},
+	}
+	for name, want := range tests {
+		pc, err := PresetProviderConfig(name)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if pc.BaseURL != want.baseURL || pc.ModelsURL != want.modelsAt || pc.APIKeyEnv != want.keyEnv {
+			t.Fatalf("%s preset = base %q models %q key env %q", name, pc.BaseURL, pc.ModelsURL, pc.APIKeyEnv)
+		}
+		if len(pc.Protocols) != 1 || pc.Protocols[0] != "openai" || pc.QuotaURL != "" {
+			t.Fatalf("%s preset protocols/quota = %v / %q", name, pc.Protocols, pc.QuotaURL)
+		}
+	}
+}
+
 func TestBuiltinPresetNamesDeterministic(t *testing.T) {
 	names := BuiltinPresetNames()
 	if len(names) != len(BuiltinPresets) || names[0] != "deepseek" {
