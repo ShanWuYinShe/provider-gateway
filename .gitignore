@@ -12,7 +12,8 @@ desktop/frontend/*.log
 
 # Wails 桌面构建产物与中间文件（保留 desktop/build 下受版本控制的图标/清单等资源）
 desktop/build/bin/
-desktop/build/windows/
+desktop/build/windows/*
+!desktop/build/windows/icon.ico
 desktop/build/darwin/*.make-bak
 desktop/build/darwin/*.bak
 desktop/desktop.exe

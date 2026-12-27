@@ -6,9 +6,10 @@ import (
 	"fyne.io/systray"
 )
 
-// trayIconICO 是带 16/24/32/48/64/256 多尺寸的 Windows 托盘图标，由 build/appicon.png 生成。
+// trayIconICO 与 Wails 嵌入可执行文件和任务栏窗口的图标使用同一个源文件，
+// 避免 Windows 托盘与二进制/窗口出现两套缩小采样结果。
 //
-//go:embed build/trayicon.ico
+//go:embed build/windows/icon.ico
 var trayIconICO []byte
 
 func setTrayIcon() {

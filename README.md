@@ -5,7 +5,7 @@
 - **DeepSeek 官方 API**（`DEEPSEEK_API_KEY`）：`deepseek-flash`、`deepseek-v4-pro`，OpenAI 兼容端点直连。
 - **OpenCode Go**（`OPENCODE_GO_API_KEY`，回退 `OPENCODE_API_KEY`）：31 个文本模型，按各模型原生 wire（Anthropic / OpenAI Chat / OpenAI Responses）直连；`gemini-4-argon` 走网关 OpenAI 入口（官方文档说明网关自带协议转换）。
 - **WorkBuddy 国内版 / 国际版**（`workbuddy` / `workbuddy-ai`）：复用本机 WorkBuddy 桌面 App 的登录态，自动读取桌面凭据、解密 `$wbEncrypted` 信封、刷新 token、拉取模型目录，聊天走官方 OpenAI 形 `/v2/chat/completions` 并补齐渠道校验头；按北京时间每天自动领取签到积分。
-- **内置 Provider 预设**（`openai` / `openrouter` / `anthropic` / `gemini`）：协议、目录、额度接口与 `quotaFormat` 均内置于程序代码，开启即生效，无需手写自定义端点；
+- **内置 Provider 预设**：除 OpenAI、Anthropic、Gemini、OpenRouter 外，还内置 Moonshot / Kimi、智谱 GLM、阿里云百炼、硅基流动、xAI、Groq、Mistral、Together AI、Cerebras、NVIDIA NIM、Ollama 与 LM Studio 的常用地址；添加时自动填好协议与模型列表 URL，无需再查服务商文档；
 - **自定义 API 端点**（`custom`）：有公开 API 的其它 provider 可在桌面版用「添加渠道」→「自定义 API 端点」接入；声明 OpenAI Chat / Anthropic Messages / OpenAI Responses 中支持的协议、各协议 base URL、模型列表 URL 与额度 URL，并可用 `quotaFormat` 自定义任意额度 JSON 的字段路径解析。
 
 命令行核心纯 Go 标准库实现，零第三方依赖；桌面版（`desktop/`，独立 `go.mod`）额外依赖 Wails v2。
@@ -153,15 +153,29 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 
 以下公开 API provider 的协议、模型目录、额度 URL 与 `quotaFormat` 全部内置于 `internal/config/presets.go`，统一归为 `type: "custom"`，配置文件里只需写 `{"type": "custom", "enabled": true}`；显式填写的字段会覆盖预设：
 
-| 名称 | 类型 | 用途 | 内置额度能力 |
-| --- | --- | --- | --- |
-| `deepseek` | `custom` | 官方三协议直转 | `GET /user/balance` 余额 |
-| `opencode-go` | `custom` | 三协议网关静态模型目录 | `GET /v1/usage` 5 小时/周/月用量窗口 |
-| `workbuddy` / `workbuddy-ai` | `workbuddy` | 桌面登录态 | billing 积分包 |
-| `openai` | `custom` | Responses 协议，`gpt-6.3-astra` 含 `persistent` 思考等级 | `GET /v1/dashboard/billing/subscription` 订阅额度 |
-| `openrouter` | `custom` | OpenRouter 模型与免费层 | `GET /key` 额度（`quotaFormat`） |
-| `anthropic` | `custom` | Anthropic Messages | `GET /v1/usage` 用量（内置 `quotaFormat`） |
-| `gemini` | `custom` | Gemini OpenAI 兼容端点 | `GET /v1beta/models` 模型清单 |
+| 名称 | 类型 | Base URL | 用途 | 内置额度能力 |
+| --- | --- | --- | --- | --- |
+| `deepseek` | `custom` | `https://api.deepseek.com` | 官方三协议直转 | `GET /user/balance` 余额 |
+| `opencode-go` | `custom` | `https://opencode.ai/inference/go` | 三协议网关静态模型目录 | `GET /v1/usage` 5 小时/周/月用量窗口 |
+| `workbuddy` / `workbuddy-ai` | `workbuddy` | — | 桌面登录态 | billing 积分包 |
+| `openai` | `custom` | `https://api.openai.com/v1` | Responses 协议，`gpt-6.3-astra` 含 `persistent` 思考等级 | `GET /v1/dashboard/billing/subscription` 订阅额度 |
+| `openrouter` | `custom` | `https://openrouter.ai/api/v1` | OpenRouter 模型与免费层 | `GET /key` 额度（`quotaFormat`） |
+| `anthropic` | `custom` | `https://api.anthropic.com` | Anthropic Messages | `GET /v1/usage` 用量（内置 `quotaFormat`） |
+| `gemini` | `custom` | `https://generativelanguage.googleapis.com/v1beta/openai` | Gemini OpenAI 兼容端点 | `GET /v1beta/models` 模型清单 |
+| `moonshot` | `custom` | `https://api.moonshot.cn/v1` | 月之暗面 Kimi | — |
+| `zhipu` | `custom` | `https://open.bigmodel.cn/api/paas/v4` | 智谱 GLM | — |
+| `dashscope` | `custom` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 阿里云百炼 / 通义千问 | — |
+| `siliconflow` | `custom` | `https://api.siliconflow.cn/v1` | 硅基流动 | — |
+| `xai` | `custom` | `https://api.x.ai/v1` | xAI Grok | — |
+| `groq` | `custom` | `https://api.groq.com/openai/v1` | Groq 低延迟推理 | — |
+| `mistral` | `custom` | `https://api.mistral.ai/v1` | Mistral AI | — |
+| `together` | `custom` | `https://api.together.xyz/v1` | Together AI | — |
+| `cerebras` | `custom` | `https://api.cerebras.ai/v1` | Cerebras Inference | — |
+| `nvidia` | `custom` | `https://integrate.api.nvidia.com/v1` | NVIDIA NIM / API Catalog | — |
+| `ollama` | `custom` | `http://localhost:11434/v1` | 本机 Ollama，无需 API Key | — |
+| `lmstudio` | `custom` | `http://localhost:1234/v1` | 本机 LM Studio，无需 API Key | — |
+
+新增预设都同时内置了对应的 `/models` 地址；保存 API Key（本机 Ollama / LM Studio 除外）并启用渠道后即可刷新模型目录。未内置额度接口的服务商不会伪造额度数据，仍可通过自定义额度 URL 与 `quotaFormat` 补充。
 
 原有 `config.example.json` 中手写的 `openai` catalog / reasoningLevels / `openrouter` catalog 已全部收拢进预设；升级后无需修改已有配置。
 
@@ -424,7 +438,7 @@ Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原
 
 桌面端会在后台每 5 分钟自动刷新一次全部渠道额度（首次启动时立即刷新，「额度总览」页支持手动刷新全部或单个渠道）。「调用监控」页展示当前进程内的 Provider 调用状态：请求数、成功率、平均耗时、输入/输出 Token、缓存命中率和最近请求；客户端使用情况根据 `User-Agent` 归类，也可以通过 `X-Client-Name` 或 `X-Provider-Gateway-Client` 显式指定。为控制内存，最近请求只保留最多 100 条的固定环形缓冲，Provider 累计指标仅按已配置渠道聚合，客户端统计从最近请求窗口实时派生；不保存请求正文或提示词，重启后内存指标清空。
 
-关闭主窗口时应用只隐藏到系统托盘（Windows 通知区域、macOS 菜单栏、Linux StatusNotifierItem / AppIndicator 区域），网关继续在后台运行；左键单击托盘图标显示主窗口，右键打开托盘菜单（「显示主窗口」「启动网关」「停止网关」「退出」），只有「退出」（或系统应用菜单的退出）会真正停止网关并结束进程。Linux 托盘通过 D-Bus StatusNotifierItem 实现（`fyne.io/systray`，无需编译期安装 `libayatana-appindicator`），桌面环境需提供 StatusNotifierItem 宿主（KDE Plasma 自带；Ubuntu/GNOME 需启用 AppIndicator 扩展等）。
+关闭主窗口时应用只隐藏到系统托盘（Windows 通知区域、macOS 菜单栏、Linux StatusNotifierItem / AppIndicator 区域），网关继续在后台运行；左键单击托盘图标显示主窗口，右键打开托盘菜单（「显示主窗口」「启动网关」「停止网关」「退出」），只有「退出」（或系统应用菜单的退出）会真正停止网关并结束进程。macOS 使用 accessory 激活策略，Dock 与 Cmd-Tab 不保留常驻图标；Windows 的可执行文件、任务栏窗口与托盘共用 `desktop/build/windows/icon.ico`，Linux 窗口与托盘共用 `desktop/build/appicon.png`。Linux 托盘通过 D-Bus StatusNotifierItem 实现（`fyne.io/systray`，无需编译期安装 `libayatana-appindicator`），桌面环境需提供 StatusNotifierItem 宿主（KDE Plasma 自带；Ubuntu/GNOME 需启用 AppIndicator 扩展等）。
 
 配置保存优先写同目录唯一临时文件后原子替换；若目标 `config.json` 被编辑器以共享写方式占用（Windows 上常见 `Access is denied`）导致替换失败，会回退为保留原文件权限的原地覆盖写入。
 

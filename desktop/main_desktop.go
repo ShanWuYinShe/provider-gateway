@@ -8,6 +8,7 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/linux"
 
 	"providergateway/internal/desktopapp"
 )
@@ -30,6 +31,11 @@ func run() {
 		HideWindowOnClose: true,
 		AssetServer:       &assetserver.Options{Assets: assets},
 		BackgroundColour:  &options.RGBA{R: 18, G: 20, B: 26, A: 1},
+		Linux: &linux.Options{
+			Icon: appIconPNG,
+			// Wails 在 Linux 选项为空时默认禁用 GPU；显式设置图标后保持原行为。
+			WebviewGpuPolicy: linux.WebviewGpuPolicyNever,
+		},
 		SingleInstanceLock: &options.SingleInstanceLock{
 			UniqueId: "provider-gateway-desktop",
 			// 三平台统一：重复启动时唤起已有窗口（而非静默退出），
