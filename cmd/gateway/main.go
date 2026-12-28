@@ -22,7 +22,7 @@ import (
 var version = "dev"
 
 func main() {
-	configPath := flag.String("config", "config.json", "配置文件路径（不存在时使用默认渠道 + 环境变量）")
+	configPath := flag.String("config", "config.json", "配置文件路径（不存在时使用出厂自带渠道 + 环境变量）")
 	listen := flag.String("listen", "", "监听地址（覆盖配置与 GATEWAY_LISTEN）")
 	showVersion := flag.Bool("version", false, "显示版本并退出")
 	flag.Parse()

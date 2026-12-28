@@ -142,14 +142,6 @@ type QuotaWindowFormat struct {
 
 func (p ProviderConfig) IsEnabled() bool { return p.Enabled == nil || *p.Enabled }
 
-// IsZeroExceptEnabled 判断配置体是否只有 enabled 和可选 type 字段（桌面端删除预设时落盘 {"enabled": false} 或 {"enabled": false, "type": "workbuddy"}）。
-func (p ProviderConfig) IsZeroExceptEnabled() bool {
-	return len(p.Models) == 0 && p.APIKeyEnv == "" && p.APIKey == "" &&
-		p.BaseURL == "" && p.AuthFile == "" && p.ElectronBin == "" && p.DailyCheckin == nil &&
-		p.Catalog == nil && p.Protocols == nil && p.ProtocolURLs == nil && p.ModelsURL == "" &&
-		p.QuotaURL == "" && p.QuotaFormat == nil
-}
-
 type Config struct {
 	Listen    string                    `json:"listen"`
 	APIKey    string                    `json:"apiKey,omitempty"`
@@ -411,8 +403,8 @@ func Default() *Config {
 	return cfg
 }
 
-// Load 读取 JSON 配置，并与内置预设补齐缺失字段，最后应用环境变量覆盖。
-// 预设渠道写成 {"enabled": false}（最多带 type）表示删除占位，不注入预设字段。
+// Load 读取 JSON 配置，并为配置中已有的预设渠道补齐缺失字段，最后应用环境变量覆盖。
+// 配置文件存在时，渠道是否存在完全由配置文件中的 providers 决定；不存在时不注入预设。
 func Load(path string) (*Config, error) {
 	cfg := Default()
 	if path != "" {
@@ -428,87 +420,16 @@ func Load(path string) (*Config, error) {
 			if err := json.Unmarshal(data, &overlay); err != nil {
 				return nil, fmt.Errorf("parse config %s: %w", path, err)
 			}
+			// 配置文件存在时，provider 集合只来自配置文件；Default() 仅用于无配置文件的首启。
+			cfg.Providers = make(map[string]ProviderConfig, len(overlay.Providers))
+			for name, pc := range overlay.Providers {
+				cfg.Providers[name] = pc
+			}
 			if overlay.Listen != "" {
 				cfg.Listen = overlay.Listen
 			}
 			if overlay.APIKey != "" {
 				cfg.APIKey = overlay.APIKey
-			}
-			for name, pc := range overlay.Providers {
-				merged := cfg.Providers[name] // 出厂自带渠道时取其基线，否则为零值
-				// 显式删除预设渠道（仅 enabled:false，最多带 type）：保留停用占位，
-				// 使 Load 不再注入预设字段，在「添加渠道」中显示为未添加，用户可随时一键恢复。
-				_, isPreset := BuiltinPresets[name]
-				deletedPreset := isPreset && pc.Enabled != nil && !*pc.Enabled && pc.IsZeroExceptEnabled()
-				if deletedPreset {
-					presetType := BuiltinPresets[name].Type
-					cfg.Providers[name] = ProviderConfig{Type: presetType, Enabled: pc.Enabled}
-					continue
-				}
-				if preset, ok := BuiltinPresets[name]; ok && (preset.Type == "custom" || pc.Type == "" || preset.Type == pc.Type) {
-					// 内置预设补齐协议/目录/额度能力；显式字段优先。
-					if defaultPC, err := PresetProviderConfig(name); err == nil {
-						merged = defaultPC
-						merged.Enabled = nil
-					}
-				}
-				if pc.Type != "" {
-					merged.Type = pc.Type
-				}
-				if pc.APIKeyEnv != "" {
-					merged.APIKeyEnv = pc.APIKeyEnv
-				}
-				if pc.APIKey != "" {
-					merged.APIKey = pc.APIKey
-				}
-				if pc.BaseURL != "" {
-					merged.BaseURL = pc.BaseURL
-				}
-				if pc.Enabled != nil {
-					merged.Enabled = pc.Enabled
-				}
-				if pc.AuthFile != "" {
-					merged.AuthFile = pc.AuthFile
-				}
-				if pc.ElectronBin != "" {
-					merged.ElectronBin = pc.ElectronBin
-				}
-				if pc.DailyCheckin != nil {
-					if merged.DailyCheckin == nil {
-						merged.DailyCheckin = &DailyCheckinConfig{}
-					} else {
-						clone := *merged.DailyCheckin
-						merged.DailyCheckin = &clone
-					}
-					if pc.DailyCheckin.Enabled != nil {
-						merged.DailyCheckin.Enabled = pc.DailyCheckin.Enabled
-					}
-					if pc.DailyCheckin.At != "" {
-						merged.DailyCheckin.At = pc.DailyCheckin.At
-					}
-				}
-				if pc.Models != nil {
-					merged.Models = pc.Models
-				}
-				if pc.Catalog != nil {
-					merged.Catalog = pc.Catalog
-				}
-				if pc.Protocols != nil {
-					merged.Protocols = pc.Protocols
-				}
-				if pc.ProtocolURLs != nil {
-					merged.ProtocolURLs = pc.ProtocolURLs
-				}
-				if pc.ModelsURL != "" {
-					merged.ModelsURL = pc.ModelsURL
-				}
-				if pc.QuotaURL != "" {
-					merged.QuotaURL = pc.QuotaURL
-				}
-				if pc.QuotaFormat != nil {
-					merged.QuotaFormat = pc.QuotaFormat
-				}
-				cfg.Providers[name] = merged
 			}
 			for k, v := range overlay.Aliases {
 				cfg.Aliases[k] = v
@@ -542,7 +463,7 @@ func Load(path string) (*Config, error) {
 	}
 	cfg.APIKey = ExpandEnv(cfg.APIKey)
 	for name, pc := range cfg.Providers {
-		if _, ok := BuiltinPresets[name]; ok && (!pc.IsZeroExceptEnabled() || pc.IsEnabled()) {
+		if _, ok := BuiltinPresets[name]; ok {
 			cfg.Providers[name] = ApplyPreset(name, pc)
 		}
 	}

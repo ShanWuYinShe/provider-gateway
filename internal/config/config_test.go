@@ -22,7 +22,7 @@ func writeConfig(t *testing.T, content string) string {
 	return path
 }
 
-func TestLoadMissingFileUsesDefaults(t *testing.T) {
+func TestLoadMissingFileUsesFactoryProviders(t *testing.T) {
 	clearGatewayEnv(t)
 	cfg, err := Load(filepath.Join(t.TempDir(), "absent.json"))
 	if err != nil {
@@ -36,40 +36,45 @@ func TestLoadMissingFileUsesDefaults(t *testing.T) {
 	}
 }
 
-func TestLoadExplicitlyDeletedDefaultProvider(t *testing.T) {
+func TestLoadProviderExistenceFollowsConfig(t *testing.T) {
 	clearGatewayEnv(t)
-	path := writeConfig(t, `{"providers":{"deepseek":{"enabled":false},"opencode-go":{"enabled":true}}}`)
+	path := writeConfig(t, `{"providers":{"deepseek":{"enabled":true}}}`)
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ds, ok := cfg.Providers["deepseek"]; !ok || ds.IsEnabled() || !ds.IsZeroExceptEnabled() {
-		t.Fatalf("deleted default provider must stay as disabled placeholder: %+v", ds)
+	if len(cfg.Providers) != 1 || !cfg.Providers["deepseek"].IsEnabled() {
+		t.Fatalf("only providers declared in config should exist: %+v", cfg.Providers)
 	}
-	if !cfg.Providers["opencode-go"].IsEnabled() {
-		t.Fatal("other default provider lost")
+	for _, name := range []string{"opencode-go", "workbuddy", "workbuddy-ai", "ollama"} {
+		if _, ok := cfg.Providers[name]; ok {
+			t.Fatalf("undeclared provider %s must not be injected: %+v", name, cfg.Providers)
+		}
 	}
-	if !cfg.Providers["workbuddy"].IsEnabled() || !cfg.Providers["workbuddy-ai"].IsEnabled() {
-		t.Fatal("remaining default providers lost")
-	}
-	path = writeConfig(t, `{"providers":{"deepseek":{"type":"custom","enabled":false,"baseUrl":"https://api.deepseek.com"}}}`)
+
+	// {"enabled": false} 是配置中明确存在但停用的渠道，不是「删除占位」。
+	path = writeConfig(t, `{"providers":{"deepseek":{"enabled":false},"workbuddy":{"type":"workbuddy","enabled":false}}}`)
 	cfg, err = Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ds := cfg.Providers["deepseek"]
-	if ds.IsEnabled() || ds.BaseURL == "" || ds.Type != "custom" {
-		t.Fatalf("explicitly disabled default provider with settings must keep config: %+v", ds)
+	if ds, ok := cfg.Providers["deepseek"]; !ok || ds.IsEnabled() || ds.BaseURL == "" {
+		t.Fatalf("disabled configured provider must stay present: %+v", ds)
 	}
-	// 内置 WorkBuddy 预设删除后重载仍保留 workbuddy 类型，便于「添加渠道」恢复。
-	path = writeConfig(t, `{"providers":{"workbuddy":{"enabled":false}}}`)
+	if wb, ok := cfg.Providers["workbuddy"]; !ok || wb.IsEnabled() || wb.Type != "workbuddy" {
+		t.Fatalf("disabled workbuddy must stay present: %+v", wb)
+	}
+	if _, ok := cfg.Providers["opencode-go"]; ok {
+		t.Fatalf("undeclared provider injected: %+v", cfg.Providers)
+	}
+
+	path = writeConfig(t, `{"providers":{}}`)
 	cfg, err = Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wb := cfg.Providers["workbuddy"]
-	if wb.IsEnabled() || wb.Type != "workbuddy" || !wb.IsZeroExceptEnabled() {
-		t.Fatalf("deleted workbuddy preset placeholder lost type: %+v", wb)
+	if len(cfg.Providers) != 0 {
+		t.Fatalf("empty providers config must stay empty: %+v", cfg.Providers)
 	}
 }
 

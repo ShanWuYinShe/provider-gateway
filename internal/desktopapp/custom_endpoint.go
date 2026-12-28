@@ -179,14 +179,8 @@ func (a *App) DeleteCustomEndpoint(name string) error {
 			return err
 		}
 	}
-	// 内置预设（含默认渠道）落盘 {"enabled": false} 占位：让 config.Load 不注入预设字段，
-	// 并在「添加渠道」中显示为未添加，用户可随时一键恢复；其它渠道直接移除配置。
-	if _, isPreset := config.BuiltinPresets[name]; isPreset {
-		disabled := false
-		a.cfg.Providers[name] = config.ProviderConfig{Enabled: &disabled}
-	} else {
-		delete(a.cfg.Providers, name)
-	}
+	// 删除即从配置中移除；内置预设之后仍可从「添加渠道」重新添加。
+	delete(a.cfg.Providers, name)
 	if err := a.saveLocked(); err != nil {
 		a.cfg.Providers[name] = pc
 		if wasRunning {

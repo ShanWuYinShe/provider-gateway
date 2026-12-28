@@ -182,6 +182,9 @@ func (a *App) RefreshProviderQuota(name string) (QuotaView, error) {
 func (a *App) AddBuiltinProvider(name string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if _, exists := a.cfg.Providers[name]; exists {
+		return nil
+	}
 	pc, err := config.PresetProviderConfig(name)
 	if err != nil {
 		return err
