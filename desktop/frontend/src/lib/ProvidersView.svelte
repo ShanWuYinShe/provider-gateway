@@ -89,11 +89,14 @@
     finally { delete ui.busy[key]; }
   }
   async function deleteEndpoint(p) {
-    if (!(await confirmDialog('删除自定义端点 ' + p.name + '？其模型与 URL 配置一并移除。', { title: '删除自定义端点', confirmLabel: '删除' }))) return;
+    if (!(await confirmDialog('删除渠道 ' + p.name + '？其模型与配置一并移除，可在「添加渠道」重新添加。', { title: '删除渠道', confirmLabel: '删除' }))) return;
     try { await window.go.main.App.DeleteCustomEndpoint(p.name); }
     catch (e) { await showError('删除失败', e); return; }
     if (ui.activeProvider === p.name) ui.activeProvider = '';
     delete ui.providerSearchText[p.name];
+    delete ui.providerKeys[p.name];
+    delete ui.keyVisible[p.name];
+    delete ui.credText[p.name];
     await refresh();
   }
   async function enableFiltered(p, only) {
@@ -228,8 +231,8 @@
             <button class="btn btn-small" disabled={isBusy(p.name, 'refreshCatalog')} onclick={() => refreshCatalog(p)}><Icon name="refresh" size={13} />{isBusy(p.name, 'refreshCatalog') ? '刷新中…' : '刷新模型列表'}</button>
             {#if p.type === 'custom'}
               <button class="btn btn-small" onclick={() => openEndpointDialog(p)}><Icon name="edit" size={13} />编辑端点</button>
-              <button class="btn btn-small btn-danger" onclick={() => deleteEndpoint(p)}><Icon name="trash" size={13} />删除</button>
             {/if}
+            <button class="btn btn-small btn-danger" onclick={() => deleteEndpoint(p)}><Icon name="trash" size={13} />删除</button>
           </div>
           <div class="actions-right">
             <button class="btn btn-small" disabled={allEnabled} onclick={() => call(() => window.go.main.App.SetAllModelsEnabled(p.name, true))}>全部启用</button>

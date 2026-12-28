@@ -177,7 +177,7 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 
 新增预设都同时内置了对应的 `/models` 地址；保存 API Key（本机 Ollama / LM Studio 除外）并启用渠道后即可刷新模型目录。未内置额度接口的服务商不会伪造额度数据，仍可通过自定义额度 URL 与 `quotaFormat` 补充。
 
-桌面版中内置预设渠道也可删除：删除后配置中保留 `{"enabled": false}` 占位（避免重启时被默认渠道自动补回），渠道列表与模型路由立即移除，「添加渠道」中可一键重新添加。手动编辑配置时不要把已有默认渠道简单写成 `{"enabled": false}` 表示停用，这种写法会被识别为删除；仅停用请保留原有 `type` 等字段。
+桌面版中所有渠道（包括内置预设与 WorkBuddy）都可删除：删除后渠道列表、模型路由与相关运行态立即移除，内置预设可在「添加渠道」一键重新添加；默认渠道删除后配置中保留 `{"enabled": false}` 占位（避免重启时被默认渠道自动补回），WorkBuddy 渠道的每日签到状态也会一并清除。手动编辑配置时不要把已有默认渠道简单写成 `{"enabled": false}` 表示停用，这种写法会被识别为删除；仅停用请保留原有 `type` 等字段。
 
 原有 `config.example.json` 中手写的 `openai` catalog / reasoningLevels / `openrouter` catalog 已全部收拢进预设；升级后无需修改已有配置。
 
