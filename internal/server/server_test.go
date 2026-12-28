@@ -858,7 +858,7 @@ func TestPricedModelExposedAndRoutable(t *testing.T) {
 	cfg.Providers["deepseek"] = ds
 	reg := registry.New(nil)
 	runtimes := map[string]*providers.Runtime{}
-	rt, err := providers.NewRuntime(cfg, "deepseek", ds, reg)
+	rt, err := providers.NewRuntime("deepseek", ds, reg)
 	if err != nil {
 		t.Fatal(err)
 	}

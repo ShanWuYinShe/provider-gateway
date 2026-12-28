@@ -85,13 +85,25 @@ func New(aliases map[string]string) *Registry {
 	r := &Registry{
 		byPublic:       map[string]*Model{},
 		byBare:         map[string][]*Model{},
-		aliases:        aliases,
+		aliases:        copyAliases(aliases),
 		displayAliases: map[string]string{},
 	}
-	if r.aliases == nil {
-		r.aliases = map[string]string{}
-	}
 	return r
+}
+
+func copyAliases(aliases map[string]string) map[string]string {
+	out := make(map[string]string, len(aliases))
+	for name, target := range aliases {
+		out[name] = target
+	}
+	return out
+}
+
+// SetAliases 替换请求路由别名。配置热更新后由桌面端调用，避免共享调用方的 map。
+func (r *Registry) SetAliases(aliases map[string]string) {
+	r.mu.Lock()
+	r.aliases = copyAliases(aliases)
+	r.mu.Unlock()
 }
 
 // SetDisplayAliases 设置按 provider/model 索引的展示别名。

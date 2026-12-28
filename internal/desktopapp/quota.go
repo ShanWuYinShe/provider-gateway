@@ -221,7 +221,7 @@ func (a *App) AddBuiltinProvider(name string) error {
 	if oldRT != nil {
 		oldRT.Stop()
 	}
-	rt, err := providers.NewRuntime(a.cfg, name, pc, a.reg)
+	rt, err := providers.NewRuntime(name, pc, a.reg)
 	if err != nil {
 		a.cfg.Providers[name] = oldPC
 		if !exists {
@@ -235,8 +235,8 @@ func (a *App) AddBuiltinProvider(name string) error {
 	}
 	a.reg.ReplaceProvider(name, nil)
 	a.runtimes[name] = rt
-	rt.SetCatalogChangeHook(a.onCodexCatalogChangeLocked)
 	delete(a.catalogErrs, name)
+	a.installCatalogRefreshHookLocked(name, rt)
 	delete(a.quotas, name)
 	a.syncCodexCatalogLocked()
 	a.refreshQuotasLocked()

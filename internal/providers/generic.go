@@ -26,12 +26,15 @@ type genericProvider struct {
 	providerType    string
 	protocols       []registry.Format // type=custom 时：按 openai/anthropic/responses 顺序的受支持协议
 	catalogMu       sync.RWMutex
+	staticCatalog   []registry.Model
+	replacePreset   bool
 	catalog         []registry.Model
+	catalogFetched  bool
 	reg             *registry.Registry
 	enabledFn       func() bool
 	modelsFn        func() []string
 	keyFn           func() string
-	onCatalogChange func()
+	onCatalogChange func() error
 	stopCh          chan struct{}
 	applyMu         sync.Mutex
 	stopped         bool
@@ -49,6 +52,7 @@ func newGenericProvider(name string, pc config.ProviderConfig, providerType stri
 	if preset, isPreset := config.PresetForConfig(name, pc); isPreset && preset.Type == "custom" {
 		if catalogEntries == nil {
 			catalogEntries = config.PresetCatalog(preset)
+			p.replacePreset = len(catalogEntries) > 0
 		}
 		if len(catalogEntries) > 0 && strings.TrimSpace(preset.ModelsURL) == "" && strings.TrimSpace(pc.ModelsURL) == "" {
 			p.modelsURL = "-"
@@ -57,7 +61,37 @@ func newGenericProvider(name string, pc config.ProviderConfig, providerType stri
 	for _, e := range catalogEntries {
 		p.catalog = append(p.catalog, p.catalogModel(e))
 	}
+	p.staticCatalog = append([]registry.Model(nil), p.catalog...)
 	return p
+}
+
+// fetchedCatalog 用本次成功取得的列表决定最终目录。用户显式配置的静态条目
+// 会继续保留；仅来自内置预设的初始条目在成功刷新后由上游列表替换，只为仍存在
+// 的同 id 模型提供优先元数据。
+func (p *genericProvider) fetchedCatalog(discovered []registry.Model) []registry.Model {
+	staticByID := make(map[string]registry.Model, len(p.staticCatalog))
+	for _, m := range p.staticCatalog {
+		staticByID[m.ID] = m
+	}
+	merged := make([]registry.Model, 0, len(p.staticCatalog)+len(discovered))
+	seen := make(map[string]bool, len(p.staticCatalog)+len(discovered))
+	if !p.replacePreset {
+		for _, m := range p.staticCatalog {
+			merged = append(merged, m)
+			seen[m.ID] = true
+		}
+	}
+	for _, m := range discovered {
+		if static, ok := staticByID[m.ID]; ok {
+			m = static
+		}
+		if seen[m.ID] {
+			continue
+		}
+		seen[m.ID] = true
+		merged = append(merged, m)
+	}
+	return merged
 }
 
 func customProtocolFormats(names []string) []registry.Format {
@@ -171,11 +205,6 @@ func (p *genericProvider) discoveryURL() string {
 	return p.baseURL + "/models"
 }
 
-// hasPresetCatalog 判断是否为内置预设自带精确静态目录的 provider。
-func (p *genericProvider) hasPresetCatalog() bool {
-	return p.modelsURL == "-"
-}
-
 func (p *genericProvider) startRefresh(reg *registry.Registry) {
 	p.reg = reg
 	if p.discoveryURL() == "" {
@@ -232,38 +261,24 @@ func (p *genericProvider) refreshOnce(force bool) (int, error) {
 		return 0, err
 	}
 	p.applyMu.Lock()
-	defer p.applyMu.Unlock()
 	if p.stopped {
+		p.applyMu.Unlock()
 		return 0, nil
 	}
-	merged := p.models()
-	seen := map[string]bool{}
-	for _, m := range merged {
-		seen[m.ID] = true
-	}
-	for _, m := range discovered {
-		if p.hasPresetCatalog() {
-			continue
-		}
-		if !seen[m.ID] {
-			merged = append(merged, m)
-			seen[m.ID] = true
-		}
-	}
+	merged := p.fetchedCatalog(discovered)
 	p.catalogMu.Lock()
 	p.catalog = merged
+	p.catalogFetched = true
+	hook := p.onCatalogChange
 	p.catalogMu.Unlock()
-	changed := false
 	if p.reg != nil && p.liveEnabled() {
-		changed = p.reg.ReplaceProvider(p.name, FilterModels(merged, p.liveModels()))
+		p.reg.ReplaceProvider(p.name, FilterModels(merged, p.liveModels()))
 	}
+	p.applyMu.Unlock()
 	log.Printf("generic %s: catalog discovered, %d models", p.name, len(merged))
-	if changed {
-		p.catalogMu.RLock()
-		hook := p.onCatalogChange
-		p.catalogMu.RUnlock()
-		if hook != nil {
-			hook()
+	if hook != nil {
+		if err := hook(); err != nil {
+			return len(merged), err
 		}
 	}
 	return len(merged), nil
@@ -275,7 +290,13 @@ func (p *genericProvider) setModelsForTest(models []registry.Model) {
 	p.catalog = models
 }
 
-func (p *genericProvider) setCatalogChangeHook(fn func()) {
+func (p *genericProvider) catalogWasFetched() bool {
+	p.catalogMu.RLock()
+	defer p.catalogMu.RUnlock()
+	return p.catalogFetched
+}
+
+func (p *genericProvider) setCatalogChangeHook(fn func() error) {
 	p.catalogMu.Lock()
 	p.onCatalogChange = fn
 	p.catalogMu.Unlock()

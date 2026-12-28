@@ -124,7 +124,7 @@ curl -H 'Authorization: Bearer <网关key>' 'http://127.0.0.1:11435/v1/quota?pro
 
 WorkBuddy 等按模型不同费率的渠道会从上游目录读取 `billing.credits` 倍率，并把费率附在对外展示的模型名后，例如 `workbuddy/glm-5.3 (x0.69)`、`workbuddy-ai/hy4.1-flash (免费)`（未知费率不追加后缀）。`/v1/models`（OpenAI 与 Anthropic 形）的 `display_name` 与 Codex 模型目录的 `display_name` 会显示带后缀的名字；桌面版模型行把费率作为独立标签展示，「复制 ID」按钮复制可路由的 `provider/model`；Codex 目录的 `slug` 与 `/v1/models` 的 `id` 保持原始 `provider/model`，请求路由与 `providers.<name>.models` 激活列表仍使用裸 ID。
 
-桌面版模型行的「别名」按钮可单独修改展示名称（清空即恢复默认，未启用模型也可编辑）；配置保存在 `modelDisplayNames`（按 `provider/model` 索引）。别名只替换展示名的基础部分，费率后缀仍自动附加，模型 ID、路由与激活列表不变；`/v1/models` 的 `name` 与 `display_name`、Codex 目录的 `display_name`、DSH 导出的 `name`、桌面版模型行（模型 ID 下方）与调用监控的最近请求模型列都会显示别名，`/v1/models` 的 `id`、Harness 导出文件的 `slug` / `id` 仍保持原始 `provider/model`。
+桌面版模型行的「别名」按钮可单独修改展示名称（清空即恢复默认，未启用模型也可编辑）；配置保存在 `modelDisplayNames`（按 `provider/model` 索引）。别名只替换展示名的基础部分，费率后缀仍自动附加，模型 ID、路由与激活列表不变；`/v1/models` 的 `name` 与 `display_name`、Codex 目录的 `display_name`、DSH 导出的 `name`、桌面版模型行（模型 ID 下方）与调用监控的最近请求模型列都会显示别名，`/v1/models` 的 `id`、Harness 导出文件的 `slug` / `id` 仍保持原始 `provider/model`。删除渠道时展示别名和请求路由别名都会保留；重新添加同名渠道后直接恢复，只有成功刷新模型目录且对应模型已不存在时，才删除该模型的别名映射。
 
 ## 快速开始
 
@@ -177,7 +177,7 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 
 新增预设都同时内置了对应的 `/models` 地址；保存 API Key（本机 Ollama / LM Studio 除外）并启用渠道后即可刷新模型目录。未内置额度接口的服务商不会伪造额度数据，仍可通过自定义额度 URL 与 `quotaFormat` 补充。
 
-桌面版中所有渠道都可删除：渠道是否存在只看配置文件中是否声明，出厂自带渠道、内置预设与手动添加的渠道没有区别；内置预设只是添加时自动填好协议、目录与额度配置的模板。删除会直接从配置中移除该渠道，并同步移除模型路由与相关运行态；内置预设删除后可在「添加渠道」重新添加，自定义端点可再次手动填写，WorkBuddy 渠道的每日签到状态也会一并清除。配置中的 `{"enabled": false}` 表示渠道存在但停用，不等于删除。
+桌面版中所有渠道都可删除：渠道是否存在只看配置文件中是否声明，出厂自带渠道、内置预设与手动添加的渠道没有区别；内置预设只是添加时自动填好协议、目录与额度配置的模板。删除会直接从配置中移除该渠道，并同步移除模型路由与相关运行态，但保留 `aliases` 与 `modelDisplayNames` 映射；内置预设删除后可在「添加渠道」重新添加，自定义端点可再次手动填写，WorkBuddy 渠道的每日签到状态也会一并清除。配置中的 `{"enabled": false}` 表示渠道存在但停用，不等于删除。
 
 原有 `config.example.json` 中手写的 `openai` catalog / reasoningLevels / `openrouter` catalog 已全部收拢进预设；升级后无需修改已有配置。
 
@@ -193,8 +193,8 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 | `providers.<name>.apiKeyEnv` | 上游密钥的环境变量名（`apiKey` 字段可直接填值或 `${ENV}` 展开） |
 | `providers.<name>.enabled` | 是否启用该渠道（不启用则其模型不可见、也不会去读凭据） |
 | `providers.<name>.dailyCheckin` | 仅 `type=workbuddy`：每日自动签到配置。`enabled` 缺省 `true`；`at` 为北京时间 `HH:MM`（UTC+8），缺省 `09:00`。示例：`{"enabled":true,"at":"09:00"}`；设为 `{"enabled":false}` 可关闭 |
-| `providers.<name>.models` | 仅激活列表内的模型 id（裸 id）；缺省/`null`=全部激活，`[]`=全部停用。桌面版里逐个勾选即写这个字段 |
-| `providers.<name>.catalog` | `openai-compatible` / `custom`：静态模型目录条目（`id` 必填，`format`/`baseUrl`/`contextWindow`/`maxTokens`/`input`/`reasoning`/`reasoningLevels` 可选，缺省为 OpenAI 格式、渠道基址、纯文本）。`reasoningLevels` 可写 `minimal` / `low` / `medium` / `high` / `xhigh` / `max` / `ultra` / `persistent`，非空时自动视为支持推理。条目元数据优先于自动发现；`openai-compatible` 启动自动拉 `{baseUrl}/models` 补齐发现目录，之后每 30 分钟刷新，失败保留现有目录。桌面版对该类渠道显示「刷新模型列表」按钮 |
+| `providers.<name>.models` | 仅保存用户激活列表内的模型 id（裸 id）；缺省/`null`=全部激活（不落完整目录），`[]`=全部停用。桌面版里逐个勾选即维护这个字段；全部模型都激活时统一写回缺省值。只有成功刷新模型目录后，才从中删除已不存在的模型 id |
+| `providers.<name>.catalog` | `openai-compatible` / `custom`：用户显式配置的静态模型目录条目（`id` 必填，`format`/`baseUrl`/`contextWindow`/`maxTokens`/`input`/`reasoning`/`reasoningLevels` 可选，缺省为 OpenAI 格式、渠道基址、纯文本）。`reasoningLevels` 可写 `minimal` / `low` / `medium` / `high` / `xhigh` / `max` / `ultra` / `persistent`，非空时自动视为支持推理。命中 id 的静态元数据优先于自动发现；显式目录会补充留存，内置预设目录只是内存初值，不随配置落盘，旧版本误写入且与内置预设完全一致的副本会在加载时移除。`openai-compatible` 启动自动拉 `{baseUrl}/models`，之后每 30 分钟刷新，失败保留现有目录；成功后上游列表会替换内置预设初值，并按当前目录清理失效的激活项和别名。桌面版对该类渠道显示「刷新模型列表」按钮 |
 | `providers.<name>.protocols` | 仅 `custom`：受支持协议，取值 `openai` / `anthropic` / `responses`（至少一个）；发现与静态目录的模型都继承该协议集。顺序无关，主协议固定按 OpenAI → Anthropic → Responses 优先 |
 | `providers.<name>.protocolUrls` | 仅 `custom`：按协议覆盖 base URL，例如 `{"anthropic":"https://api.example.com/anthropic"}`；未设的协议用 `baseUrl`。值是 base，不是完整端点（网关会拼固定路径） |
 | `providers.<name>.modelsUrl` | 仅 `custom`：模型列表 GET URL；缺省 `{baseUrl}/models`。响应解析 `{data:[{id,...}]}`（OpenAI / Anthropic 模型列表同形） |
@@ -202,8 +202,8 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 | `providers.<name>.quotaFormat` | 仅 `custom` 且需 `quotaUrl`：额度响应解析格式（JSON 对象，路径映射见「自定义额度 JSON 解析」）。`total` / `used` / `remaining` / `unlimited` / `windows` / `values` 至少配一项；配了才生成 `details.quota` 与 `summary` |
 | `providers.workbuddy*.authFile` | 显式指定 WorkBuddy 桌面凭据文件。默认优先探测 WorkBuddy 5.13.1+ 的新数据目录 `~/.workbuddy/auth/`（国际版 `~/.workbuddy-ai/auth/`）下的对应文件，未找到时回退旧路径（macOS `~/Library/Application Support/CodeBuddyExtension/Data/Public/auth/`，Windows `%LOCALAPPDATA%\\CodeBuddyExtension\\Data\\Public\\auth\\`，Linux `~/.config/CodeBuddyExtension/Data/Public/auth/`）；环境变量 `WORKBUDDY_AUTH_FILE` / `WORKBUDDY_AI_AUTH_FILE` 亦可 |
 | `providers.workbuddy*.electronBin` | Electron 解密助手路径。默认自动定位桌面 App：macOS 为 App 包内 `Contents/MacOS/Electron`；Windows 会跳过根目录启动器 `WorkBuddy.exe`，在 `versions\\<version>\\` 下寻找带 `version` 与 `resources\\app.asar` 的 `WorkBuddy-app.exe`（取最高版本）并兼容旧版根目录布局；环境变量 `WORKBUDDY_ELECTRON_BIN` / `WORKBUDDY_AI_ELECTRON_BIN` 亦可显式指定 |
-| `aliases` | 请求路由别名映射（指向 `provider/model` 或裸 id） |
-| `modelDisplayNames` | 仅覆盖展示名称的映射，如 `{"workbuddy/glm-5.3": "我的主力"}`；费率后缀自动附加，不影响模型 ID 与路由 |
+| `aliases` | 请求路由别名映射（指向 `provider/model` 或裸 id）。删除渠道时保留；成功刷新该渠道目录后，指向该渠道且目标模型已不存在的完整 `provider/model` 映射会被删除 |
+| `modelDisplayNames` | 仅覆盖展示名称的映射，如 `{"workbuddy/glm-5.3": "我的主力"}`；费率后缀自动附加，不影响模型 ID 与路由。删除渠道时保留，目录刷新确认模型不存在后删除对应项 |
 | `desktop.harnessAutoSync` | 桌面 App 设置：按 harness id（如 `codex`、`dsh`）控制模型目录变化时是否自动同步导出文件；缺省为全部关闭 |
 
 网关会在 `~/.provider-gateway/`（可用 `PROVIDER_GATEWAY_HOME` 改）维护 WorkBuddy 的刷新后凭据副本、模型目录缓存与每日签到状态 `checkin-state.json`（均 0600）；桌面端凭据文件只读、永不写回。

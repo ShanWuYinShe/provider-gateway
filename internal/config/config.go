@@ -25,8 +25,8 @@ type ProviderConfig struct {
 	AuthFile     string              `json:"authFile,omitempty"`     // workbuddy: 显式指定桌面凭据文件
 	ElectronBin  string              `json:"electronBin,omitempty"`  // workbuddy: Electron 解密助手路径
 	DailyCheckin *DailyCheckinConfig `json:"dailyCheckin,omitempty"` // 仅 workbuddy：每日自动签到
-	Models       []string            `json:"models"`                 // 不加 omitempty：空列表须落盘表示「全部不激活」，null 表示全部激活      // 非空=仅激活列表内的模型 id（裸 id）；空=全部激活
-	Catalog      []ModelCatalogEntry `json:"catalog,omitempty"`      // 静态模型目录（条目元数据优先于自动发现结果）
+	Models       []string            `json:"models"`                 // nil=全部激活；非 nil（含空列表）=仅激活列表内模型。不加 omitempty：[] 须落盘表示全部停用
+	Catalog      []ModelCatalogEntry `json:"catalog,omitempty"`      // 用户显式指定的静态模型目录（条目元数据优先于自动发现结果）
 
 	// 以下为 type=custom 的自定义 API 端点参数（openai-compatible 不支持）：
 	Protocols    []string          `json:"protocols,omitempty"`    // 支持的协议：openai / anthropic / responses
@@ -152,6 +152,18 @@ type Config struct {
 	ModelDisplayNames map[string]string `json:"modelDisplayNames,omitempty"`
 	// Desktop 是桌面 App 的本地设置（与 provider 配置共用同一份文件）。
 	Desktop DesktopConfig `json:"desktop,omitempty"`
+
+	persistencePending bool
+}
+
+// PersistencePending 表示加载时完成了需要在下次成功写入时落盘的清理。
+func (c *Config) PersistencePending() bool { return c != nil && c.persistencePending }
+
+// MarkPersisted 在配置文件成功写入后调用。
+func (c *Config) MarkPersisted() {
+	if c != nil {
+		c.persistencePending = false
+	}
 }
 
 // DesktopConfig 保存桌面端 UI 偏好；HarnessAutoSync 按 harness id 控制
@@ -465,6 +477,11 @@ func Load(path string) (*Config, error) {
 	for name, pc := range cfg.Providers {
 		if _, ok := BuiltinPresets[name]; ok {
 			cfg.Providers[name] = ApplyPreset(name, pc)
+			cleaned := false
+			cfg.Providers[name], cleaned = dropDerivedPresetCatalog(name, cfg.Providers[name])
+			if cleaned {
+				cfg.persistencePending = true
+			}
 		}
 	}
 	if err := cfg.Validate(); err != nil {

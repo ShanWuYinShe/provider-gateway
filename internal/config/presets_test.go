@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -30,11 +31,12 @@ func TestBuiltinPresetsAppliedOnLoad(t *testing.T) {
 	if oa.Type != "custom" || oa.QuotaURL != "https://api.openai.com/v1/dashboard/billing/subscription" || oa.QuotaFormat == nil || oa.QuotaFormat.Total != "hard_limit_usd" {
 		t.Fatalf("openai preset missing built-in quota: %+v", oa)
 	}
-	if len(oa.Protocols) != 1 || oa.Protocols[0] != "responses" || len(oa.Catalog) != 1 || oa.Catalog[0].ID != "gpt-6.3-astra" {
-		t.Fatalf("openai preset missing catalog/protocols: %+v", oa)
+	if len(oa.Protocols) != 1 || oa.Protocols[0] != "responses" {
+		t.Fatalf("openai preset missing protocols: %+v", oa)
 	}
-	if len(oa.Catalog[0].ReasoningLevels) == 0 || oa.Catalog[0].ReasoningLevels[len(oa.Catalog[0].ReasoningLevels)-1] != "persistent" {
-		t.Fatalf("openai reasoning levels not built in: %+v", oa.Catalog[0])
+	// 完整预设目录只用于运行时，不再注入待持久化的 ProviderConfig。
+	if oa.Catalog != nil {
+		t.Fatalf("preset catalog must stay in memory: %+v", oa.Catalog)
 	}
 	or := cfg.Providers["openrouter"]
 	if or.QuotaURL == "" || or.QuotaURL != BuiltinPresets["openrouter"].QuotaURL {
@@ -43,6 +45,55 @@ func TestBuiltinPresetsAppliedOnLoad(t *testing.T) {
 	an := cfg.Providers["anthropic"]
 	if !an.IsEnabled() || len(an.Protocols) != 1 || an.Protocols[0] != "anthropic" || an.QuotaFormat == nil || an.QuotaFormat.Used != "data.usage" {
 		t.Fatalf("anthropic preset incomplete: %+v", an)
+	}
+}
+
+func TestLoadDropsLegacyDerivedPresetCatalog(t *testing.T) {
+	pc, err := PresetProviderConfig("openai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyCatalog := PresetCatalog(BuiltinPresets["openai"])
+	pc.Catalog = append([]ModelCatalogEntry(nil), legacyCatalog...)
+	doc := map[string]any{
+		"listen":    "127.0.0.1:11435",
+		"providers": map[string]any{"openai": pc},
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Providers["openai"].Catalog != nil {
+		t.Fatalf("legacy copied preset catalog was kept: %+v", cfg.Providers["openai"].Catalog)
+	}
+	if !cfg.PersistencePending() {
+		t.Fatal("legacy catalog cleanup must be persisted on the next save")
+	}
+	cfg.MarkPersisted()
+	if cfg.PersistencePending() {
+		t.Fatal("cleanup must clear after a successful save")
+	}
+
+	pc.Catalog = []ModelCatalogEntry{{ID: "custom-model"}}
+	doc["providers"] = map[string]any{"openai": pc}
+	data, _ = json.Marshal(doc)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(cfg.Providers["openai"].Catalog, pc.Catalog) {
+		t.Fatalf("user catalog was dropped: %+v", cfg.Providers["openai"].Catalog)
 	}
 }
 

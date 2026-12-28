@@ -82,7 +82,7 @@ func (a *App) AddCustomEndpoint(name string, in CustomEndpointInput) error {
 		}
 		return err
 	}
-	rt, err := providers.NewRuntime(a.cfg, name, pc, a.reg)
+	rt, err := providers.NewRuntime(name, pc, a.reg)
 	if err != nil {
 		delete(a.cfg.Providers, name)
 		if saveErr := a.saveLocked(); saveErr != nil {
@@ -94,6 +94,7 @@ func (a *App) AddCustomEndpoint(name string, in CustomEndpointInput) error {
 		return err
 	}
 	a.runtimes[name] = rt
+	a.installCatalogRefreshHookLocked(name, rt)
 	a.syncCodexCatalogLocked()
 	if wasRunning {
 		if err := a.startGatewayLocked(); err != nil {
@@ -142,11 +143,11 @@ func (a *App) UpdateCustomEndpoint(name string, in CustomEndpointInput) error {
 		oldRT.Stop()
 	}
 	a.reg.ReplaceProvider(name, nil)
-	newRT, err := providers.NewRuntime(a.cfg, name, newPC, a.reg)
+	newRT, err := providers.NewRuntime(name, newPC, a.reg)
 	if err != nil {
 		a.cfg.Providers[name] = oldPC
 		_ = a.saveLocked()
-		if restored, restoreErr := providers.NewRuntime(a.cfg, name, oldPC, a.reg); restoreErr == nil {
+		if restored, restoreErr := providers.NewRuntime(name, oldPC, a.reg); restoreErr == nil {
 			a.runtimes[name] = restored
 		}
 		if wasRunning {
@@ -156,6 +157,7 @@ func (a *App) UpdateCustomEndpoint(name string, in CustomEndpointInput) error {
 	}
 	a.runtimes[name] = newRT
 	delete(a.catalogErrs, name)
+	a.installCatalogRefreshHookLocked(name, newRT)
 	a.syncCodexCatalogLocked()
 	if wasRunning {
 		if err := a.startGatewayLocked(); err != nil {
