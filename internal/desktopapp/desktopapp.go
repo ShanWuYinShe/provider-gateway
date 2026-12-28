@@ -203,7 +203,6 @@ type PresetView struct {
 	Description string `json:"description"`
 	APIKeyEnv   string `json:"apiKeyEnv,omitempty"`
 	BaseURL     string `json:"baseUrl,omitempty"`
-	IsDefault   bool   `json:"isDefault"`
 	QuotaKind   string `json:"quotaKind,omitempty"`
 	Added       bool   `json:"added"`
 	Enabled     bool   `json:"enabled"`
@@ -320,7 +319,6 @@ func (a *App) GetState() State {
 	for _, presetName := range config.BuiltinPresetNames() {
 		preset := config.BuiltinPresets[presetName]
 		pc, added := a.cfg.Providers[presetName]
-		_, isDefault := config.Default().Providers[presetName]
 		// 删除渠道后保留 {"enabled": false} 占位，视为未添加，可在「添加渠道」重新添加。
 		if pc.IsZeroExceptEnabled() && !pc.IsEnabled() {
 			added = false
@@ -328,8 +326,7 @@ func (a *App) GetState() State {
 		st.Presets = append(st.Presets, PresetView{
 			Name: preset.Name, Type: preset.Type, Label: preset.Label, Description: preset.Description,
 			APIKeyEnv: preset.APIKeyEnv, BaseURL: preset.BaseURL, QuotaKind: preset.QuotaKind,
-			IsDefault: isDefault,
-			Added:     added, Enabled: added && pc.IsEnabled(),
+			Added: added, Enabled: added && pc.IsEnabled(),
 		})
 	}
 	return st
