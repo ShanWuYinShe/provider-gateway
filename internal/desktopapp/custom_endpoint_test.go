@@ -213,13 +213,23 @@ func TestDeleteAddedBuiltinPreset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := reloaded.Providers["ollama"]; ok {
-		t.Fatal("deleted ollama still persisted")
+	if pc, ok := reloaded.Providers["ollama"]; !ok || pc.IsEnabled() || !pc.IsZeroExceptEnabled() {
+		t.Fatalf("deleted ollama placeholder lost: %+v", pc)
 	}
 	for _, p := range app.GetState().Presets {
 		if p.Name == "ollama" && p.Added {
 			t.Fatal("deleted ollama still listed as added preset")
 		}
+	}
+	if err := app.AddBuiltinProvider("ollama"); err != nil {
+		t.Fatalf("re-add ollama: %v", err)
+	}
+	if p, ok := hasProvider("ollama"); !ok || !p.IsBuiltin {
+		t.Fatalf("re-added ollama = %+v", p)
+	}
+	reloaded, err = config.Load(cfgPath)
+	if err != nil || reloaded.Providers["ollama"].BaseURL == "" {
+		t.Fatalf("re-added ollama not persisted: %+v, err=%v", reloaded, err)
 	}
 }
 

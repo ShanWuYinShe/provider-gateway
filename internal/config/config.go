@@ -142,9 +142,9 @@ type QuotaWindowFormat struct {
 
 func (p ProviderConfig) IsEnabled() bool { return p.Enabled == nil || *p.Enabled }
 
-// IsZeroExceptEnabled 判断配置体是否只有 enabled 字段（桌面端删除默认渠道时落盘 {"enabled": false}）。
+// IsZeroExceptEnabled 判断配置体是否只有 enabled 和可选 type 字段（桌面端删除预设时落盘 {"enabled": false} 或 {"enabled": false, "type": "workbuddy"}）。
 func (p ProviderConfig) IsZeroExceptEnabled() bool {
-	return p.Type == "" && len(p.Models) == 0 && p.APIKeyEnv == "" && p.APIKey == "" &&
+	return len(p.Models) == 0 && p.APIKeyEnv == "" && p.APIKey == "" &&
 		p.BaseURL == "" && p.AuthFile == "" && p.ElectronBin == "" && p.DailyCheckin == nil &&
 		p.Catalog == nil && p.Protocols == nil && p.ProtocolURLs == nil && p.ModelsURL == "" &&
 		p.QuotaURL == "" && p.QuotaFormat == nil
@@ -435,12 +435,13 @@ func Load(path string) (*Config, error) {
 			}
 			for name, pc := range overlay.Providers {
 				merged := cfg.Providers[name] // 不存在时为零值
-				// 显式删除默认渠道（仅 enabled:false）：保留一条停用占位，使 Load 不再注入默认渠道，
-				// 在「添加渠道」中显示为未添加，用户可随时一键恢复。
-				_, isDefault := cfg.Providers[name]
-				deletedDefault := isDefault && pc.Enabled != nil && !*pc.Enabled && pc.IsZeroExceptEnabled()
+				// 显式删除预设渠道（仅 enabled:false，最多带 type）：保留停用占位，
+				// 使 Load 不再注入预设字段，在「添加渠道」中显示为未添加，用户可随时一键恢复。
+				_, isPreset := BuiltinPresets[name]
+				deletedDefault := isPreset && pc.Enabled != nil && !*pc.Enabled && pc.IsZeroExceptEnabled()
 				if deletedDefault {
-					cfg.Providers[name] = ProviderConfig{Enabled: pc.Enabled}
+					presetType := BuiltinPresets[name].Type
+					cfg.Providers[name] = ProviderConfig{Type: presetType, Enabled: pc.Enabled}
 					continue
 				}
 				if preset, ok := BuiltinPresets[name]; ok && merged.Type == "" && pc.Type == "" {
