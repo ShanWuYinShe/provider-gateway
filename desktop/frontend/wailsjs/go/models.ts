@@ -125,11 +125,11 @@ export namespace desktopapp {
 	    error?: string;
 	    checkedAt?: string;
 	    nextRetryAt?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new DailyCheckinView(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.enabled = source["enabled"];
