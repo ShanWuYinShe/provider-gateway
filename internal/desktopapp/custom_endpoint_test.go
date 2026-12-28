@@ -1,14 +1,19 @@
 package desktopapp
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"providergateway/internal/checkin"
 	"providergateway/internal/config"
+	"providergateway/internal/registry"
 )
 
 func customMockServer(t *testing.T) *httptest.Server {
@@ -214,6 +219,82 @@ func TestDeleteAddedBuiltinPreset(t *testing.T) {
 	for _, p := range app.GetState().Presets {
 		if p.Name == "ollama" && p.Added {
 			t.Fatal("deleted ollama still listed as added preset")
+		}
+	}
+}
+
+func TestDeleteWorkBuddyProviderAndRestore(t *testing.T) {
+	app, cfgPath := setupApp(t)
+	checkinPath := filepath.Join(t.TempDir(), "checkin-state.json")
+	if err := os.WriteFile(checkinPath, []byte(`{"version":1,"providers":{"workbuddy":{"day":"2026-12-28","status":"claimed","credit":100}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	app.checkinSvc = checkin.New(app.checkinTargets, checkinPath)
+	hasProvider := func(name string) (ProviderView, bool) {
+		for _, p := range app.GetState().Providers {
+			if p.Name == name {
+				return p, true
+			}
+		}
+		return ProviderView{}, false
+	}
+	if p, ok := hasProvider("workbuddy"); !ok || !p.IsWorkBuddy {
+		t.Fatalf("workbuddy should be present: %+v", p)
+	}
+	if err := app.DeleteCustomEndpoint("workbuddy"); err != nil {
+		t.Fatalf("delete workbuddy: %v", err)
+	}
+	if p, ok := hasProvider("workbuddy"); ok {
+		t.Fatalf("deleted workbuddy still in state: %+v", p)
+	}
+	if p := findProvider(t, app.GetState(), "workbuddy-ai"); !p.IsWorkBuddy {
+		t.Fatalf("other workbuddy channel disturbed: %+v", p)
+	}
+	loaded, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pc, ok := loaded.Providers["workbuddy"]; !ok || pc.IsEnabled() || !pc.IsZeroExceptEnabled() {
+		t.Fatalf("deleted workbuddy resurrected on reload: %+v", pc)
+	}
+	if _, ok := app.checkinSvc.Lookup("workbuddy"); ok {
+		t.Fatal("checkin state for deleted workbuddy not cleared")
+	}
+	raw, err := os.ReadFile(checkinPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Providers map[string]any `json:"providers"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := doc.Providers["workbuddy"]; ok {
+		t.Fatal("deleted workbuddy checkin state still persisted")
+	}
+	if err := app.AddBuiltinProvider("workbuddy"); err != nil {
+		t.Fatalf("restore workbuddy: %v", err)
+	}
+	if p, ok := hasProvider("workbuddy"); !ok || !p.IsWorkBuddy || !p.Enabled {
+		t.Fatalf("restored workbuddy = %+v", p)
+	}
+	loaded, err = config.Load(cfgPath)
+	if err != nil || loaded.Providers["workbuddy"].Type != "workbuddy" || !loaded.Providers["workbuddy"].IsEnabled() {
+		t.Fatalf("restored workbuddy not persisted: %+v, err=%v", loaded, err)
+	}
+}
+
+func TestDeleteProviderStopsCheckinRunner(t *testing.T) {
+	app, _ := setupApp(t)
+	app.runtimes["workbuddy"].SetModelsForTest([]registry.Model{{ID: "glm-5.3"}})
+	app.checkinSvc = checkin.New(app.checkinTargets, filepath.Join(t.TempDir(), "checkin-state.json"))
+	if err := app.DeleteCustomEndpoint("workbuddy"); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range app.checkinTargets() {
+		if target.Provider == "workbuddy" {
+			t.Fatal("deleted workbuddy still registered as checkin target")
 		}
 	}
 }

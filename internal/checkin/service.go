@@ -264,6 +264,22 @@ func (s *Service) Lookup(provider string) (Record, bool) {
 	return rec, ok
 }
 
+// Delete 清除已删除渠道的签到状态并持久化，避免重新添加时继承旧进度。
+func (s *Service) Delete(provider string) error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	_, exists := s.records[provider]
+	if !exists {
+		s.mu.Unlock()
+		return nil
+	}
+	delete(s.records, provider)
+	s.mu.Unlock()
+	return s.persist()
+}
+
 func (s *Service) persist() error {
 	if s.statePath == "" {
 		return nil

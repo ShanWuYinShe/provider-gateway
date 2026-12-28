@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -248,5 +249,29 @@ func TestServiceRunOnceBypassesScheduleAndReturnsResult(t *testing.T) {
 	}
 	if _, err := s.RunOnce(context.Background(), "missing"); err == nil {
 		t.Fatal("RunOnce must reject unknown provider")
+	}
+}
+
+func TestServiceDeleteClearsRecordAndState(t *testing.T) {
+	now := testTime(2026, time.December, 25, 9, 0)
+	statePath := filepath.Join(t.TempDir(), "checkin-state.json")
+	s := quietService(func() []Target { return nil }, statePath, &now)
+	runs := 0
+	s.runTarget(context.Background(), claimedTarget("workbuddy", &runs), Day(now), Record{})
+	if _, ok := s.Lookup("workbuddy"); !ok {
+		t.Fatal("claimed record missing")
+	}
+	if err := s.Delete("workbuddy"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.Lookup("workbuddy"); ok {
+		t.Fatal("deleted record still in memory")
+	}
+	raw, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "workbuddy") {
+		t.Fatalf("deleted record still persisted: %s", raw)
 	}
 }

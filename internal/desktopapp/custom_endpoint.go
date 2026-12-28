@@ -165,16 +165,13 @@ func (a *App) UpdateCustomEndpoint(name string, in CustomEndpointInput) error {
 	return nil
 }
 
-// DeleteCustomEndpoint 删除自定义端点或已添加的内置预设渠道；内置预设仍可从「添加渠道」恢复。
+// DeleteCustomEndpoint 删除任意渠道；内置预设仍可从「添加渠道」恢复。
 func (a *App) DeleteCustomEndpoint(name string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	pc, ok := a.cfg.Providers[name]
 	if !ok {
 		return fmt.Errorf("unknown provider %q", name)
-	}
-	if pc.Type != "custom" && config.BuiltinPresets[name].Type != pc.Type {
-		return fmt.Errorf("provider %q is not a custom endpoint", name)
 	}
 	wasRunning := a.running
 	if wasRunning {
@@ -204,6 +201,12 @@ func (a *App) DeleteCustomEndpoint(name string) error {
 	a.reg.ReplaceProvider(name, nil)
 	delete(a.catalogErrs, name)
 	delete(a.quotas, name)
+	if a.checkinSvc != nil {
+		if err := a.checkinSvc.Delete(name); err != nil {
+			return err
+		}
+	}
+	a.checkinSvc.Wake()
 	a.syncCodexCatalogLocked()
 	if wasRunning {
 		if err := a.startGatewayLocked(); err != nil {
