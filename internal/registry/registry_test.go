@@ -32,6 +32,23 @@ func TestResolveAliasFullBareAmbiguous(t *testing.T) {
 	}
 }
 
+func TestAliasesAreCopiedAndReplaceable(t *testing.T) {
+	aliases := map[string]string{"flash": "deepseek/deepseek-flash"}
+	r := New(aliases)
+	r.Add(testModel("deepseek", "deepseek-flash"))
+	delete(aliases, "flash")
+	if _, err := r.Resolve("flash"); err != nil {
+		t.Fatalf("registry retained caller's mutable map: %v", err)
+	}
+	r.SetAliases(map[string]string{"main": "deepseek/deepseek-flash"})
+	if _, err := r.Resolve("flash"); err == nil {
+		t.Fatal("replaced alias still resolves")
+	}
+	if _, err := r.Resolve("main"); err != nil {
+		t.Fatalf("replacement alias missing: %v", err)
+	}
+}
+
 func TestReplaceProviderReportsChange(t *testing.T) {
 	r := New(nil)
 	r.Add(testModel("deepseek", "deepseek-flash"))

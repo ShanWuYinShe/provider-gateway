@@ -88,13 +88,17 @@ type workBuddyProvider struct {
 	refreshMu          sync.Mutex
 	lastRefresh        time.Time
 	lastRefreshFailure time.Time
+	lifecycleMu        sync.Mutex
+	stopCh             chan struct{}
+	stopped            bool
 	catalogMu          sync.RWMutex
 	catalog            []registry.Model
+	catalogFetched     bool
 	meta               map[string]wbModelMeta
 	reg                *registry.Registry
 	enabledFn          func() bool
 	modelsFn           func() []string
-	onCatalogChange    func()
+	onCatalogChange    func() error
 
 	// quotaBaseOverride 仅测试用：替换 billingBase，生产为空。
 	quotaBaseOverride string
@@ -299,21 +303,48 @@ func (p *workBuddyProvider) saveOwnCatalogCache(models []registry.Model) {
 // startCatalogRefresh 启动后台目录刷新：先拉一次，之后每 30 分钟一次（失败保留旧目录）。
 func (p *workBuddyProvider) startCatalogRefresh(reg *registry.Registry) {
 	p.reg = reg
+	stopCh := make(chan struct{})
+	p.lifecycleMu.Lock()
+	p.stopCh = stopCh
+	p.lifecycleMu.Unlock()
 	go func() {
 		if _, err := p.refreshCatalogOnce(false); err != nil {
 			log.Printf("workbuddy %s: %v", p.name, err)
 		}
 		ticker := time.NewTicker(30 * time.Minute)
 		defer ticker.Stop()
-		for range ticker.C {
-			if _, err := p.refreshCatalogOnce(false); err != nil {
-				log.Printf("workbuddy %s: %v", p.name, err)
+		for {
+			select {
+			case <-ticker.C:
+				if _, err := p.refreshCatalogOnce(false); err != nil {
+					log.Printf("workbuddy %s: %v", p.name, err)
+				}
+			case <-stopCh:
+				return
 			}
 		}
 	}()
 }
 
+func (p *workBuddyProvider) stopCatalogRefresh() {
+	p.lifecycleMu.Lock()
+	defer p.lifecycleMu.Unlock()
+	if p.stopped {
+		return
+	}
+	p.stopped = true
+	if p.stopCh != nil {
+		close(p.stopCh)
+	}
+}
+
 func (p *workBuddyProvider) refreshCatalogOnce(force bool) (int, error) {
+	p.lifecycleMu.Lock()
+	stopped := p.stopped
+	p.lifecycleMu.Unlock()
+	if stopped {
+		return 0, nil
+	}
 	if !force && !p.liveEnabled() {
 		return 0, nil
 	}
@@ -327,32 +358,42 @@ func (p *workBuddyProvider) refreshCatalogOnce(force bool) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("catalog refresh failed: %w (keeping %d models)", err, len(p.models()))
 	}
+	p.lifecycleMu.Lock()
+	if p.stopped {
+		p.lifecycleMu.Unlock()
+		return 0, nil
+	}
 	p.catalogMu.Lock()
 	p.catalog = models
 	p.meta = metas
+	p.catalogFetched = true
+	hook := p.onCatalogChange
 	p.catalogMu.Unlock()
-	changed := false
 	if p.reg != nil {
 		var live []registry.Model
 		if p.liveEnabled() {
 			live = FilterModels(models, p.liveModels())
 		}
-		changed = p.reg.ReplaceProvider(p.name, live)
+		p.reg.ReplaceProvider(p.name, live)
 	}
+	p.lifecycleMu.Unlock()
 	p.saveOwnCatalogCache(models)
 	log.Printf("workbuddy %s: catalog refreshed, %d models", p.name, len(models))
-	if changed {
-		p.catalogMu.RLock()
-		hook := p.onCatalogChange
-		p.catalogMu.RUnlock()
-		if hook != nil {
-			hook()
+	if hook != nil {
+		if err := hook(); err != nil {
+			return len(models), err
 		}
 	}
 	return len(models), nil
 }
 
-func (p *workBuddyProvider) setCatalogChangeHook(fn func()) {
+func (p *workBuddyProvider) catalogWasFetched() bool {
+	p.catalogMu.RLock()
+	defer p.catalogMu.RUnlock()
+	return p.catalogFetched
+}
+
+func (p *workBuddyProvider) setCatalogChangeHook(fn func() error) {
 	p.catalogMu.Lock()
 	p.onCatalogChange = fn
 	p.catalogMu.Unlock()

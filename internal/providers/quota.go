@@ -58,7 +58,7 @@ func quotaMissingKey(r QuotaResult, name string) QuotaResult {
 }
 
 func quotaResult(rt *Runtime) QuotaResult {
-	enabled := rt.Cfg.IsEnabled()
+	enabled := rt.currentConfig().IsEnabled()
 	if rt.enabledFn != nil {
 		enabled = rt.enabledFn()
 	}
@@ -92,13 +92,14 @@ func (rt *Runtime) QueryQuota(ctx context.Context) QuotaResult {
 	}
 	// 未配置上游密钥时直接给出「未设置密钥」，而不是请求上游拿到认证失败。
 	// 无鉴权的自定义端点没有 API Key 概念。
-	preset, isPreset := config.PresetForConfig(rt.Name, rt.Cfg)
+	cfg := rt.currentConfig()
+	preset, isPreset := config.PresetForConfig(rt.Name, cfg)
 	requiresKey := isPreset && preset.APIKeyEnv != "" || len(rt.KeyEnvs) > 0
 	if requiresKey && rt.APIKeyValue() == "" {
 		return quotaMissingKey(r, rt.Name)
 	}
-	quotaURL := strings.TrimSpace(rt.Cfg.QuotaURL)
-	quotaFormat := rt.Cfg.QuotaFormat
+	quotaURL := strings.TrimSpace(cfg.QuotaURL)
+	quotaFormat := cfg.QuotaFormat
 	if isPreset {
 		if quotaURL == "" {
 			quotaURL = preset.QuotaURL
@@ -118,9 +119,10 @@ func (rt *Runtime) QueryQuota(ctx context.Context) QuotaResult {
 		return r
 	}
 	clone := *rt
-	clone.Cfg = rt.Cfg
+	clone.Cfg = cfg
 	clone.Cfg.QuotaURL = quotaURL
 	clone.Cfg.QuotaFormat = quotaFormat
+	clone.cfgState = &runtimeConfig{pc: clone.Cfg}
 	return clone.queryCustomQuota(ctx, r)
 }
 
@@ -303,14 +305,15 @@ func quotaNum(v float64) string {
 // queryCustomQuota GET 用户配置的 quotaUrl，并按 quotaFormat 归一化展示。
 // 未配 quotaFormat 时只给 httpStatus/body/raw，不推断余额数值。
 func (rt *Runtime) queryCustomQuota(ctx context.Context, r QuotaResult) QuotaResult {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSpace(rt.Cfg.QuotaURL), nil)
+	cfg := rt.currentConfig()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSpace(cfg.QuotaURL), nil)
 	if err != nil {
 		return quotaFailed(r, fmt.Errorf("build quota request: %w", err))
 	}
 	req.Header.Set("Accept", "application/json")
 	if key := rt.APIKeyValue(); key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
-		for _, f := range customProtocolFormats(rt.Cfg.Protocols) {
+		for _, f := range customProtocolFormats(cfg.Protocols) {
 			if f == registry.FormatAnthropic {
 				req.Header.Set("x-api-key", key)
 				req.Header.Set("anthropic-version", "2023-06-01")
@@ -342,11 +345,11 @@ func (rt *Runtime) queryCustomQuota(ctx context.Context, r QuotaResult) QuotaRes
 	}
 	r.Status = QuotaStatusOK
 	r.Kind = "custom"
-	if preset, ok := config.PresetForConfig(rt.Name, rt.Cfg); ok && preset.QuotaKind != "" {
+	if preset, ok := config.PresetForConfig(rt.Name, cfg); ok && preset.QuotaKind != "" {
 		r.Kind = preset.QuotaKind
 	}
 	r.Details = details
-	if qf := rt.Cfg.QuotaFormat; qf != nil {
+	if qf := cfg.QuotaFormat; qf != nil {
 		if details.Body == nil {
 			r.Status = QuotaStatusError
 			r.Error = "quotaFormat: response is not valid JSON"

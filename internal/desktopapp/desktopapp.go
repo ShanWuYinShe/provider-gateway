@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -71,12 +72,22 @@ func New(cfgPath string) (*App, error) {
 		monitor: monitor.New(monitor.DefaultRecentLimit),
 	}
 	app.checkinSvc = newCheckinService(app)
+	app.mu.Lock()
+	for name, rt := range runtimes {
+		rt.SetCatalogChangeHook(app.catalogRefreshHook(name))
+	}
 	// 初始化时把持久化的展示别名注入注册表，保证导出与目录同步立即使用别名。
 	app.refreshAllDisplayAliasesLocked()
-	app.refreshQuotasLocked()
-	for _, rt := range runtimes {
-		rt.SetCatalogChangeHook(app.onCodexCatalogChangeLocked)
+	// 首次自动刷新可能早于回调安装完成；已成功的刷新需要补做一次清理。
+	for name, rt := range runtimes {
+		if rt.CatalogFetched() {
+			if err := app.onCatalogFetchedLocked(name); err != nil {
+				app.catalogErrs[name] = err.Error()
+			}
+		}
 	}
+	app.refreshQuotasLocked()
+	app.mu.Unlock()
 	return app, nil
 }
 
@@ -334,7 +345,11 @@ func (a *App) saveLocked() error {
 		return err
 	}
 	out := append(data, byte(10))
-	return replaceFile(a.cfgPath, out, 0600)
+	if err := replaceFile(a.cfgPath, out, 0600); err != nil {
+		return err
+	}
+	a.cfg.MarkPersisted()
+	return nil
 }
 
 func (a *App) syncProviderLocked(name string) {
@@ -342,7 +357,7 @@ func (a *App) syncProviderLocked(name string) {
 	if rt == nil {
 		return
 	}
-	rt.Cfg = a.cfg.Providers[name]
+	rt.SetConfig(a.cfg.Providers[name])
 	a.reg.ReplaceProvider(name, a.modelsWithDisplayAliases(rt.LiveModels()))
 	a.syncCodexCatalogLocked()
 }
@@ -357,13 +372,134 @@ func (a *App) modelsWithDisplayAliases(models []registry.Model) []registry.Model
 }
 
 func (a *App) refreshAllDisplayAliasesLocked() {
+	a.reg.SetAliases(a.cfg.Aliases)
 	a.reg.SetDisplayAliases(a.cfg.ModelDisplayNames)
 	for name, rt := range a.runtimes {
-		rt.Cfg = a.cfg.Providers[name]
+		rt.SetConfig(a.cfg.Providers[name])
 		a.reg.ReplaceProvider(name, a.modelsWithDisplayAliases(rt.LiveModels()))
 	}
 	a.syncCodexCatalogLocked()
 	a.maybeSyncHarnessesLocked()
+}
+
+func cloneStringMap(src map[string]string) map[string]string {
+	if src == nil {
+		return nil
+	}
+	out := make(map[string]string, len(src))
+	for key, value := range src {
+		out[key] = value
+	}
+	return out
+}
+
+func sameStringListPreserveNil(a, b []string) bool {
+	return (a == nil) == (b == nil) && slices.Equal(a, b)
+}
+
+// reconcileCatalogConfigLocked 仅在成功取得上游目录后调用。目录是模型有效性的
+// 唯一判据：清理已失效的激活项、展示别名和完整模型名路由别名，但保留仍然有效的项。
+func (a *App) reconcileCatalogConfigLocked(provider string) error {
+	rt := a.runtimes[provider]
+	if rt == nil {
+		return nil
+	}
+	models := rt.AllModels()
+	valid := make(map[string]bool, len(models))
+	for _, model := range models {
+		valid[model.ID] = true
+	}
+	pc := a.cfg.Providers[provider]
+	oldModels := pc.Models
+	oldDisplayNames := cloneStringMap(a.cfg.ModelDisplayNames)
+	oldAliases := cloneStringMap(a.cfg.Aliases)
+	changed := a.cfg.PersistencePending()
+
+	if pc.Models != nil {
+		next := make([]string, 0, len(pc.Models))
+		seen := make(map[string]bool, len(pc.Models))
+		for _, id := range pc.Models {
+			if !valid[id] || seen[id] {
+				changed = true
+				continue
+			}
+			seen[id] = true
+			next = append(next, id)
+		}
+		// 全集与 nil 等价；统一写成 nil，避免把完整目录当作激活列表落盘。
+		if len(valid) > 0 && len(next) == len(valid) {
+			next = nil
+		}
+		if !sameStringListPreserveNil(pc.Models, next) {
+			changed = true
+		}
+		pc.Models = next
+	}
+
+	providerPrefix := provider + "/"
+	for publicID := range a.cfg.ModelDisplayNames {
+		id, ok := strings.CutPrefix(publicID, providerPrefix)
+		if ok && !valid[id] {
+			delete(a.cfg.ModelDisplayNames, publicID)
+			changed = true
+		}
+	}
+	for alias, target := range a.cfg.Aliases {
+		id, ok := strings.CutPrefix(target, providerPrefix)
+		if ok && !valid[id] {
+			delete(a.cfg.Aliases, alias)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	a.cfg.Providers[provider] = pc
+	if err := a.saveLocked(); err != nil {
+		pc.Models = oldModels
+		a.cfg.Providers[provider] = pc
+		a.cfg.ModelDisplayNames = oldDisplayNames
+		a.cfg.Aliases = oldAliases
+		return fmt.Errorf("保存模型目录清理结果: %w", err)
+	}
+	return nil
+}
+
+func (a *App) onCatalogFetchedLocked(provider string) error {
+	if _, ok := a.runtimes[provider]; !ok {
+		return nil
+	}
+	if err := a.reconcileCatalogConfigLocked(provider); err != nil {
+		return err
+	}
+	if rt := a.runtimes[provider]; rt != nil {
+		rt.SetConfig(a.cfg.Providers[provider])
+	}
+	// runtime 已在拉取成功后替换注册表模型；这里只同步可能被清理的别名配置。
+	// 自动导出仍严格遵守 harness 的 autoSync 开关，不能因后台刷新无条件写文件。
+	a.reg.SetAliases(a.cfg.Aliases)
+	a.reg.SetDisplayAliases(a.cfg.ModelDisplayNames)
+	a.maybeSyncHarnessesLocked()
+	return nil
+}
+
+func (a *App) catalogRefreshHook(provider string) func() error {
+	return func() error {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.onCatalogFetchedLocked(provider)
+	}
+}
+
+// installCatalogRefreshHookLocked 在 runtime 已启动刷新时补齐“回调晚于首次成功请求”
+// 的竞态；调用方需持有 a.mu。
+func (a *App) installCatalogRefreshHookLocked(provider string, rt *providers.Runtime) {
+	rt.SetCatalogChangeHook(a.catalogRefreshHook(provider))
+	if rt.CatalogFetched() {
+		if err := a.onCatalogFetchedLocked(provider); err != nil {
+			a.catalogErrs[provider] = err.Error()
+		}
+	}
 }
 
 // SetModelDisplayName 设置或清除某个模型的展示别名（空字符串恢复默认名）。
@@ -563,7 +699,11 @@ func (a *App) SetModelEnabled(provider, modelID string, enabled bool) error {
 		order[m.ID] = i
 	}
 	sort.Slice(current, func(i, j int) bool { return order[current[i]] < order[current[j]] })
-	pc.Models = current
+	if len(all) > 0 && len(current) == len(all) {
+		pc.Models = nil
+	} else {
+		pc.Models = current
+	}
 	a.cfg.Providers[provider] = pc
 	if err := a.saveLocked(); err != nil {
 		return err
@@ -772,14 +912,6 @@ func (a *App) SetAllHarnessAutoSync(enabled bool) error {
 		return a.syncEnabledHarnessesLocked()
 	}
 	return nil
-}
-
-// onCodexCatalogChangeLocked 保持与原有目录变化钩子一致：后台目录刷新后
-// 只按自动同步开关更新导出文件，不改写注册表（避免与测试注入的临时目录冲突）。
-func (a *App) onCodexCatalogChangeLocked() {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.maybeSyncHarnessesLocked()
 }
 
 // maybeSyncHarnessesLocked 按每个 harness 的自动同步开关更新导出文件；需持有 a.mu。

@@ -96,6 +96,7 @@ func TestGenericStaticCatalogAndDiscovery(t *testing.T) {
 	pc := cfg.Providers["genx"]
 	pc.Models = []string{"test/static"}
 	cfg.Providers["genx"] = pc
+	rt.SetConfig(pc)
 	if got := rt.LiveModels(); len(got) != 1 || got[0].ID != "test/static" {
 		t.Fatalf("LiveModels filter = %v", got)
 	}
@@ -127,6 +128,31 @@ func TestGenericDiscoveryFailureKeepsStatic(t *testing.T) {
 	}
 	if got := rt.AllModels(); len(got) != 1 || got[0].ID != "test/static" || got[0].ContextWindow != 999 {
 		t.Fatalf("static catalog must survive discovery failure: %+v", got)
+	}
+}
+
+func TestGenericPresetDefaultsAreReplacedByFetchedCatalog(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"data":[{"id":"deepseek-flash","context_length":12}]}`)
+	}))
+	t.Cleanup(up.Close)
+	pc := config.ProviderConfig{
+		Type: "custom", BaseURL: up.URL, ModelsURL: up.URL + "/models",
+		Protocols: []string{"openai", "anthropic", "responses"},
+	}
+	p := newGenericProvider("deepseek", pc, "custom")
+	if len(p.models()) < 2 {
+		t.Fatalf("preset defaults missing from memory: %+v", p.models())
+	}
+	if _, err := p.refreshOnce(true); err != nil {
+		t.Fatal(err)
+	}
+	models := p.models()
+	if len(models) != 1 || models[0].ID != "deepseek-flash" {
+		t.Fatalf("fetched list did not replace preset defaults: %+v", models)
+	}
+	if models[0].ContextWindow != 1000000 {
+		t.Fatalf("matching preset metadata was not retained: %+v", models[0])
 	}
 }
 

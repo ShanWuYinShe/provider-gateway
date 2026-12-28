@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,6 +96,13 @@ func TestModelToggleSyncsRegistryAndPersists(t *testing.T) {
 	if _, err := app.Registry().Resolve("deepseek/deepseek-flash"); err != nil {
 		t.Fatalf("re-enabled model not resolvable: %v", err)
 	}
+	loaded, err = config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded.Providers["deepseek"].Models; got != nil {
+		t.Fatalf("all-enabled models must canonicalize to nil, got %#v", got)
+	}
 }
 
 func TestProviderAndAllToggle(t *testing.T) {
@@ -155,6 +163,84 @@ func TestSaveConfigFallsBackToInPlaceWrite(t *testing.T) {
 		if strings.Contains(e.Name(), ".tmp-") {
 			t.Fatalf("leftover temporary file: %s", e.Name())
 		}
+	}
+}
+
+func TestPresetCatalogStaysInMemory(t *testing.T) {
+	app, cfgPath := setupApp(t)
+	if err := app.SetListen("127.0.0.1:11438"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Providers map[string]map[string]json.RawMessage `json:"providers"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"deepseek", "opencode-go"} {
+		if _, ok := doc.Providers[name]["catalog"]; ok {
+			t.Fatalf("preset catalog for %s must not be persisted:\n%s", name, raw)
+		}
+		if len(app.runtimes[name].AllModels()) == 0 {
+			t.Fatalf("in-memory preset catalog for %s is empty", name)
+		}
+	}
+}
+
+func TestLegacyPresetCatalogCleanupPersistsAfterCatalogFetch(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"gpt-6.3-astra"}]}`))
+	}))
+	t.Cleanup(up.Close)
+	pc, err := config.PresetProviderConfig("openai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	enabled := true
+	pc.Enabled = &enabled
+	pc.ModelsURL = up.URL
+	pc.Catalog = config.PresetCatalog(config.BuiltinPresets["openai"])
+
+	dir := t.TempDir()
+	t.Setenv("PROVIDER_GATEWAY_HOME", filepath.Join(dir, "state"))
+	t.Setenv("CODEX_HOME", t.TempDir())
+	cfgPath := filepath.Join(dir, "config.json")
+	doc := struct {
+		Listen    string                           `json:"listen"`
+		Providers map[string]config.ProviderConfig `json:"providers"`
+	}{
+		Listen: "127.0.0.1:11437", Providers: map[string]config.ProviderConfig{"openai": pc},
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app, err := New(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.RefreshCatalog("openai"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persisted struct {
+		Providers map[string]map[string]json.RawMessage `json:"providers"`
+	}
+	if err := json.Unmarshal(raw, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := persisted.Providers["openai"]["catalog"]; ok {
+		t.Fatalf("derived preset catalog was not removed after fetch:\n%s", raw)
 	}
 }
 

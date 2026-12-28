@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"providergateway/internal/config"
@@ -13,18 +14,44 @@ import (
 
 // Runtime 是一个渠道的运行时：鉴权、URL 拼装、模型清单来源。
 type Runtime struct {
-	Name    string
-	Type    string
-	BaseURL string
-	Cfg     config.ProviderConfig
-	KeyEnvs []string
-	wb      *workBuddyProvider // type=workbuddy 时非空
-	gen     *genericProvider   // type=openai-compatible 时非空
+	Name     string
+	Type     string
+	BaseURL  string
+	Cfg      config.ProviderConfig
+	KeyEnvs  []string
+	cfgState *runtimeConfig
+	wb       *workBuddyProvider // type=workbuddy 时非空
+	gen      *genericProvider   // type=openai-compatible 时非空
 	// enabledFn/enabledModelsFn 读取实时配置（GUI 运行时改开关时与注册表同步）。
 	enabledFn       func() bool
 	enabledModelsFn func() []string
-	// onCatalogChange 由桌面 App 注入：目录变化后同步 Codex 导出文件。
-	onCatalogChange func()
+	// onCatalogChange 由桌面 App 注入：成功取得上游目录后清理配置并同步导出文件。
+	onCatalogChange func() error
+}
+
+type runtimeConfig struct {
+	mu sync.RWMutex
+	pc config.ProviderConfig
+}
+
+func (rt *Runtime) currentConfig() config.ProviderConfig {
+	if rt.cfgState == nil {
+		return rt.Cfg
+	}
+	rt.cfgState.mu.RLock()
+	defer rt.cfgState.mu.RUnlock()
+	return rt.cfgState.pc
+}
+
+// SetConfig 以并发安全的方式替换运行中配置；桌面端热更新渠道开关与激活列表时调用。
+func (rt *Runtime) SetConfig(pc config.ProviderConfig) {
+	rt.Cfg = pc
+	if rt.cfgState == nil {
+		return
+	}
+	rt.cfgState.mu.Lock()
+	rt.cfgState.pc = pc
+	rt.cfgState.mu.Unlock()
 }
 
 // FilterModels 按激活列表过滤模型：nil 表示全部激活；非空（含空切片）表示仅列表内激活。
@@ -64,7 +91,7 @@ func (rt *Runtime) LiveModels() []registry.Model {
 	if rt.enabledFn != nil && !rt.enabledFn() {
 		return nil
 	}
-	enabled := rt.Cfg.Models
+	enabled := rt.currentConfig().Models
 	if rt.enabledModelsFn != nil {
 		enabled = rt.enabledModelsFn()
 	}
@@ -116,8 +143,9 @@ func (rt *Runtime) RefreshCatalog() (int, error) {
 
 // APIKeyValue 返回渠道密钥：先取显式配置（支持 ${ENV}），再按 KeyEnvs 逐个查环境变量。
 func (rt *Runtime) APIKeyValue() string {
-	if rt.Cfg.APIKey != "" {
-		if v := config.ExpandEnv(rt.Cfg.APIKey); v != "" {
+	cfg := rt.currentConfig()
+	if cfg.APIKey != "" {
+		if v := config.ExpandEnv(cfg.APIKey); v != "" {
 			return v
 		}
 	}
@@ -131,8 +159,9 @@ func (rt *Runtime) APIKeyValue() string {
 
 // APIKeyStatus 返回有效密钥是否已配置；当密钥来自环境变量回退时同时返回变量名。
 func (rt *Runtime) APIKeyStatus() (bool, string) {
-	if rt.Cfg.APIKey != "" {
-		if v := config.ExpandEnv(rt.Cfg.APIKey); v != "" {
+	cfg := rt.currentConfig()
+	if cfg.APIKey != "" {
+		if v := config.ExpandEnv(cfg.APIKey); v != "" {
 			return true, ""
 		}
 	}
@@ -256,9 +285,8 @@ func inboundBeta(h http.Header) string {
 }
 
 // NewRuntime constructs one provider runtime and registers its initially enabled
-// models into reg. Caller must validate cfg (Build does this up front); desktop
-// custom-endpoint CRUD uses this after validating its updated config.
-func NewRuntime(cfg *config.Config, name string, pc config.ProviderConfig, reg *registry.Registry) (*Runtime, error) {
+// models into reg. Caller must validate pc up front; live desktop updates go through SetConfig.
+func NewRuntime(name string, pc config.ProviderConfig, reg *registry.Registry) (*Runtime, error) {
 	rt := &Runtime{Name: name, Type: pc.Type, BaseURL: pc.BaseURL, Cfg: pc, KeyEnvs: pc.KeyEnvs(name)}
 	if rt.Type == "" {
 		rt.Type = name
@@ -271,9 +299,9 @@ func NewRuntime(cfg *config.Config, name string, pc config.ProviderConfig, reg *
 		rt.Type = "custom"
 		rt.Cfg = pc
 	}
-	providerName := name
-	rt.enabledFn = func() bool { return cfg.Providers[providerName].IsEnabled() }
-	rt.enabledModelsFn = func() []string { return cfg.Providers[providerName].Models }
+	rt.cfgState = &runtimeConfig{pc: rt.Cfg}
+	rt.enabledFn = func() bool { return rt.currentConfig().IsEnabled() }
+	rt.enabledModelsFn = func() []string { return rt.currentConfig().Models }
 	if rt.Type == "workbuddy" {
 		wb, err := newWorkBuddyProvider(name, pc)
 		if err != nil {
@@ -300,8 +328,19 @@ func NewRuntime(cfg *config.Config, name string, pc config.ProviderConfig, reg *
 	return rt, nil
 }
 
-// SetCatalogChangeHook 注册目录变化回调（桌面 App 用于同步 Codex 模型目录）。
-func (rt *Runtime) SetCatalogChangeHook(fn func()) {
+// CatalogFetched 表示该渠道是否已经成功取得过一次上游模型列表。
+func (rt *Runtime) CatalogFetched() bool {
+	if rt.wb != nil {
+		return rt.wb.catalogWasFetched()
+	}
+	if rt.gen != nil {
+		return rt.gen.catalogWasFetched()
+	}
+	return false
+}
+
+// SetCatalogChangeHook 注册上游目录成功刷新后的回调。
+func (rt *Runtime) SetCatalogChangeHook(fn func() error) {
 	rt.onCatalogChange = fn
 	if rt.wb != nil {
 		rt.wb.setCatalogChangeHook(fn)
@@ -311,10 +350,13 @@ func (rt *Runtime) SetCatalogChangeHook(fn func()) {
 	}
 }
 
-// Stop terminates background work owned by this runtime (generic discovery refresh).
+// Stop terminates background catalog refreshes owned by this runtime.
 func (rt *Runtime) Stop() {
 	if rt.gen != nil {
 		rt.gen.stopRefresh()
+	}
+	if rt.wb != nil {
+		rt.wb.stopCatalogRefresh()
 	}
 }
 
@@ -327,7 +369,7 @@ func Build(cfg *config.Config) (*registry.Registry, map[string]*Runtime, error) 
 	reg.SetDisplayAliases(cfg.ModelDisplayNames)
 	runtimes := map[string]*Runtime{}
 	for name, pc := range cfg.Providers {
-		rt, err := NewRuntime(cfg, name, pc, reg)
+		rt, err := NewRuntime(name, pc, reg)
 		if err != nil {
 			return nil, nil, err
 		}

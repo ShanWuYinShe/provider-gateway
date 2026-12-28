@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -134,6 +135,195 @@ func TestCustomEndpointCRUD(t *testing.T) {
 	loaded, _ = config.Load(cfgPath)
 	if _, ok := loaded.Providers["acme"]; ok {
 		t.Fatal("deleted custom endpoint still persisted")
+	}
+}
+
+func TestCatalogRefreshReconcilesPersistedModelsAndAliases(t *testing.T) {
+	var catalogMu sync.Mutex
+	catalogIDs := []string{"keep", "gone", "other"}
+	catalogStatus := http.StatusOK
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models" {
+			http.NotFound(w, r)
+			return
+		}
+		catalogMu.Lock()
+		status := catalogStatus
+		ids := append([]string(nil), catalogIDs...)
+		catalogMu.Unlock()
+		if status != http.StatusOK {
+			w.WriteHeader(status)
+			io.WriteString(w, `{"error":"temporary failure"}`)
+			return
+		}
+		type model struct {
+			ID string `json:"id"`
+		}
+		doc := struct {
+			Data []model `json:"data"`
+		}{}
+		for _, id := range ids {
+			doc.Data = append(doc.Data, model{ID: id})
+		}
+		_ = json.NewEncoder(w).Encode(doc)
+	}))
+	t.Cleanup(up.Close)
+
+	dir := t.TempDir()
+	t.Setenv("PROVIDER_GATEWAY_HOME", filepath.Join(dir, "state"))
+	t.Setenv("CODEX_HOME", t.TempDir())
+	cfgPath := filepath.Join(dir, "config.json")
+	doc := map[string]any{
+		"listen":    "127.0.0.1:11437",
+		"providers": map[string]any{},
+		"aliases": map[string]string{
+			"keep-route": "acme/keep",
+			"gone-route": "acme/gone",
+		},
+		"modelDisplayNames": map[string]string{
+			"acme/keep":  "Keep display",
+			"acme/gone":  "Gone display",
+			"acme/other": "Other display",
+		},
+	}
+	data, _ := json.Marshal(doc)
+	if err := os.WriteFile(cfgPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app, err := New(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := CustomEndpointInput{
+		BaseURL: up.URL, Protocols: []string{"openai"}, ModelsURL: up.URL + "/models",
+	}
+	if err := app.AddCustomEndpoint("acme", in); err != nil {
+		t.Fatal(err)
+	}
+	waitCustomModel(t, app, "acme", "gone")
+	if _, err := app.RefreshCatalog("acme"); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.SetModelEnabled("acme", "gone", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.SetModelEnabled("acme", "other", false); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := app.DeleteCustomEndpoint("acme"); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.ModelDisplayNames["acme/gone"] != "Gone display" ||
+		loaded.Aliases["gone-route"] != "acme/gone" {
+		t.Fatalf("provider deletion dropped aliases: display=%v routes=%v", loaded.ModelDisplayNames, loaded.Aliases)
+	}
+
+	if err := app.AddCustomEndpoint("acme", in); err != nil {
+		t.Fatal(err)
+	}
+	readded := waitCustomModel(t, app, "acme", "gone")
+	if _, err := app.RefreshCatalog("acme"); err != nil {
+		t.Fatal(err)
+	}
+	keepAliasRestored := false
+	for _, model := range readded.Models {
+		if model.ID == "keep" && model.DisplayAlias == "Keep display" {
+			keepAliasRestored = true
+		}
+	}
+	if !keepAliasRestored {
+		t.Fatalf("display alias was not restored after re-adding provider: %+v", readded.Models)
+	}
+	if err := app.SetModelEnabled("acme", "other", false); err != nil {
+		t.Fatal(err)
+	}
+
+	catalogMu.Lock()
+	catalogIDs = []string{"keep", "other"}
+	catalogMu.Unlock()
+	if _, err := app.RefreshCatalog("acme"); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc := loaded.Providers["acme"]
+	if strings.Join(pc.Models, ",") != "keep" {
+		t.Fatalf("persisted enabled models = %#v, want only keep", pc.Models)
+	}
+	if _, ok := loaded.ModelDisplayNames["acme/gone"]; ok {
+		t.Fatalf("missing model display alias was kept: %v", loaded.ModelDisplayNames)
+	}
+	if loaded.ModelDisplayNames["acme/keep"] != "Keep display" ||
+		loaded.ModelDisplayNames["acme/other"] != "Other display" {
+		t.Fatalf("valid display aliases were lost: %v", loaded.ModelDisplayNames)
+	}
+	if _, ok := loaded.Aliases["gone-route"]; ok || loaded.Aliases["keep-route"] != "acme/keep" {
+		t.Fatalf("routing aliases were not reconciled: %v", loaded.Aliases)
+	}
+	if _, err := app.Registry().Resolve("keep-route"); err != nil {
+		t.Fatalf("valid routing alias stopped resolving: %v", err)
+	}
+	if _, err := app.Registry().Resolve("acme/gone"); err == nil {
+		t.Fatal("removed model still resolves after successful catalog refresh")
+	}
+	if _, err := app.Registry().Resolve("gone-route"); err == nil {
+		t.Fatal("removed routing alias still resolves")
+	}
+
+	// 拉取失败时保留现有配置；只有后续成功拿到新目录才继续清理。
+	catalogMu.Lock()
+	catalogStatus = http.StatusInternalServerError
+	catalogMu.Unlock()
+	app.mu.Lock()
+	pc = app.cfg.Providers["acme"]
+	pc.Models = []string{"keep", "ghost"}
+	app.cfg.Providers["acme"] = pc
+	app.cfg.ModelDisplayNames["acme/ghost"] = "Ghost display"
+	app.cfg.Aliases["ghost-route"] = "acme/ghost"
+	if err := app.saveLocked(); err != nil {
+		app.mu.Unlock()
+		t.Fatal(err)
+	}
+	app.mu.Unlock()
+	if _, err := app.RefreshCatalog("acme"); err == nil {
+		t.Fatal("failed catalog fetch must not reconcile config")
+	}
+	loaded, err = config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.ModelDisplayNames["acme/ghost"] != "Ghost display" ||
+		loaded.Aliases["ghost-route"] != "acme/ghost" ||
+		strings.Join(loaded.Providers["acme"].Models, ",") != "keep,ghost" {
+		t.Fatalf("failed fetch changed persisted config: %+v %v %v",
+			loaded.Providers["acme"].Models, loaded.ModelDisplayNames, loaded.Aliases)
+	}
+
+	catalogMu.Lock()
+	catalogStatus = http.StatusOK
+	catalogMu.Unlock()
+	if _, err := app.RefreshCatalog("acme"); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := loaded.ModelDisplayNames["acme/ghost"]; ok {
+		t.Fatalf("stale display alias survived successful fetch: %v", loaded.ModelDisplayNames)
+	}
+	if _, ok := loaded.Aliases["ghost-route"]; ok {
+		t.Fatalf("stale routing alias survived successful fetch: %v", loaded.Aliases)
+	}
+	if strings.Join(loaded.Providers["acme"].Models, ",") != "keep" {
+		t.Fatalf("stale enabled model survived successful fetch: %#v", loaded.Providers["acme"].Models)
 	}
 }
 
