@@ -95,8 +95,8 @@ func TestRefreshQuotasPopulatesViews(t *testing.T) {
 				},
 			},
 			"opencode-go":  map[string]any{"enabled": false},
-			"workbuddy":    map[string]any{"enabled": false},
-			"workbuddy-ai": map[string]any{"enabled": false},
+			"workbuddy":    map[string]any{"enabled": false, "type": "workbuddy"},
+			"workbuddy-ai": map[string]any{"enabled": false, "type": "workbuddy"},
 		},
 	})
 	if err := os.WriteFile(cfgPath, data, 0600); err != nil {
@@ -136,8 +136,8 @@ func TestRefreshProviderQuotaOnlyUpdatesOneProvider(t *testing.T) {
 				"enabled": true, "baseUrl": up.URL, "apiKey": "ds-test",
 			},
 			"opencode-go":  map[string]any{"enabled": false},
-			"workbuddy":    map[string]any{"enabled": false},
-			"workbuddy-ai": map[string]any{"enabled": false},
+			"workbuddy":    map[string]any{"enabled": false, "type": "workbuddy"},
+			"workbuddy-ai": map[string]any{"enabled": false, "type": "workbuddy"},
 		},
 	})
 	if err := os.WriteFile(cfgPath, data, 0600); err != nil {

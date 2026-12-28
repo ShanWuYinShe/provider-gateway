@@ -142,6 +142,14 @@ type QuotaWindowFormat struct {
 
 func (p ProviderConfig) IsEnabled() bool { return p.Enabled == nil || *p.Enabled }
 
+// IsZeroExceptEnabled 判断配置体是否只有 enabled 字段（桌面端删除默认渠道时落盘 {"enabled": false}）。
+func (p ProviderConfig) IsZeroExceptEnabled() bool {
+	return p.Type == "" && len(p.Models) == 0 && p.APIKeyEnv == "" && p.APIKey == "" &&
+		p.BaseURL == "" && p.AuthFile == "" && p.ElectronBin == "" && p.DailyCheckin == nil &&
+		p.Catalog == nil && p.Protocols == nil && p.ProtocolURLs == nil && p.ModelsURL == "" &&
+		p.QuotaURL == "" && p.QuotaFormat == nil
+}
+
 type Config struct {
 	Listen    string                    `json:"listen"`
 	APIKey    string                    `json:"apiKey,omitempty"`
@@ -403,6 +411,7 @@ func Default() *Config {
 }
 
 // Load 读取 JSON 配置（不存在则用默认值），与默认渠道逐字段合并，最后应用环境变量覆盖。
+// 默认渠道显式写成 {"enabled": false}（无其它字段）表示删除，而非仅停用。
 func Load(path string) (*Config, error) {
 	cfg := Default()
 	if path != "" {
@@ -426,6 +435,14 @@ func Load(path string) (*Config, error) {
 			}
 			for name, pc := range overlay.Providers {
 				merged := cfg.Providers[name] // 不存在时为零值
+				// 显式删除默认渠道（仅 enabled:false）：保留一条停用占位，使 Load 不再注入默认渠道，
+				// 在「添加渠道」中显示为未添加，用户可随时一键恢复。
+				_, isDefault := cfg.Providers[name]
+				deletedDefault := isDefault && pc.Enabled != nil && !*pc.Enabled && pc.IsZeroExceptEnabled()
+				if deletedDefault {
+					cfg.Providers[name] = ProviderConfig{Enabled: pc.Enabled}
+					continue
+				}
 				if preset, ok := BuiltinPresets[name]; ok && merged.Type == "" && pc.Type == "" {
 					// 首次引入内置预设时，自动补齐其协议/目录/额度能力。
 					if defaultPC, err := PresetProviderConfig(name); err == nil {
@@ -524,7 +541,7 @@ func Load(path string) (*Config, error) {
 	}
 	cfg.APIKey = ExpandEnv(cfg.APIKey)
 	for name, pc := range cfg.Providers {
-		if _, ok := BuiltinPresets[name]; ok {
+		if _, ok := BuiltinPresets[name]; ok && (!pc.IsZeroExceptEnabled() || pc.IsEnabled()) {
 			cfg.Providers[name] = ApplyPreset(name, pc)
 		}
 	}

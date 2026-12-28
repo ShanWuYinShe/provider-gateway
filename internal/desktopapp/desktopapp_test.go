@@ -26,8 +26,8 @@ func setupApp(t *testing.T) (*App, string) {
 		"providers": map[string]any{
 			"deepseek":     map[string]any{"enabled": true},
 			"opencode-go":  map[string]any{"enabled": true},
-			"workbuddy":    map[string]any{"enabled": false},
-			"workbuddy-ai": map[string]any{"enabled": false},
+			"workbuddy":    map[string]any{"enabled": false, "type": "workbuddy"},
+			"workbuddy-ai": map[string]any{"enabled": false, "type": "workbuddy"},
 		},
 	}
 	data, _ := json.Marshal(doc)
@@ -400,8 +400,8 @@ func TestHarnessAutoSyncOptions(t *testing.T) {
 		"providers": map[string]any{
 			"deepseek":     map[string]any{"enabled": false},
 			"opencode-go":  map[string]any{"enabled": false},
-			"workbuddy":    map[string]any{"enabled": false},
-			"workbuddy-ai": map[string]any{"enabled": false},
+			"workbuddy":    map[string]any{"enabled": false, "type": "workbuddy"},
+			"workbuddy-ai": map[string]any{"enabled": false, "type": "workbuddy"},
 		},
 	}
 	data, err := json.Marshal(doc)
@@ -529,7 +529,7 @@ func TestModelDisplayNameAliasKeepsIDRoutingAndPrice(t *testing.T) {
 			"workbuddy":    map[string]any{"enabled": true, "models": []string{"glm-5.3"}},
 			"deepseek":     map[string]any{"enabled": false},
 			"opencode-go":  map[string]any{"enabled": false},
-			"workbuddy-ai": map[string]any{"enabled": false},
+			"workbuddy-ai": map[string]any{"enabled": false, "type": "workbuddy"},
 		},
 	}
 	data, _ := json.Marshal(doc)
@@ -612,9 +612,9 @@ func TestModelDisplayNameRestoredOnNew(t *testing.T) {
 		"listen": "127.0.0.1:11437",
 		"providers": map[string]any{
 			"deepseek":     map[string]any{"enabled": true, "models": []string{"deepseek-flash"}},
-			"workbuddy":    map[string]any{"enabled": false},
+			"workbuddy":    map[string]any{"enabled": false, "type": "workbuddy"},
 			"opencode-go":  map[string]any{"enabled": false},
-			"workbuddy-ai": map[string]any{"enabled": false},
+			"workbuddy-ai": map[string]any{"enabled": false, "type": "workbuddy"},
 		},
 		"modelDisplayNames": map[string]string{"deepseek/deepseek-flash": "deepseek/v4-flash"},
 	}
@@ -664,9 +664,9 @@ func TestModelDisplayNameAllowsDisabledModel(t *testing.T) {
 		"listen": "127.0.0.1:11437",
 		"providers": map[string]any{
 			"deepseek":     map[string]any{"enabled": true, "models": []string{"other"}},
-			"workbuddy":    map[string]any{"enabled": false},
+			"workbuddy":    map[string]any{"enabled": false, "type": "workbuddy"},
 			"opencode-go":  map[string]any{"enabled": false},
-			"workbuddy-ai": map[string]any{"enabled": false},
+			"workbuddy-ai": map[string]any{"enabled": false, "type": "workbuddy"},
 		},
 	}
 	data, _ := json.Marshal(doc)

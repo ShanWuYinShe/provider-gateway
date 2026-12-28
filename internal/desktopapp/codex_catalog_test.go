@@ -70,8 +70,8 @@ func setupCodexHome(t *testing.T) (string, string) {
 		"providers": map[string]any{
 			"deepseek":     map[string]any{"enabled": true},
 			"opencode-go":  map[string]any{"enabled": true},
-			"workbuddy":    map[string]any{"enabled": false},
-			"workbuddy-ai": map[string]any{"enabled": false},
+			"workbuddy":    map[string]any{"enabled": false, "type": "workbuddy"},
+			"workbuddy-ai": map[string]any{"enabled": false, "type": "workbuddy"},
 		},
 	}
 	data, err := json.Marshal(doc)

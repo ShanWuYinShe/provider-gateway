@@ -165,7 +165,7 @@ func (a *App) UpdateCustomEndpoint(name string, in CustomEndpointInput) error {
 	return nil
 }
 
-// DeleteCustomEndpoint 删除自定义端点（内置渠道拒绝）。
+// DeleteCustomEndpoint 删除自定义端点或已添加的内置预设渠道；内置预设仍可从「添加渠道」恢复。
 func (a *App) DeleteCustomEndpoint(name string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -173,11 +173,8 @@ func (a *App) DeleteCustomEndpoint(name string) error {
 	if !ok {
 		return fmt.Errorf("unknown provider %q", name)
 	}
-	if pc.Type != "custom" {
+	if pc.Type != "custom" && config.BuiltinPresets[name].Type != pc.Type {
 		return fmt.Errorf("provider %q is not a custom endpoint", name)
-	}
-	if _, isBuiltin := config.BuiltinPresets[name]; isBuiltin {
-		return fmt.Errorf("provider %q is a built-in provider", name)
 	}
 	wasRunning := a.running
 	if wasRunning {
@@ -185,7 +182,14 @@ func (a *App) DeleteCustomEndpoint(name string) error {
 			return err
 		}
 	}
-	delete(a.cfg.Providers, name)
+	// 内置预设属于默认渠道：落盘仅 {"enabled": false}，让 config.Load 视为删除，
+	// 同时从「添加渠道」列表消失，用户可随时一键恢复。
+	if _, isDefault := config.Default().Providers[name]; isDefault {
+		disabled := false
+		a.cfg.Providers[name] = config.ProviderConfig{Enabled: &disabled}
+	} else {
+		delete(a.cfg.Providers, name)
+	}
 	if err := a.saveLocked(); err != nil {
 		a.cfg.Providers[name] = pc
 		if wasRunning {
@@ -199,6 +203,7 @@ func (a *App) DeleteCustomEndpoint(name string) error {
 	delete(a.runtimes, name)
 	a.reg.ReplaceProvider(name, nil)
 	delete(a.catalogErrs, name)
+	delete(a.quotas, name)
 	a.syncCodexCatalogLocked()
 	if wasRunning {
 		if err := a.startGatewayLocked(); err != nil {
