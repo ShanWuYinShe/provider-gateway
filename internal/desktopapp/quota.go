@@ -232,8 +232,12 @@ func (a *App) AddBuiltinProvider(name string) error {
 	}
 	a.reg.ReplaceProvider(name, nil)
 	a.runtimes[name] = rt
+	rt.SetCatalogChangeHook(a.onCodexCatalogChangeLocked)
+	delete(a.catalogErrs, name)
+	delete(a.quotas, name)
 	a.syncCodexCatalogLocked()
 	a.refreshQuotasLocked()
+	a.checkinSvc.Wake()
 	if wasRunning {
 		if err := a.startGatewayLocked(); err != nil {
 			return err

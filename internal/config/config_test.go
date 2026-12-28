@@ -61,6 +61,16 @@ func TestLoadExplicitlyDeletedDefaultProvider(t *testing.T) {
 	if ds.IsEnabled() || ds.BaseURL == "" || ds.Type != "custom" {
 		t.Fatalf("explicitly disabled default provider with settings must keep config: %+v", ds)
 	}
+	// 内置 WorkBuddy 预设删除后重载仍保留 workbuddy 类型，便于「添加渠道」恢复。
+	path = writeConfig(t, `{"providers":{"workbuddy":{"enabled":false}}}`)
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wb := cfg.Providers["workbuddy"]
+	if wb.IsEnabled() || wb.Type != "workbuddy" || !wb.IsZeroExceptEnabled() {
+		t.Fatalf("deleted workbuddy preset placeholder lost type: %+v", wb)
+	}
 }
 
 func TestLoadOverlayMergesAndEnvOverrides(t *testing.T) {
