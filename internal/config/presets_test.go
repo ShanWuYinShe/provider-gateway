@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 )
@@ -45,55 +44,6 @@ func TestBuiltinPresetsAppliedOnLoad(t *testing.T) {
 	an := cfg.Providers["anthropic"]
 	if !an.IsEnabled() || len(an.Protocols) != 1 || an.Protocols[0] != "anthropic" || an.QuotaFormat == nil || an.QuotaFormat.Used != "data.usage" {
 		t.Fatalf("anthropic preset incomplete: %+v", an)
-	}
-}
-
-func TestLoadDropsLegacyDerivedPresetCatalog(t *testing.T) {
-	pc, err := PresetProviderConfig("openai")
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacyCatalog := PresetCatalog(BuiltinPresets["openai"])
-	pc.Catalog = append([]ModelCatalogEntry(nil), legacyCatalog...)
-	doc := map[string]any{
-		"listen":    "127.0.0.1:11435",
-		"providers": map[string]any{"openai": pc},
-	}
-	data, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := Load(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Providers["openai"].Catalog != nil {
-		t.Fatalf("legacy copied preset catalog was kept: %+v", cfg.Providers["openai"].Catalog)
-	}
-	if !cfg.PersistencePending() {
-		t.Fatal("legacy catalog cleanup must be persisted on the next save")
-	}
-	cfg.MarkPersisted()
-	if cfg.PersistencePending() {
-		t.Fatal("cleanup must clear after a successful save")
-	}
-
-	pc.Catalog = []ModelCatalogEntry{{ID: "custom-model"}}
-	doc["providers"] = map[string]any{"openai": pc}
-	data, _ = json.Marshal(doc)
-	if err := os.WriteFile(path, data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err = Load(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(cfg.Providers["openai"].Catalog, pc.Catalog) {
-		t.Fatalf("user catalog was dropped: %+v", cfg.Providers["openai"].Catalog)
 	}
 }
 

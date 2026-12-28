@@ -345,11 +345,7 @@ func (a *App) saveLocked() error {
 		return err
 	}
 	out := append(data, byte(10))
-	if err := replaceFile(a.cfgPath, out, 0600); err != nil {
-		return err
-	}
-	a.cfg.MarkPersisted()
-	return nil
+	return replaceFile(a.cfgPath, out, 0600)
 }
 
 func (a *App) syncProviderLocked(name string) {
@@ -393,10 +389,6 @@ func cloneStringMap(src map[string]string) map[string]string {
 	return out
 }
 
-func sameStringListPreserveNil(a, b []string) bool {
-	return (a == nil) == (b == nil) && slices.Equal(a, b)
-}
-
 // reconcileCatalogConfigLocked 仅在成功取得上游目录后调用。目录是模型有效性的
 // 唯一判据：清理已失效的激活项、展示别名和完整模型名路由别名，但保留仍然有效的项。
 func (a *App) reconcileCatalogConfigLocked(provider string) error {
@@ -413,11 +405,20 @@ func (a *App) reconcileCatalogConfigLocked(provider string) error {
 	oldModels := pc.Models
 	oldDisplayNames := cloneStringMap(a.cfg.ModelDisplayNames)
 	oldAliases := cloneStringMap(a.cfg.Aliases)
-	changed := a.cfg.PersistencePending()
+	changed := false
 
-	if pc.Models != nil {
-		next := make([]string, 0, len(pc.Models))
-		seen := make(map[string]bool, len(pc.Models))
+	next := make([]string, 0, len(models))
+	seen := make(map[string]bool, len(models))
+	if pc.Models == nil {
+		// nil 表示目录尚未取得的初始阶段。成功拿到目录后，把“全部激活”
+		// 展开成明确的激活列表，后续新增模型不再自动激活。
+		for _, model := range models {
+			if model.ID != "" && !seen[model.ID] {
+				seen[model.ID] = true
+				next = append(next, model.ID)
+			}
+		}
+	} else {
 		for _, id := range pc.Models {
 			if !valid[id] || seen[id] {
 				changed = true
@@ -426,15 +427,11 @@ func (a *App) reconcileCatalogConfigLocked(provider string) error {
 			seen[id] = true
 			next = append(next, id)
 		}
-		// 全集与 nil 等价；统一写成 nil，避免把完整目录当作激活列表落盘。
-		if len(valid) > 0 && len(next) == len(valid) {
-			next = nil
-		}
-		if !sameStringListPreserveNil(pc.Models, next) {
-			changed = true
-		}
-		pc.Models = next
 	}
+	if pc.Models == nil || !slices.Equal(pc.Models, next) {
+		changed = true
+	}
+	pc.Models = next
 
 	providerPrefix := provider + "/"
 	for publicID := range a.cfg.ModelDisplayNames {
@@ -699,11 +696,7 @@ func (a *App) SetModelEnabled(provider, modelID string, enabled bool) error {
 		order[m.ID] = i
 	}
 	sort.Slice(current, func(i, j int) bool { return order[current[i]] < order[current[j]] })
-	if len(all) > 0 && len(current) == len(all) {
-		pc.Models = nil
-	} else {
-		pc.Models = current
-	}
+	pc.Models = current
 	a.cfg.Providers[provider] = pc
 	if err := a.saveLocked(); err != nil {
 		return err
@@ -716,12 +709,17 @@ func (a *App) SetModelEnabled(provider, modelID string, enabled bool) error {
 func (a *App) SetAllModelsEnabled(provider string, enabled bool) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if _, ok := a.runtimes[provider]; !ok {
+	rt, ok := a.runtimes[provider]
+	if !ok {
 		return fmt.Errorf("unknown provider %q", provider)
 	}
 	pc := a.cfg.Providers[provider]
 	if enabled {
-		pc.Models = nil
+		all := rt.AllModels()
+		pc.Models = make([]string, 0, len(all))
+		for _, model := range all {
+			pc.Models = append(pc.Models, model.ID)
+		}
 	} else {
 		pc.Models = []string{}
 	}
@@ -735,7 +733,6 @@ func (a *App) SetAllModelsEnabled(provider string, enabled bool) error {
 }
 
 // SetEnabledModels replaces this provider's enabled-model whitelist in one shot.
-// Passing every model id canonicalizes back to the nil ("all") representation.
 func (a *App) SetEnabledModels(provider string, ids []string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -762,11 +759,7 @@ func (a *App) SetEnabledModels(provider string, ids []string) error {
 		}
 	}
 	pc := a.cfg.Providers[provider]
-	if len(all) > 0 && len(chosen) == len(all) {
-		pc.Models = nil
-	} else {
-		pc.Models = chosen
-	}
+	pc.Models = chosen
 	a.cfg.Providers[provider] = pc
 	if err := a.saveLocked(); err != nil {
 		return err

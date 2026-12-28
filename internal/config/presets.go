@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"reflect"
 	"sort"
 )
 
@@ -417,20 +416,6 @@ func ApplyPreset(name string, pc ProviderConfig) ProviderConfig {
 		}
 	}
 	return pc
-}
-
-// dropDerivedPresetCatalog 移除旧版本误写入配置的内置目录。内置目录的权威来源
-// 是代码中的预设，运行时按需生成即可；只有用户显式改过的目录才需要落盘。
-func dropDerivedPresetCatalog(name string, pc ProviderConfig) (ProviderConfig, bool) {
-	preset, ok := BuiltinPresets[name]
-	if !ok || pc.Catalog == nil || (preset.CatalogFn == nil && len(preset.Catalog) == 0) {
-		return pc, false
-	}
-	if reflect.DeepEqual(pc.Catalog, PresetCatalog(preset)) {
-		pc.Catalog = nil
-		return pc, true
-	}
-	return pc, false
 }
 
 // PresetProviderConfig builds a ProviderConfig for a built-in preset.

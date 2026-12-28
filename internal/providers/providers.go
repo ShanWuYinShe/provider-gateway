@@ -54,7 +54,7 @@ func (rt *Runtime) SetConfig(pc config.ProviderConfig) {
 	rt.cfgState.mu.Unlock()
 }
 
-// FilterModels 按激活列表过滤模型：nil 表示全部激活；非空（含空切片）表示仅列表内激活。
+// FilterModels 按激活列表过滤模型：nil 表示目录未定、暂时全部可见；非 nil（含空切片）严格按列表过滤。
 func FilterModels(models []registry.Model, enabled []string) []registry.Model {
 	if enabled == nil {
 		return models
