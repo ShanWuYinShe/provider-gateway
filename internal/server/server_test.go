@@ -103,14 +103,6 @@ func setupServer(t *testing.T, gwKey string, dsModels ...[]string) (*httptest.Se
 	}
 	ds.Enabled = boolp(true)
 	cfg.Providers["deepseek"] = ds
-	oc := cfg.Providers["opencode-go"]
-	oc.Enabled = boolp(false)
-	cfg.Providers["opencode-go"] = oc
-	for _, n := range []string{"workbuddy", "workbuddy-ai"} {
-		w := cfg.Providers[n]
-		w.Enabled = boolp(false)
-		cfg.Providers[n] = w
-	}
 	reg, runtimes, err := providers.Build(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -864,11 +856,6 @@ func TestPricedModelExposedAndRoutable(t *testing.T) {
 		{ID: "deepseek-flash", Reasoning: true, ReasoningLevels: []string{"low", "high", "max"}},
 	}
 	cfg.Providers["deepseek"] = ds
-	for _, n := range []string{"opencode-go", "workbuddy", "workbuddy-ai"} {
-		p := cfg.Providers[n]
-		p.Enabled = boolp(false)
-		cfg.Providers[n] = p
-	}
 	reg := registry.New(nil)
 	runtimes := map[string]*providers.Runtime{}
 	rt, err := providers.NewRuntime(cfg, "deepseek", ds, reg)

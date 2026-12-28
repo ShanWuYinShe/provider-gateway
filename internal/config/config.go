@@ -393,6 +393,7 @@ func (c *Config) Validate() error {
 	return nil
 }
 
+// Default 是未指定配置文件时的出厂自带渠道；已有配置中渠道是否存在只看配置文件是否声明。
 func Default() *Config {
 	cfg := &Config{
 		Listen: "127.0.0.1:11435",
@@ -410,15 +411,15 @@ func Default() *Config {
 	return cfg
 }
 
-// Load 读取 JSON 配置（不存在则用默认值），与默认渠道逐字段合并，最后应用环境变量覆盖。
-// 默认渠道显式写成 {"enabled": false}（无其它字段）表示删除，而非仅停用。
+// Load 读取 JSON 配置，并与内置预设补齐缺失字段，最后应用环境变量覆盖。
+// 预设渠道写成 {"enabled": false}（最多带 type）表示删除占位，不注入预设字段。
 func Load(path string) (*Config, error) {
 	cfg := Default()
 	if path != "" {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			if os.IsNotExist(err) {
-				// 无配置文件时使用默认渠道，靠环境变量给 key
+				// 无配置文件时仅含出厂自带渠道，靠环境变量给 key
 			} else {
 				return nil, fmt.Errorf("read config: %w", err)
 			}
@@ -434,23 +435,22 @@ func Load(path string) (*Config, error) {
 				cfg.APIKey = overlay.APIKey
 			}
 			for name, pc := range overlay.Providers {
-				merged := cfg.Providers[name] // 不存在时为零值
+				merged := cfg.Providers[name] // 出厂自带渠道时取其基线，否则为零值
 				// 显式删除预设渠道（仅 enabled:false，最多带 type）：保留停用占位，
 				// 使 Load 不再注入预设字段，在「添加渠道」中显示为未添加，用户可随时一键恢复。
 				_, isPreset := BuiltinPresets[name]
-				deletedDefault := isPreset && pc.Enabled != nil && !*pc.Enabled && pc.IsZeroExceptEnabled()
-				if deletedDefault {
+				deletedPreset := isPreset && pc.Enabled != nil && !*pc.Enabled && pc.IsZeroExceptEnabled()
+				if deletedPreset {
 					presetType := BuiltinPresets[name].Type
 					cfg.Providers[name] = ProviderConfig{Type: presetType, Enabled: pc.Enabled}
 					continue
 				}
-				if preset, ok := BuiltinPresets[name]; ok && merged.Type == "" && pc.Type == "" {
-					// 首次引入内置预设时，自动补齐其协议/目录/额度能力。
+				if preset, ok := BuiltinPresets[name]; ok && (preset.Type == "custom" || pc.Type == "" || preset.Type == pc.Type) {
+					// 内置预设补齐协议/目录/额度能力；显式字段优先。
 					if defaultPC, err := PresetProviderConfig(name); err == nil {
 						merged = defaultPC
-						merged.Enabled = nil // 由下方 overlay.Enabled 决定是否覆盖默认启用状态
+						merged.Enabled = nil
 					}
-					_ = preset
 				}
 				if pc.Type != "" {
 					merged.Type = pc.Type

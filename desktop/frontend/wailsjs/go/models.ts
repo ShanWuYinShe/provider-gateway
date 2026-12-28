@@ -277,7 +277,6 @@ export namespace desktopapp {
 	    apiKeyEnv?: string;
 	    baseUrl?: string;
 	    quotaKind?: string;
-	    isDefault: boolean;
 	    added: boolean;
 	    enabled: boolean;
 	
@@ -294,7 +293,6 @@ export namespace desktopapp {
 	        this.apiKeyEnv = source["apiKeyEnv"];
 	        this.baseUrl = source["baseUrl"];
 	        this.quotaKind = source["quotaKind"];
-	        this.isDefault = source["isDefault"];
 	        this.added = source["added"];
 	        this.enabled = source["enabled"];
 	    }

@@ -29,11 +29,6 @@ func setupMonitoredServer(t *testing.T, upstream http.HandlerFunc) (*httptest.Se
 	ds.BaseURL = up.URL
 	ds.Enabled = boolp(true)
 	cfg.Providers["deepseek"] = ds
-	for _, name := range []string{"opencode-go", "workbuddy", "workbuddy-ai"} {
-		pc := cfg.Providers[name]
-		pc.Enabled = boolp(false)
-		cfg.Providers[name] = pc
-	}
 	reg, runtimes, err := providers.Build(cfg)
 	if err != nil {
 		t.Fatal(err)

@@ -4,8 +4,6 @@
 
   let dialogEl = $state(null);
   let available = $derived((ui.state?.presets || []).filter((p) => !p.added));
-  let defaults = $derived(available.filter((p) => p.isDefault));
-  let others = $derived(available.filter((p) => !p.isDefault));
 
   $effect(() => {
     if (!dialogEl) return;
@@ -34,24 +32,10 @@
         </button>
       </div>
       <div class="dialog-body">
-        {#if defaults.length}
-          <div class="section-head" style="padding:0"><span class="section-title">默认渠道（未添加）</span></div>
-          <div class="preset-list">
-            {#each defaults as p (p.name)}
-              <button type="button" class="preset-option" disabled={Boolean(ui.presetAddingName)} onclick={() => addBuiltinPreset(p.name)}>
-                <span class="preset-option-main">
-                  <span class="preset-option-name">{p.label || p.name}</span>
-                  <span class="preset-option-desc">{p.description || p.baseUrl || p.name}</span>
-                </span>
-                <span class="chip chip-accent">{ui.presetAddingName === p.name ? '添加中…' : '添加'}</span>
-              </button>
-            {/each}
-          </div>
-        {/if}
-        {#if others.length}
+        {#if available.length}
           <div class="section-head" style="padding:0"><span class="section-title">内置预设（未添加）</span></div>
           <div class="preset-list">
-            {#each others as p (p.name)}
+            {#each available as p (p.name)}
               <button type="button" class="preset-option" disabled={Boolean(ui.presetAddingName)} onclick={() => addBuiltinPreset(p.name)}>
                 <span class="preset-option-main">
                   <span class="preset-option-name">{p.label || p.name}</span>
@@ -63,7 +47,7 @@
           </div>
         {/if}
         {#if !available.length}
-          <div class="notice notice-info" style="margin:0"><Icon name="check" size={15} /><div>所有预设渠道都已添加到渠道列表。</div></div>
+          <div class="notice notice-info" style="margin:0"><Icon name="check" size={15} /><div>所有内置预设都已添加到渠道列表。</div></div>
         {/if}
         <div class="endpoint-custom-entry">
           <div class="preset-option-main">
