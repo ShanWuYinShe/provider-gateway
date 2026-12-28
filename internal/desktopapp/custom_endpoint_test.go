@@ -130,8 +130,91 @@ func TestCustomEndpointCRUD(t *testing.T) {
 	if _, ok := loaded.Providers["acme"]; ok {
 		t.Fatal("deleted custom endpoint still persisted")
 	}
-	if err := app.DeleteCustomEndpoint("deepseek"); err == nil {
-		t.Fatal("builtin provider must not be deletable")
+}
+
+func TestDeleteBuiltinProviderAndRestore(t *testing.T) {
+	app, cfgPath := setupApp(t)
+	hasProvider := func(st State, name string) (ProviderView, bool) {
+		for _, p := range st.Providers {
+			if p.Name == name {
+				return p, true
+			}
+		}
+		return ProviderView{}, false
+	}
+	if p, ok := hasProvider(app.GetState(), "opencode-go"); !ok || !p.IsBuiltin {
+		t.Fatal("opencode-go should be shown as built-in preset")
+	}
+	if err := app.DeleteCustomEndpoint("opencode-go"); err != nil {
+		t.Fatalf("delete built-in provider: %v", err)
+	}
+	st := app.GetState()
+	if p, ok := hasProvider(st, "opencode-go"); ok {
+		t.Fatalf("deleted built-in provider still in state: %+v", p)
+	}
+	for _, p := range st.Presets {
+		if p.Name == "opencode-go" {
+			if p.Added {
+				t.Fatalf("deleted default provider still listed as added: %+v", p)
+			}
+		}
+	}
+	if _, err := app.Registry().Resolve("opencode-go/gpt-5.2"); err == nil {
+		t.Fatal("deleted built-in provider still resolves")
+	}
+	reloaded, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pc, ok := reloaded.Providers["opencode-go"]; !ok || pc.IsEnabled() || !pc.IsZeroExceptEnabled() {
+		t.Fatalf("deleted default provider resurrected on reload: %+v", pc)
+	}
+	if err := app.AddBuiltinProvider("opencode-go"); err != nil {
+		t.Fatalf("restore built-in provider: %v", err)
+	}
+	if p, ok := hasProvider(app.GetState(), "opencode-go"); !ok || !p.IsBuiltin || !p.Enabled {
+		t.Fatalf("restored built-in provider = %+v", p)
+	}
+	reloaded, err = config.Load(cfgPath)
+	if err != nil || !reloaded.Providers["opencode-go"].IsEnabled() {
+		t.Fatalf("restored provider not persisted: %+v, err=%v", reloaded, err)
+	}
+}
+
+func TestDeleteAddedBuiltinPreset(t *testing.T) {
+	app, cfgPath := setupApp(t)
+	hasProvider := func(name string) (ProviderView, bool) {
+		for _, x := range app.GetState().Providers {
+			if x.Name == name {
+				return x, true
+			}
+		}
+		return ProviderView{}, false
+	}
+	if err := app.AddBuiltinProvider("ollama"); err != nil {
+		t.Fatalf("add ollama: %v", err)
+	}
+	p, ok := hasProvider("ollama")
+	if !ok || !p.IsBuiltin {
+		t.Fatalf("ollama should be built-in: %+v", p)
+	}
+	if err := app.DeleteCustomEndpoint("ollama"); err != nil {
+		t.Fatalf("delete ollama: %v", err)
+	}
+	if p, ok := hasProvider("ollama"); ok {
+		t.Fatalf("deleted ollama still in state: %+v", p)
+	}
+	reloaded, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := reloaded.Providers["ollama"]; ok {
+		t.Fatal("deleted ollama still persisted")
+	}
+	for _, p := range app.GetState().Presets {
+		if p.Name == "ollama" && p.Added {
+			t.Fatal("deleted ollama still listed as added preset")
+		}
 	}
 }
 

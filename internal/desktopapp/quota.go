@@ -182,9 +182,6 @@ func (a *App) RefreshProviderQuota(name string) (QuotaView, error) {
 func (a *App) AddBuiltinProvider(name string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if _, exists := a.cfg.Providers[name]; exists {
-		return nil
-	}
 	pc, err := config.PresetProviderConfig(name)
 	if err != nil {
 		return err
@@ -198,19 +195,49 @@ func (a *App) AddBuiltinProvider(name string) error {
 	if err := probe.Validate(); err != nil {
 		return err
 	}
+	_, exists := a.cfg.Providers[name]
+	oldPC := a.cfg.Providers[name]
+	wasRunning := a.running
+	if wasRunning {
+		if err := a.shutdownGatewayLocked(); err != nil {
+			return err
+		}
+	}
+	oldRT := a.runtimes[name]
 	a.cfg.Providers[name] = pc
 	if err := a.saveLocked(); err != nil {
-		delete(a.cfg.Providers, name)
+		a.cfg.Providers[name] = oldPC
+		if !exists {
+			delete(a.cfg.Providers, name)
+		}
+		if wasRunning {
+			_ = a.startGatewayLocked()
+		}
 		return err
+	}
+	if oldRT != nil {
+		oldRT.Stop()
 	}
 	rt, err := providers.NewRuntime(a.cfg, name, pc, a.reg)
 	if err != nil {
-		delete(a.cfg.Providers, name)
+		a.cfg.Providers[name] = oldPC
+		if !exists {
+			delete(a.cfg.Providers, name)
+		}
 		_ = a.saveLocked()
+		if wasRunning {
+			_ = a.startGatewayLocked()
+		}
 		return err
 	}
+	a.reg.ReplaceProvider(name, nil)
 	a.runtimes[name] = rt
 	a.syncCodexCatalogLocked()
 	a.refreshQuotasLocked()
+	if wasRunning {
+		if err := a.startGatewayLocked(); err != nil {
+			return err
+		}
+	}
 	return nil
 }

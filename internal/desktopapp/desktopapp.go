@@ -262,6 +262,7 @@ func (a *App) GetState() State {
 			APIKeySet: apiKeySet, APIKeyFromEnv: apiKeyFromEnv,
 			IsWorkBuddy: rt.Type == "workbuddy", CatalogErr: a.catalogErrs[name],
 		}
+		// 内置预设仅用于展示标签与描述；用户自建的同名自定义端点不算内置渠道。
 		if preset, ok := config.PresetForConfig(name, pc); ok {
 			pv.Label = preset.Label
 			pv.Description = preset.Description
@@ -318,6 +319,10 @@ func (a *App) GetState() State {
 	for _, presetName := range config.BuiltinPresetNames() {
 		preset := config.BuiltinPresets[presetName]
 		pc, added := a.cfg.Providers[presetName]
+		// 删除默认渠道后保留 {"enabled": false} 占位，视为未添加，可在「添加渠道」重新添加。
+		if _, isDefault := config.Default().Providers[presetName]; isDefault && pc.IsZeroExceptEnabled() && !pc.IsEnabled() {
+			added = false
+		}
 		st.Presets = append(st.Presets, PresetView{
 			Name: preset.Name, Type: preset.Type, Label: preset.Label, Description: preset.Description,
 			APIKeyEnv: preset.APIKeyEnv, BaseURL: preset.BaseURL, QuotaKind: preset.QuotaKind,
