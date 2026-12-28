@@ -204,6 +204,13 @@ func TestCatalogRefreshReconcilesPersistedModelsAndAliases(t *testing.T) {
 	if _, err := app.RefreshCatalog("acme"); err != nil {
 		t.Fatal(err)
 	}
+	firstLoaded, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(firstLoaded.Providers["acme"].Models, ","); got != "keep,gone,other" {
+		t.Fatalf("all active models must be written explicitly after fetch, got %q", got)
+	}
 	if err := app.SetModelEnabled("acme", "gone", false); err != nil {
 		t.Fatal(err)
 	}

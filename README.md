@@ -193,8 +193,8 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 | `providers.<name>.apiKeyEnv` | 上游密钥的环境变量名（`apiKey` 字段可直接填值或 `${ENV}` 展开） |
 | `providers.<name>.enabled` | 是否启用该渠道（不启用则其模型不可见、也不会去读凭据） |
 | `providers.<name>.dailyCheckin` | 仅 `type=workbuddy`：每日自动签到配置。`enabled` 缺省 `true`；`at` 为北京时间 `HH:MM`（UTC+8），缺省 `09:00`。示例：`{"enabled":true,"at":"09:00"}`；设为 `{"enabled":false}` 可关闭 |
-| `providers.<name>.models` | 仅保存用户激活列表内的模型 id（裸 id）；缺省/`null`=全部激活（不落完整目录），`[]`=全部停用。桌面版里逐个勾选即维护这个字段；全部模型都激活时统一写回缺省值。只有成功刷新模型目录后，才从中删除已不存在的模型 id |
-| `providers.<name>.catalog` | `openai-compatible` / `custom`：用户显式配置的静态模型目录条目（`id` 必填，`format`/`baseUrl`/`contextWindow`/`maxTokens`/`input`/`reasoning`/`reasoningLevels` 可选，缺省为 OpenAI 格式、渠道基址、纯文本）。`reasoningLevels` 可写 `minimal` / `low` / `medium` / `high` / `xhigh` / `max` / `ultra` / `persistent`，非空时自动视为支持推理。命中 id 的静态元数据优先于自动发现；显式目录会补充留存，内置预设目录只是内存初值，不随配置落盘，旧版本误写入且与内置预设完全一致的副本会在加载时移除。`openai-compatible` 启动自动拉 `{baseUrl}/models`，之后每 30 分钟刷新，失败保留现有目录；成功后上游列表会替换内置预设初值，并按当前目录清理失效的激活项和别名。桌面版对该类渠道显示「刷新模型列表」按钮 |
+| `providers.<name>.models` | 保存用户激活的模型 id（裸 id）；全部激活就保存全部 id，部分激活只保存选中的 id，`[]`=全部停用。`null` 只表示渠道刚添加、尚未取得模型目录的过渡状态；首次成功刷新会按当前目录展开为明确列表并保存，之后删除其中已不存在的 id |
+| `providers.<name>.catalog` | `openai-compatible` / `custom`：用户显式配置的静态模型目录条目（`id` 必填，`format`/`baseUrl`/`contextWindow`/`maxTokens`/`input`/`reasoning`/`reasoningLevels` 可选，缺省为 OpenAI 格式、渠道基址、纯文本）。`reasoningLevels` 可写 `minimal` / `low` / `medium` / `high` / `xhigh` / `max` / `ultra` / `persistent`，非空时自动视为支持推理。命中 id 的静态元数据优先于自动发现；显式目录会补充留存，内置预设目录只是内存初值，不随配置落盘。`openai-compatible` 启动自动拉 `{baseUrl}/models`，之后每 30 分钟刷新，失败保留现有目录；成功后上游列表会替换内置预设初值，并按当前目录清理失效的激活项和别名。桌面版对该类渠道显示「刷新模型列表」按钮 |
 | `providers.<name>.protocols` | 仅 `custom`：受支持协议，取值 `openai` / `anthropic` / `responses`（至少一个）；发现与静态目录的模型都继承该协议集。顺序无关，主协议固定按 OpenAI → Anthropic → Responses 优先 |
 | `providers.<name>.protocolUrls` | 仅 `custom`：按协议覆盖 base URL，例如 `{"anthropic":"https://api.example.com/anthropic"}`；未设的协议用 `baseUrl`。值是 base，不是完整端点（网关会拼固定路径） |
 | `providers.<name>.modelsUrl` | 仅 `custom`：模型列表 GET URL；缺省 `{baseUrl}/models`。响应解析 `{data:[{id,...}]}`（OpenAI / Anthropic 模型列表同形） |
