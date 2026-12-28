@@ -319,10 +319,6 @@ func (a *App) GetState() State {
 	for _, presetName := range config.BuiltinPresetNames() {
 		preset := config.BuiltinPresets[presetName]
 		pc, added := a.cfg.Providers[presetName]
-		// 删除渠道后保留 {"enabled": false} 占位，视为未添加，可在「添加渠道」重新添加。
-		if pc.IsZeroExceptEnabled() && !pc.IsEnabled() {
-			added = false
-		}
 		st.Presets = append(st.Presets, PresetView{
 			Name: preset.Name, Type: preset.Type, Label: preset.Label, Description: preset.Description,
 			APIKeyEnv: preset.APIKeyEnv, BaseURL: preset.BaseURL, QuotaKind: preset.QuotaKind,

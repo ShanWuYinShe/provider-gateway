@@ -134,7 +134,7 @@ export DEEPSEEK_API_KEY=...          # 用 DeepSeek 官方渠道时
 export OPENCODE_GO_API_KEY=...       # 用 OpenCode Go 时
 # WorkBuddy 渠道无需 key：先在本机登录 WorkBuddy 桌面 App 即可
 go build -o provider-gateway ./cmd/gateway
-./provider-gateway -config config.example.json   # 或不带 -config 走默认渠道
+./provider-gateway -config config.example.json   # 或不带 -config 走出厂自带渠道
 ```
 
 默认监听 `127.0.0.1:11435`。不设网关 API key 时本机任何进程都能调用（耗你的上游额度）；需要时设置 `GATEWAY_API_KEY` 或在配置里填 `apiKey`，客户端带 `Authorization: Bearer <key>` 或 `x-api-key: <key>`。
@@ -177,7 +177,7 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 
 新增预设都同时内置了对应的 `/models` 地址；保存 API Key（本机 Ollama / LM Studio 除外）并启用渠道后即可刷新模型目录。未内置额度接口的服务商不会伪造额度数据，仍可通过自定义额度 URL 与 `quotaFormat` 补充。
 
-桌面版中所有渠道都可删除，也可在「添加渠道」重新添加：渠道是否存在只看配置文件中是否声明，出厂自带渠道与后添渠道没有区别。删除后渠道列表、模型路由与相关运行态立即移除，内置预设渠道删除后配置中保留 `{"enabled": false}`（WorkBuddy 另带 `type`）占位，使「添加渠道」能一键恢复；非预设的自定义端点直接移除配置。WorkBuddy 渠道的每日签到状态也会一并清除。手动编辑配置时不要把已有预设渠道简单写成 `{"enabled": false}` 表示停用，这种写法会被识别为删除；仅停用请保留原有 `type` 等字段。
+桌面版中所有渠道都可删除：渠道是否存在只看配置文件中是否声明，出厂自带渠道、内置预设与手动添加的渠道没有区别；内置预设只是添加时自动填好协议、目录与额度配置的模板。删除会直接从配置中移除该渠道，并同步移除模型路由与相关运行态；内置预设删除后可在「添加渠道」重新添加，自定义端点可再次手动填写，WorkBuddy 渠道的每日签到状态也会一并清除。配置中的 `{"enabled": false}` 表示渠道存在但停用，不等于删除。
 
 原有 `config.example.json` 中手写的 `openai` catalog / reasoningLevels / `openrouter` catalog 已全部收拢进预设；升级后无需修改已有配置。
 

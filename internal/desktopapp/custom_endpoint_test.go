@@ -160,7 +160,7 @@ func TestDeleteBuiltinProviderAndRestore(t *testing.T) {
 	for _, p := range st.Presets {
 		if p.Name == "opencode-go" {
 			if p.Added {
-				t.Fatalf("deleted default provider still listed as added: %+v", p)
+				t.Fatalf("deleted provider still listed as added: %+v", p)
 			}
 		}
 	}
@@ -171,8 +171,11 @@ func TestDeleteBuiltinProviderAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pc, ok := reloaded.Providers["opencode-go"]; !ok || pc.IsEnabled() || !pc.IsZeroExceptEnabled() {
-		t.Fatalf("deleted default provider resurrected on reload: %+v", pc)
+	if pc, ok := reloaded.Providers["opencode-go"]; ok {
+		t.Fatalf("deleted provider resurrected on reload: %+v", pc)
+	}
+	if _, ok := reloaded.Providers["deepseek"]; !ok {
+		t.Fatal("other configured providers lost on reload")
 	}
 	if err := app.AddBuiltinProvider("opencode-go"); err != nil {
 		t.Fatalf("restore built-in provider: %v", err)
@@ -213,8 +216,8 @@ func TestDeleteAddedBuiltinPreset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pc, ok := reloaded.Providers["ollama"]; !ok || pc.IsEnabled() || !pc.IsZeroExceptEnabled() {
-		t.Fatalf("deleted ollama placeholder lost: %+v", pc)
+	if pc, ok := reloaded.Providers["ollama"]; ok {
+		t.Fatalf("deleted ollama persisted: %+v", pc)
 	}
 	for _, p := range app.GetState().Presets {
 		if p.Name == "ollama" && p.Added {
@@ -264,7 +267,7 @@ func TestDeleteWorkBuddyProviderAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pc, ok := loaded.Providers["workbuddy"]; !ok || pc.IsEnabled() || !pc.IsZeroExceptEnabled() {
+	if pc, ok := loaded.Providers["workbuddy"]; ok {
 		t.Fatalf("deleted workbuddy resurrected on reload: %+v", pc)
 	}
 	if _, ok := app.checkinSvc.Lookup("workbuddy"); ok {
