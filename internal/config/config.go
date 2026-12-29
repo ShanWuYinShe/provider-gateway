@@ -143,8 +143,11 @@ type QuotaWindowFormat struct {
 func (p ProviderConfig) IsEnabled() bool { return p.Enabled == nil || *p.Enabled }
 
 type Config struct {
-	Listen    string                    `json:"listen"`
-	APIKey    string                    `json:"apiKey,omitempty"`
+	Listen string `json:"listen"`
+	APIKey string `json:"apiKey,omitempty"`
+	// Proxy 是全局上游代理（http/https/socks5，支持 http://user:pass@host:port），
+	// 空值表示使用系统环境变量代理；同时作用于 CLI 与桌面 App。
+	Proxy     string                    `json:"proxy,omitempty"`
 	Providers map[string]ProviderConfig `json:"providers"`
 	Aliases   map[string]string         `json:"aliases,omitempty"`
 	// ModelDisplayNames 仅覆盖模型的展示名称（按 provider/model 索引），
@@ -186,6 +189,30 @@ var KnownProtocols = map[string]bool{
 func validHTTPURL(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+// ValidateProxyURL 校验全局上游代理地址并返回规范化（去空白）后的结果。
+func ValidateProxyURL(raw string) (string, *url.URL, error) {
+	clean := strings.TrimSpace(raw)
+	if clean == "" {
+		return "", nil, nil
+	}
+	u, err := url.Parse(clean)
+	if err != nil {
+		return "", nil, fmt.Errorf("invalid proxy %q: %w", clean, err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "socks5" {
+		return "", nil, fmt.Errorf("invalid proxy %q: scheme must be http, https or socks5", clean)
+	}
+	if u.Host == "" {
+		return "", nil, fmt.Errorf("invalid proxy %q: missing host", clean)
+	}
+	if u.User != nil {
+		if _, ok := u.User.Password(); !ok {
+			return "", nil, fmt.Errorf("invalid proxy %q: username requires password", clean)
+		}
+	}
+	return clean, u, nil
 }
 
 func validateQuotaFormat(q *QuotaFormat) error {
@@ -252,6 +279,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("listen %q: %w", c.Listen, err)
 	} else if n, err := strconv.Atoi(port); err != nil || n < 0 || n > 65535 {
 		return fmt.Errorf("listen %q: invalid port %q", c.Listen, port)
+	}
+	if _, _, err := ValidateProxyURL(c.Proxy); err != nil {
+		return err
 	}
 	names := make([]string, 0, len(c.Providers))
 	for name := range c.Providers {
@@ -431,6 +461,9 @@ func Load(path string) (*Config, error) {
 			if overlay.APIKey != "" {
 				cfg.APIKey = overlay.APIKey
 			}
+			if overlay.Proxy != "" {
+				cfg.Proxy = overlay.Proxy
+			}
 			for k, v := range overlay.Aliases {
 				cfg.Aliases[k] = v
 			}
@@ -461,7 +494,11 @@ func Load(path string) (*Config, error) {
 	if v := os.Getenv("GATEWAY_API_KEY"); v != "" {
 		cfg.APIKey = v
 	}
+	if v := os.Getenv("GATEWAY_PROXY"); v != "" {
+		cfg.Proxy = v
+	}
 	cfg.APIKey = ExpandEnv(cfg.APIKey)
+	cfg.Proxy = ExpandEnv(cfg.Proxy)
 	for name, pc := range cfg.Providers {
 		if _, ok := BuiltinPresets[name]; ok {
 			cfg.Providers[name] = ApplyPreset(name, pc)

@@ -20,6 +20,7 @@ import (
 	"providergateway/internal/providers"
 	"providergateway/internal/registry"
 	"providergateway/internal/server"
+	"providergateway/internal/upstream"
 )
 
 // App 是桌面端的应用核心（与 Wails 框架解耦，便于测试）。
@@ -73,6 +74,11 @@ func New(cfgPath string) (*App, error) {
 	}
 	app.checkinSvc = newCheckinService(app)
 	app.mu.Lock()
+	// 启动时应用配置中的全局上游代理（空值回退系统环境代理）。
+	if err := upstream.SetProxy(cfg.Proxy); err != nil {
+		app.mu.Unlock()
+		return nil, err
+	}
 	for name, rt := range runtimes {
 		rt.SetCatalogChangeHook(app.catalogRefreshHook(name))
 	}
@@ -190,6 +196,7 @@ type State struct {
 	Listen                      string              `json:"listen"`
 	DisplayBase                 string              `json:"displayBase"`
 	ApiBase                     string              `json:"apiBase"`
+	Proxy                       string              `json:"proxy"`
 	GatewayKeySet               bool                `json:"gatewayKeySet"`
 	Running                     bool                `json:"running"`
 	ServeErr                    string              `json:"serveErr"`
@@ -257,7 +264,7 @@ func (a *App) GetState() State {
 	}
 	providerOrder(names)
 	st := State{
-		Listen: a.cfg.Listen, DisplayBase: base, ApiBase: base + "/v1", GatewayKeySet: a.cfg.APIKey != "",
+		Listen: a.cfg.Listen, DisplayBase: base, ApiBase: base + "/v1", Proxy: a.cfg.Proxy, GatewayKeySet: a.cfg.APIKey != "",
 		Running: a.running, ConfigPath: a.cfgPath, EnabledCount: len(a.reg.Models()),
 		CodexCatalogCount: a.codexCatalogCount, CodexCatalogErr: a.codexCatalogErr,
 	}
@@ -586,6 +593,28 @@ func (a *App) SetGatewayAPIKey(key string) error {
 	defer a.mu.Unlock()
 	a.cfg.APIKey = strings.TrimSpace(key)
 	return a.saveLocked()
+}
+
+// SetProxy 保存并全局应用上游代理（留空=跟随系统环境变量代理）。
+// 先校验并热更新客户端，再写配置文件，避免保存失败导致运行态与配置不一致。
+func (a *App) SetProxy(raw string) error {
+	clean, _, err := config.ValidateProxyURL(raw)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := upstream.SetProxy(clean); err != nil {
+		return err
+	}
+	old := a.cfg.Proxy
+	a.cfg.Proxy = clean
+	if err := a.saveLocked(); err != nil {
+		a.cfg.Proxy = old
+		_ = upstream.SetProxy(old)
+		return err
+	}
+	return nil
 }
 
 // GetGatewayAPIKey 返回当前网关密钥，仅用于桌面端“显示/隐藏”切换，

@@ -50,6 +50,8 @@ export function SetProviderAPIKey(arg1:string,arg2:string):Promise<void>;
 
 export function SetProviderEnabled(arg1:string,arg2:boolean):Promise<void>;
 
+export function SetProxy(arg1:string):Promise<void>;
+
 export function SetWorkBuddyDailyCheckin(arg1:string,arg2:boolean,arg3:string):Promise<void>;
 
 export function StartGateway():Promise<void>;

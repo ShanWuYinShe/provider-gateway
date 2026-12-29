@@ -98,6 +98,10 @@ export function SetProviderEnabled(arg1, arg2) {
   return window['go']['main']['App']['SetProviderEnabled'](arg1, arg2);
 }
 
+export function SetProxy(arg1) {
+  return window['go']['main']['App']['SetProxy'](arg1);
+}
+
 export function SetWorkBuddyDailyCheckin(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetWorkBuddyDailyCheckin'](arg1, arg2, arg3);
 }

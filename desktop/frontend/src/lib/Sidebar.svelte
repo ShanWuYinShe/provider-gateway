@@ -1,36 +1,9 @@
 <script>
-  import { ui, refresh, setView, selectProvider, enabledCountOf, showError, openPresetDialog } from './store.svelte.js';
+  import { ui, setView, selectProvider, enabledCountOf, openPresetDialog } from './store.svelte.js';
   import { providerTypeLabel } from './utils.js';
   import Icon from './Icon.svelte';
   import BrandMark from './BrandMark.svelte';
 
-  let listenInput = $state('');
-  let previousListen = '';
-
-  $effect(() => {
-    const st = ui.state;
-    if (!st) return;
-    if (listenInput === '' || listenInput === previousListen) listenInput = st.listen;
-    previousListen = st.listen;
-  });
-
-  async function toggleGatewayKey() {
-    const show = !ui.gatewayKeyVisible;
-    if (show && !ui.gatewayKey && ui.state?.gatewayKeySet) {
-      try { ui.gatewayKey = await window.go.main.App.GetGatewayAPIKey(); }
-      catch (e) { await showError('读取网关密钥失败', e); return; }
-    }
-    ui.gatewayKeyVisible = show;
-  }
-  async function saveGatewayKey() {
-    const value = ui.gatewayKey.trim();
-    try {
-      await window.go.main.App.SetGatewayAPIKey(value);
-      ui.gatewayKey = '';
-      ui.gatewayKeyVisible = false;
-      await refresh();
-    } catch (e) { await showError('设置网关密钥失败', e); }
-  }
   function providerCountText() {
     return String((ui.state?.providers || []).length);
   }
@@ -139,51 +112,20 @@
           </span>
           <span id="exportEnabledCount" class="nav-count" title="当前已启用模型数">{ui.state?.enabledCount || 0}</span>
         </button>
+        <button id="btnOpenSettings" type="button" class={"sidebar-nav-btn" + (ui.activeView === 'settings' ? " is-active" : "")} aria-current={ui.activeView === 'settings' ? 'page' : undefined} onclick={() => setView('settings')}>
+          <span class="nav-icon" aria-hidden="true"><Icon name="settings" size={16} /></span>
+          <span class="add-text">
+            <span class="add-title">设置</span>
+            <span class="add-sub">网关 · 上游代理</span>
+          </span>
+          <span class={"nav-count" + (ui.state?.proxy ? " nav-count-accent" : "")} title={ui.state?.proxy ? '已启用自定义上游代理' : '跟随系统环境代理'}>
+            {ui.state?.proxy ? '代理' : '—'}
+          </span>
+        </button>
       </div>
     </div>
 
     <div class="settings-block">
-      <details class="settings-details" id="gatewaySettings">
-        <summary class="settings-summary"><span>网关设置</span><span class="settings-chevron" aria-hidden="true"></span></summary>
-        <div class="settings-body">
-          <div class="setting-row">
-            <label class="field" for="listenInput"><span>监听地址</span></label>
-            <div class="input-group">
-              <input id="listenInput" type="text" spellcheck="false" autocomplete="off" bind:value={listenInput} />
-              <button id="btnListen" type="button" class="btn btn-small" aria-label="保存监听地址" onclick={async () => {
-                try { await window.go.main.App.SetListen(listenInput); await refresh(); }
-                catch (e) { await showError('设置监听地址失败', e); }
-              }}>保存</button>
-            </div>
-          </div>
-          <div class="setting-row">
-            <div class="field-row">
-              <label class="field" for="keyInput"><span>网关密钥</span></label>
-              <span class={"key-status " + (ui.state?.gatewayKeySet ? "is-set" : "is-unset")}>
-                {ui.state?.gatewayKeySet ? '已配置' : '未配置'}
-              </span>
-            </div>
-            <div class="input-group">
-              <div class={"key-input-wrap" + (ui.state?.gatewayKeySet ? " has-toggle" : "")}>
-                <input id="keyInput" type={ui.gatewayKeyVisible ? 'text' : 'password'} autocomplete="off" spellcheck="false" data-gateway-key
-                  placeholder={ui.state?.gatewayKeySet ? '••••••••••••' : '未设置，输入新的网关密钥'}
-                  bind:value={ui.gatewayKey} />
-                {#if ui.state?.gatewayKeySet}
-                  <button type="button" class={"key-reveal" + (ui.gatewayKeyVisible ? " is-visible" : "")}
-                    data-action="toggle-gateway-key"
-                    aria-label={ui.gatewayKeyVisible ? '隐藏网关密钥' : '显示网关密钥'}
-                    aria-pressed={ui.gatewayKeyVisible ? 'true' : 'false'}
-                    title={ui.gatewayKeyVisible ? '隐藏密钥' : '显示密钥'}
-                    onclick={toggleGatewayKey}>
-                    <Icon name={ui.gatewayKeyVisible ? 'eyeOff' : 'eye'} size={15} />
-                  </button>
-                {/if}
-              </div>
-              <button id="btnKey" type="button" class="btn btn-small" aria-label="保存网关密钥" onclick={saveGatewayKey}>保存</button>
-            </div>
-          </div>
-        </div>
-      </details>
       <div class="sidebar-foot">
         <div class="protocol-note">入站协议：Chat · Anthropic · Responses</div>
         <div class="footer" id="configPathText" title={footerText()}>{footerText()}</div>

@@ -7,6 +7,7 @@
   import QuotaView from './lib/QuotaView.svelte';
   import MonitoringView from './lib/MonitoringView.svelte';
   import HarnessView from './lib/HarnessView.svelte';
+  import SettingsView from './lib/SettingsView.svelte';
   import EndpointDialog from './lib/EndpointDialog.svelte';
   import PresetDialog from './lib/PresetDialog.svelte';
   import MessageDialog from './lib/MessageDialog.svelte';
@@ -75,6 +76,9 @@
     {/if}
     {#if ui.activeView === 'exports'}
       <HarnessView />
+    {/if}
+    {#if ui.activeView === 'settings'}
+      <SettingsView />
     {/if}
   </div>
 </div>
