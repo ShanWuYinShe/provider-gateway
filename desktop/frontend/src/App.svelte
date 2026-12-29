@@ -12,11 +12,12 @@
   import PresetDialog from './lib/PresetDialog.svelte';
   import MessageDialog from './lib/MessageDialog.svelte';
   import AliasDialog from './lib/AliasDialog.svelte';
+  import BrandMark from './lib/BrandMark.svelte';
   import Icon from './lib/Icon.svelte';
 
   onMount(async () => {
     if (!(await waitBinding())) {
-      ui.bindingError = '等待桌面运行时绑定…请通过 Wails 应用启动本页面。';
+      ui.bindingError = '未检测到桌面运行时连接，请通过桌面应用启动本页面。';
       return;
     }
     await refresh();
@@ -37,48 +38,79 @@
   <div class="main">
     <header class="topbar">
       <div class="topbar-left">
-        <div class={"status-pill " + (!ui.state?.running ? "is-stopped" : "is-running")} id="gatewayStatusBadge">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span id="gatewayStatus" role="status">{ui.state?.running ? '网关运行中' : '网关未启动'}</span>
-        </div>
-        <div class="api-chip">
+        {#if !ui.state}
+          <div class="status-pill is-loading" aria-live="polite">
+            <span class="status-dot pulse-dot" aria-hidden="true"></span>
+            <span>正在连接…</span>
+          </div>
+        {:else}
+          <div class={"status-pill " + (ui.state.running ? "is-running" : "is-stopped")} id="gatewayStatusBadge">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="gatewayStatus" role="status">{ui.state.running ? '网关运行中' : '网关未启动'}</span>
+          </div>
+        {/if}
+        <div class="api-chip" title={ui.state?.apiBase || ''}>
           <span class="api-label">统一 API</span>
-          <code id="apiBaseText" title={ui.state?.apiBase || ''}>{ui.state?.apiBase || '—'}</code>
-          <button id="btnCopyApi" type="button" class="btn btn-small btn-ghost btn-icon" aria-label="复制统一 API 地址" title="复制统一 API 地址"
+          <code id="apiBaseText">{ui.state?.apiBase || '—'}</code>
+          <button id="btnCopyApi" type="button" class="btn btn-ghost btn-icon" aria-label="复制统一 API 地址" title="复制统一 API 地址"
+            disabled={!ui.state?.apiBase}
             onclick={() => ui.state?.apiBase && copyText(ui.state.apiBase, 'api-base')}>
             {#if ui.copied['api-base']}<Icon name="check" size={14} />{:else}<Icon name="copy" size={14} />{/if}
           </button>
         </div>
       </div>
       <div class="topbar-right">
-        <button id="btnToggleGateway" type="button" class={"btn " + (ui.state?.running ? "btn-danger" : "btn-primary")}
-          aria-label={ui.state?.running ? '停止网关（网关运行中）' : '启动网关（网关未启动）'}
-          title={ui.state?.running ? '网关运行中，点击停止' : '网关未启动，点击启动'}
-          onclick={() => call(() => ui.state?.running ? window.go.main.App.StopGateway() : window.go.main.App.StartGateway())}>
-          {ui.state?.running ? '停止网关' : '启动网关'}
-        </button>
+        {#if ui.state}
+          <button id="btnToggleGateway" type="button" class={"btn " + (ui.state.running ? "" : "btn-primary")}
+            aria-label={ui.state.running ? '停止网关（网关运行中）' : '启动网关（网关未启动）'}
+            onclick={() => call(() => ui.state?.running ? window.go.main.App.StopGateway() : window.go.main.App.StartGateway())}>
+            {ui.state.running ? '停止网关' : '启动网关'}
+          </button>
+        {/if}
       </div>
     </header>
+
     {#if ui.bindingError}
-      <div class="banner" role="alert">{ui.bindingError}</div>
+      <div class="global-banners">
+        <div class="banner banner-danger" role="alert"><Icon name="alert" size={15} /><span>{ui.bindingError}</span></div>
+      </div>
     {/if}
-    {#if ui.state?.serveErr}
-      <div id="serveErr" class="banner" role="alert">网关错误: {ui.state.serveErr}</div>
+    {#if ui.state?.serveErr || ui.state?.codexCatalogErr}
+      <div class="global-banners">
+        {#if ui.state.serveErr}
+          <div id="serveErr" class="banner banner-danger" role="alert"><Icon name="alert" size={15} /><div><strong>网关服务异常</strong><span class="banner-detail">{ui.state.serveErr}</span></div></div>
+        {/if}
+        {#if ui.state.codexCatalogErr}
+          <div class="banner banner-warn" role="alert"><Icon name="alert" size={15} /><div><strong>模型目录同步失败</strong><span class="banner-detail">{ui.state.codexCatalogErr}</span></div></div>
+        {/if}
+      </div>
     {/if}
-    <main id="providersEl" class={"providers" + (ui.activeView !== 'providers' ? " hidden" : "")}>
-      <ProvidersView />
-    </main>
-    {#if ui.activeView === 'quotas'}
-      <QuotaView />
-    {/if}
-    {#if ui.activeView === 'monitor'}
-      <MonitoringView />
-    {/if}
-    {#if ui.activeView === 'exports'}
-      <HarnessView />
-    {/if}
-    {#if ui.activeView === 'settings'}
-      <SettingsView />
+
+    {#if !ui.state && !ui.bindingError}
+      <div class="initial-loading" aria-live="polite" aria-busy="true">
+        <div class="initial-logo"><BrandMark size={28} /></div>
+        <p>正在加载网关配置…</p>
+        <div class="skeleton-lines" aria-hidden="true">
+          <span></span>
+          <span></span>
+        </div>
+      </div>
+    {:else}
+      <main id="providersEl" class={"view-scroll providers-view" + (ui.activeView !== 'providers' ? " hidden" : "")}>
+        <ProvidersView />
+      </main>
+      {#if ui.activeView === 'quotas'}
+        <div class="view-scroll quota-scroll"><QuotaView /></div>
+      {/if}
+      {#if ui.activeView === 'monitor'}
+        <div class="view-scroll monitor-scroll"><MonitoringView /></div>
+      {/if}
+      {#if ui.activeView === 'exports'}
+        <div class="view-scroll exports-scroll"><HarnessView /></div>
+      {/if}
+      {#if ui.activeView === 'settings'}
+        <div class="view-scroll settings-scroll"><SettingsView /></div>
+      {/if}
     {/if}
   </div>
 </div>
