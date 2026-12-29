@@ -173,11 +173,16 @@ func (s *Service) runDue(ctx context.Context) {
 }
 
 // RunOnce 立即执行某个渠道的签到（用户点击「立即签到」），不受当日计划时间或自动开关限制。
+// 若今日已有终态记录（含签到发现已签到），直接返回该记录，不重复请求上游。
 func (s *Service) RunOnce(ctx context.Context, provider string) (Record, error) {
 	s.runMu.Lock()
 	defer s.runMu.Unlock()
 	if s.targets == nil {
 		return Record{}, fmt.Errorf("check-in service is not configured")
+	}
+	prev := s.record(provider)
+	if prev.Day == Day(s.now()) && terminalStatus(prev.Status) {
+		return prev, nil
 	}
 	var target Target
 	found := false
@@ -190,7 +195,7 @@ func (s *Service) RunOnce(ctx context.Context, provider string) (Record, error) 
 	if !found {
 		return Record{}, fmt.Errorf("provider %q does not support WorkBuddy daily check-in", provider)
 	}
-	return s.runTarget(ctx, target, Day(s.now()), s.record(provider))
+	return s.runTarget(ctx, target, Day(s.now()), prev)
 }
 
 func (s *Service) runTarget(ctx context.Context, target Target, day string, prev Record) (Record, error) {
@@ -344,6 +349,14 @@ func terminalStatus(status string) bool {
 		return true
 	}
 	return false
+}
+
+// CanRunToday 判断某条签到记录是否还允许今天执行「立即签到」。
+// 已领取、已签到、活动未开启、不符合资格都属于终态，不应重复签到。
+func CanRunToday(rec Record) bool { return canRunToday(rec, time.Now()) }
+
+func canRunToday(rec Record, now time.Time) bool {
+	return rec.Status == "" || rec.Day != Day(now) || !terminalStatus(rec.Status)
 }
 
 func nextRetryAt(rec Record) time.Time {

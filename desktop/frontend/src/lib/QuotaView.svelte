@@ -154,7 +154,7 @@
               </label>
               <button type="button" class="btn btn-small btn-primary checkin-run" id={'btnQuotaCheckin-' + p.name}
                 disabled={isCheckinBusy(p.name, 'run') || checkinDoneOf(p)}
-                title={checkinDoneOf(p) ? '今日已签到，无需重复领取' : '使用当前 WorkBuddy 桌面登录态立即签到'}
+                title={checkinDoneOf(p) ? '今日已签到或活动已结束，无需重复领取' : '使用当前 WorkBuddy 桌面登录态立即签到'}
                 onclick={() => runWorkBuddyCheckin(p.name)}>
                 {isCheckinBusy(p.name, 'run') ? '签到中…' : '立即签到'}
               </button>

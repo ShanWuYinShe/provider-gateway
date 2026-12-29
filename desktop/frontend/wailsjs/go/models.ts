@@ -116,6 +116,7 @@ export namespace desktopapp {
 	export class DailyCheckinView {
 	    enabled: boolean;
 	    runnable: boolean;
+	    canRun: boolean;
 	    at: string;
 	    status?: string;
 	    credit?: number;
@@ -134,6 +135,7 @@ export namespace desktopapp {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.enabled = source["enabled"];
 	        this.runnable = source["runnable"];
+	        this.canRun = source["canRun"];
 	        this.at = source["at"];
 	        this.status = source["status"];
 	        this.credit = source["credit"];

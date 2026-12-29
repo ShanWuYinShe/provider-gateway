@@ -103,20 +103,32 @@ func TestWorkBuddyDailyCheckinSettingsAndView(t *testing.T) {
 		t.Fatal(err)
 	}
 	view = findProvider(t, app.GetState(), "workbuddy").DailyCheckin
-	if calls != 1 || view == nil || view.Status != providers.CheckinStatusClaimed || view.Credit != 100 || view.StreakDays != 3 {
+	if calls != 1 || view == nil || view.Status != providers.CheckinStatusClaimed || view.Credit != 100 || view.StreakDays != 3 || view.CanRun {
 		t.Fatalf("calls=%d checkin view=%+v", calls, view)
+	}
+	// 今日已领取后，立即签到按钮必须保持禁用，且重复点击不会再请求上游。
+	if _, err := app.RunWorkBuddyCheckin("workbuddy"); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("claimed checkin reran upstream: calls=%d", calls)
 	}
 }
 
 func TestRunWorkBuddyCheckinReturnsFailureInView(t *testing.T) {
 	app, _ := setupApp(t)
+	calls := 0
 	app.checkinSvc = checkin.New(func() []checkin.Target {
 		return []checkin.Target{{
 			Provider: "workbuddy",
 			Enabled:  true,
 			At:       "09:00",
 			Run: func(context.Context) (providers.CheckinResult, error) {
-				return providers.CheckinResult{}, errors.New("upstream boom")
+				calls++
+				if calls == 1 {
+					return providers.CheckinResult{}, errors.New("upstream boom")
+				}
+				return providers.CheckinResult{Status: providers.CheckinStatusAlready}, nil
 			},
 		}}
 	}, filepath.Join(t.TempDir(), "checkin-state.json"))
@@ -126,5 +138,26 @@ func TestRunWorkBuddyCheckinReturnsFailureInView(t *testing.T) {
 	}
 	if view.Status != "failed" || !strings.Contains(view.Error, "upstream boom") {
 		t.Fatalf("failure view = %+v", view)
+	}
+	if !view.CanRun {
+		t.Fatalf("failed checkin must remain runnable: %+v", view)
+	}
+	// 立即签到时上游返回 already（例如其他客户端已签到），应禁用按钮并刷新额度。
+	view, err = app.RunWorkBuddyCheckin("workbuddy")
+	if err != nil {
+		t.Fatalf("already checkin err = %v", err)
+	}
+	if view.Status != providers.CheckinStatusAlready || view.CanRun || calls != 2 {
+		t.Fatalf("already checkin view = %+v, calls=%d", view, calls)
+	}
+	stateView := findProvider(t, app.GetState(), "workbuddy").DailyCheckin
+	if stateView == nil || stateView.Status != providers.CheckinStatusAlready || stateView.CanRun {
+		t.Fatalf("state after already = %+v", stateView)
+	}
+	if _, err := app.RunWorkBuddyCheckin("workbuddy"); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("already checkin reran upstream: calls=%d", calls)
 	}
 }

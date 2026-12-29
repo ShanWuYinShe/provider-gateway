@@ -252,6 +252,39 @@ func TestServiceRunOnceBypassesScheduleAndReturnsResult(t *testing.T) {
 	}
 }
 
+func TestServiceRunOnceSkipsTerminalSameDayRecord(t *testing.T) {
+	now := testTime(2026, time.December, 29, 8, 0)
+	runs := 0
+	target := Target{
+		Provider: "workbuddy",
+		Enabled:  false,
+		At:       "09:00",
+		Run: func(context.Context) (providers.CheckinResult, error) {
+			runs++
+			return providers.CheckinResult{Status: providers.CheckinStatusAlready}, nil
+		},
+	}
+	s := quietService(func() []Target { return []Target{target} }, "", &now)
+	rec, err := s.RunOnce(context.Background(), "workbuddy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Status != providers.CheckinStatusAlready || runs != 1 || CanRunToday(rec) {
+		t.Fatalf("first RunOnce = %+v, runs=%d", rec, runs)
+	}
+	rec, err = s.RunOnce(context.Background(), "workbuddy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Status != providers.CheckinStatusAlready || runs != 1 {
+		t.Fatalf("repeat RunOnce = %+v, runs=%d", rec, runs)
+	}
+	now = testTime(2026, time.December, 30, 8, 0)
+	if !canRunToday(rec, now) {
+		t.Fatal("next day record should allow running")
+	}
+}
+
 func TestServiceDeleteClearsRecordAndState(t *testing.T) {
 	now := testTime(2026, time.December, 25, 9, 0)
 	statePath := filepath.Join(t.TempDir(), "checkin-state.json")
