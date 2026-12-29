@@ -63,10 +63,23 @@ jobs:
           sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.0-dev build-essential pkg-config
       - name: Desktop go vet and test
         run: cd desktop && go vet ./... && go test ./...
+
+      - name: Cache Wails CLI
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/go/bin/wails*
+          key: wails-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/go.mod', 'desktop/go.sum') }}
+
       - name: Install Wails CLI
         run: |
-          wails_version="$(cd desktop && go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)"
-          go install "github.com/wailsapp/wails/v2/cmd/wails@${wails_version}"
+          wails_bin="$(go env GOPATH)/bin/wails"
+          if [ -f "${wails_bin}.exe" ]; then
+            wails_bin="${wails_bin}.exe"
+          fi
+          if [ ! -f "${wails_bin}" ]; then
+            wails_version="$(cd desktop && go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)"
+            go install "github.com/wailsapp/wails/v2/cmd/wails@${wails_version}"
+          fi
           echo "$(go env GOPATH)/bin" >> "${GITHUB_PATH}"
       - name: Build desktop app
         run: make VERSION=ci ${{ matrix.make_target }}
