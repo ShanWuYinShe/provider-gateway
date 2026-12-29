@@ -2,6 +2,7 @@
   import { ui, refresh, call, enabledCountOf, providerSearchMatches, providerVisibleModels, clearProviderSearch, copyText, confirmDialog, showError, MODEL_PAGE_SIZE } from './store.svelte.js';
   import { fmtCtx, providerTypeLabel } from './utils.js';
   import Icon from './Icon.svelte';
+  import SecretToggle from './SecretToggle.svelte';
 
   let activeIndex = $derived((ui.state?.providers || []).findIndex((p) => p.name === ui.activeProvider));
   let activeProviderObj = $derived((ui.state?.providers || [])[activeIndex] || null);
@@ -27,6 +28,8 @@
   let showKeyRow = $derived(Boolean(p && !p.isWorkBuddy && ((p.keyEnvs && p.keyEnvs.length) || p.type === 'custom' || p.apiKeySet)));
   let keyText = $derived(!p?.apiKeySet ? '未配置' : (p.apiKeyFromEnv ? '已配置 · 环境变量' : '已配置'));
   let keyVisibleNow = $derived(Boolean(p && ui.keyVisible[p.name]));
+  let hasKeyDraft = $derived(Boolean(p && hasProviderKeyDraft(p)));
+  let showKeyToggle = $derived(Boolean(p && (p.apiKeySet || hasKeyDraft)));
   let infos = $derived(p ? endpointInfo(p) : null);
   let query = $derived(p ? (ui.providerSearchText[p.name] || '').trim() : '');
   let models = $derived(p ? shownModels(p) : []);
@@ -41,9 +44,12 @@
   }
   function busyKey(name, action) { return name + ':' + action; }
   function isBusy(name, action) { return Boolean(ui.busy[busyKey(name, action)]); }
+  function hasProviderKeyDraft(provider) {
+    return Object.prototype.hasOwnProperty.call(ui.providerKeys, provider.name);
+  }
 
   async function toggleProviderKey(p) {
-    if (ui.keyVisible[p.name] || !p.apiKeySet || ui.providerKeys[p.name]) {
+    if (ui.keyVisible[p.name] || !p.apiKeySet || hasProviderKeyDraft(p)) {
       ui.keyVisible[p.name] = !ui.keyVisible[p.name];
       return;
     }
@@ -245,19 +251,17 @@
         <div class="key-row">
           <label class="key-row-label" for={'provider-key-' + p.name}>上游 API 密钥</label>
           <span class={"key-status " + (p.apiKeySet ? "is-set" : "is-unset")} title={p.apiKeyFromEnv ? '环境变量 ' + p.apiKeyFromEnv : ''}>{keyText}</span>
-          <div class={"key-input-wrap" + (p.apiKeySet ? " has-toggle" : "")}>
+          <div class={"key-input-wrap" + (showKeyToggle ? " has-toggle" : "")}>
             <input id={'provider-key-' + p.name} type={keyVisibleNow ? 'text' : 'password'}
               value={ui.providerKeys[p.name] || ''}
               oninput={(ev) => ui.providerKeys[p.name] = ev.currentTarget.value}
               placeholder={p.apiKeySet ? '••••••••••••' : '未配置，输入新的 API Key'}
               title={p.apiKeySet ? (p.apiKeyFromEnv ? '当前由环境变量 ' + p.apiKeyFromEnv + ' 提供；输入新 Key 可保存到配置并覆盖' : '输入新 Key 可替换；清空并保存 = 清除') : ''}
               autocomplete="off" spellcheck="false" />
-            {#if p.apiKeySet}
-              <button type="button" class={"key-reveal" + (keyVisibleNow ? " is-visible" : "")} data-action="toggle-provider-key" data-provider={p.name}
-                aria-label={(keyVisibleNow ? '隐藏 ' : '显示 ') + p.name + ' 的上游 API 密钥'} aria-pressed={keyVisibleNow ? 'true' : 'false'}
-                title={keyVisibleNow ? '隐藏密钥' : '显示密钥'} disabled={isBusy(p.name, 'loadKey')} onclick={() => toggleProviderKey(p)}>
-                <Icon name={keyVisibleNow ? 'eyeOff' : 'eye'} size={15} />
-              </button>
+            {#if showKeyToggle}
+              <SecretToggle visible={keyVisibleNow} label={p.name + ' 的上游 API 密钥'}
+                data-action="toggle-provider-key" data-provider={p.name}
+                disabled={isBusy(p.name, 'loadKey')} onclick={() => toggleProviderKey(p)} />
             {/if}
           </div>
           <button class="btn btn-small" disabled={isBusy(p.name, 'saveKey')} onclick={() => saveProviderKey(p)}>保存密钥</button>
