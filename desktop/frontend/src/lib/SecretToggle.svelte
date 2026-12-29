@@ -12,5 +12,5 @@
   title={command + '（当前' + (visible ? '已显示' : '已隐藏') + '）'}
   {...rest}
   onclick={onclick}>
-  <Icon name={visible ? 'eye' : 'eyeOff'} size={15} />
+  <Icon name={visible ? 'eyeOff' : 'eye'} size={15} />
 </button>
