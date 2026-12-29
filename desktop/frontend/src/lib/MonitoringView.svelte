@@ -1,6 +1,7 @@
 <script>
   import { ui, displayModelName, showDialog } from './store.svelte.js';
   import { providerTypeLabel } from './utils.js';
+  import PageHeader from './PageHeader.svelte';
 
   const empty = { recentLimit: 100, totalRequests: 0, providers: [], clients: [], recent: [] };
   let monitoring = $derived(ui.state?.monitoring || empty);
@@ -33,18 +34,22 @@
     };
   });
 
+  function trim1(n) {
+    const s = Number(n).toFixed(1);
+    return s.endsWith('.0') ? s.slice(0, -2) : s;
+  }
   function fmtCompact(n) {
     const v = Number(n || 0);
-    if (v >= 1000000000) return (v / 1000000000).toFixed(1) + 'B';
-    if (v >= 1000000) return (v / 1000000).toFixed(1) + 'M';
-    if (v >= 1000) return (v / 1000).toFixed(1) + 'k';
+    if (v >= 1000000000) return trim1(v / 1000000000) + 'B';
+    if (v >= 1000000) return trim1(v / 1000000) + 'M';
+    if (v >= 1000) return trim1(v / 1000) + 'k';
     return String(Math.round(v));
   }
   function fmtRate(rate) {
-    return rate == null ? '—' : Number(rate).toFixed(1) + '%';
+    return rate == null ? '—' : trim1(Number(rate)) + '%';
   }
   function fmtCacheRate(rate) {
-    return rate == null ? '—' : Number(rate).toFixed(3) + '%';
+    return rate == null ? '—' : Number(rate).toFixed(1) + '%';
   }
   function fmtDuration(ms) {
     if (ms == null) return '—';
@@ -55,31 +60,35 @@
     if (!s) return '—';
     const d = new Date(s);
     if (isNaN(d.getTime())) return s;
+    const pad = (n) => String(n).padStart(2, '0');
+    const hm = pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
     const today = new Date();
-    if (d.toDateString() === today.toDateString()) return d.toLocaleTimeString();
-    return d.toLocaleString(undefined, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+    if (d.toDateString() === today.toDateString()) return hm;
+    return pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
   }
   function providerStatus(metric) {
     if (!metric || !metric.requests) return ['暂无请求', 'chip-muted'];
     if (metric.lastStatus >= 400) return ['最近失败', 'chip-danger'];
-    if (metric.errors > 0) return ['部分异常', 'chip-warn'];
+    if ((metric.successRate || 0) < 95) return ['成功率偏低', 'chip-warn'];
     return ['正常', 'chip-success'];
   }
   function protocolLabel(p) {
     return ({ openai: 'Chat', anthropic: 'Anthropic', responses: 'Responses' })[p] || p || '—';
   }
+  function openErrorDetail(r) {
+    showDialog({
+      kind: 'error',
+      title: '请求失败详情（HTTP ' + r.status + '）',
+      message: r.error || '',
+      detail: '模型：' + displayModelName(ui.state, r.provider, r.model) + '\n客户端：' + r.client + '\n时间：' + fmtAt(r.startedAt)
+    });
+  }
 </script>
 
-<section id="monitorView" class="monitor-view" aria-labelledby="monitorViewTitle">
-  <header class="export-hero">
-    <div class="export-hero-text">
-      <h1 id="monitorViewTitle">Provider 调用监控</h1>
-      <p class="export-lead">本次运行期间的请求状态、Token 与缓存命中率，重启应用后清空。</p>
-    </div>
-    <div class="quota-hero-actions">
-      <span class="hero-chip">自动刷新</span>
-    </div>
-  </header>
+<section class="monitor-view" aria-labelledby="monitorViewTitle">
+  <PageHeader id="monitorViewTitle" title="调用监控" subtitle="当前进程内的请求统计、Token 用量与缓存命中率（重启应用后清空）">
+    <span class="meta-inline"><span class="mini-dot is-on"></span>每 4 秒自动刷新</span>
+  </PageHeader>
 
   <div class="monitor-summary">
     <div class="card monitor-summary-card">
@@ -95,12 +104,12 @@
     <div class="card monitor-summary-card">
       <span class="monitor-summary-label">Token 消耗</span>
       <strong>{fmtCompact((summary.input || 0) + (summary.output || 0))}</strong>
-      <span class="monitor-summary-sub">输入 {fmtCompact(summary.input)} · 输出 {fmtCompact(summary.output)}</span>
+      <span class="monitor-summary-sub">入 {fmtCompact(summary.input)} / 出 {fmtCompact(summary.output)}</span>
     </div>
     <div class="card monitor-summary-card">
       <span class="monitor-summary-label">缓存命中率</span>
       <strong>{fmtCacheRate(summary.cacheHitRate)}</strong>
-      <span class="monitor-summary-sub">按服务商返回的数据计算</span>
+      <span class="monitor-summary-sub">按服务商返回数据计算</span>
     </div>
   </div>
 
@@ -112,16 +121,16 @@
       </div>
     </div>
     <div class="monitor-table-wrap">
-      <table class="monitor-table monitor-provider-table">
+      <table class="monitor-table monitor-table-providers">
         <thead>
           <tr>
             <th>Provider</th>
             <th>状态</th>
             <th class="num">请求</th>
             <th class="num">成功率</th>
-            <th class="num">平均耗时</th>
+            <th class="num">耗时</th>
             <th class="num">输入 / 输出</th>
-            <th class="num">缓存命中</th>
+            <th class="num">缓存</th>
             <th>最近请求</th>
           </tr>
         </thead>
@@ -129,16 +138,16 @@
           {#each providerRows as row (row.provider.name)}
             <tr>
               <td>
-                <div class="monitor-primary">{row.provider.name}</div>
-                <div class="monitor-secondary">{row.provider.label || providerTypeLabel(row.provider)}</div>
+                <div class="monitor-primary cell-ellipsis">{row.provider.label || row.provider.name}</div>
+                <div class="monitor-secondary cell-ellipsis">{row.provider.name}</div>
               </td>
-              <td><span class="chip {providerStatus(row.metric)[1]}" title={row.metric?.lastError || ''}>{providerStatus(row.metric)[0]}</span></td>
+              <td><span class="chip {providerStatus(row.metric)[1]}" title={row.metric?.lastError || (row.metric ? '累计错误 ' + (row.metric.errors || 0) + ' 次' : '')}>{providerStatus(row.metric)[0]}</span></td>
               <td class="num">{fmtCompact(row.metric?.requests)}</td>
               <td class="num">{fmtRate(row.metric?.requests ? row.metric.successRate : null)}</td>
               <td class="num">{fmtDuration(row.metric?.requests ? row.metric.avgDurationMs : null)}</td>
               <td class="num">{row.metric ? fmtCompact(row.metric.inputTokens) + ' / ' + fmtCompact(row.metric.outputTokens) : '—'}</td>
-              <td class="num" title={row.metric?.cacheHitRate == null ? '该渠道暂未提供缓存统计' : ''}>{fmtCacheRate(row.metric?.cacheHitRate)}</td>
-              <td>{fmtAt(row.metric?.lastRequestAt)}</td>
+              <td class="num">{fmtCacheRate(row.metric?.cacheHitRate)}</td>
+              <td class="num">{fmtAt(row.metric?.lastRequestAt)}</td>
             </tr>
           {/each}
         </tbody>
@@ -155,26 +164,26 @@
     </div>
     {#if (monitoring.clients || []).length}
       <div class="monitor-table-wrap monitor-clients-scroll">
-        <table class="monitor-table monitor-table-compact">
+        <table class="monitor-table monitor-table-clients">
           <thead>
             <tr>
               <th>客户端</th>
               <th class="num">请求</th>
               <th class="num">成功率</th>
               <th class="num">Token</th>
-              <th class="num">缓存命中</th>
+              <th class="num">缓存</th>
               <th>最近使用</th>
             </tr>
           </thead>
           <tbody>
             {#each monitoring.clients as c (c.client)}
               <tr>
-                <td><div class="monitor-primary">{c.client}</div></td>
+                <td><div class="monitor-primary cell-ellipsis">{c.client}</div></td>
                 <td class="num">{fmtCompact(c.requests)}</td>
                 <td class="num">{fmtRate(c.requests ? c.successRate : null)}</td>
                 <td class="num">{fmtCompact((c.inputTokens || 0) + (c.outputTokens || 0))}</td>
                 <td class="num">{fmtCacheRate(c.cacheHitRate)}</td>
-                <td>{fmtAt(c.lastSeenAt)}</td>
+                <td class="num">{fmtAt(c.lastSeenAt)}</td>
               </tr>
             {/each}
           </tbody>
@@ -189,42 +198,43 @@
     <div class="monitor-section-head">
       <div>
         <h2 id="recentRequestsTitle">最近请求</h2>
-        <p>最近 {monitoring.recentLimit} 条请求（含失败）；点击错误信息可查看详情，不保存请求正文。</p>
+        <p>最近 {monitoring.recentLimit} 条请求（含失败）；失败记录可点击查看错误详情，不保存请求正文。</p>
       </div>
     </div>
     {#if (monitoring.recent || []).length}
       <div class="monitor-table-wrap">
-        <table class="monitor-table monitor-recent-table">
+        <table class="monitor-table monitor-table-recent">
           <thead>
             <tr>
               <th>时间</th>
               <th>模型</th>
               <th>客户端</th>
-              <th class="num">状态</th>
+              <th>状态</th>
               <th class="num">耗时</th>
               <th class="num">输入 / 输出</th>
-              <th class="num">缓存命中</th>
-              <th>错误</th>
+              <th class="num">缓存</th>
             </tr>
           </thead>
           <tbody>
             {#each monitoring.recent as r (r.id)}
               <tr>
-                <td class="mono">{fmtAt(r.startedAt)}</td>
+                <td class="mono">{fmtAt(r.startedAt).split(' ').pop()}</td>
                 <td>
-                  <div class="monitor-primary" title={r.model || ''}><span class="mono">{displayModelName(ui.state, r.provider, r.model)}</span></div>
+                  <div class="monitor-primary cell-ellipsis model-cell" title={displayModelName(ui.state, r.provider, r.model)}><span class="mono">{displayModelName(ui.state, r.provider, r.model)}</span></div>
                   <div class="monitor-secondary">{protocolLabel(r.protocol)} · {r.stream ? '流式' : '非流式'}</div>
                 </td>
-                <td>{r.client}</td>
-                <td class="num"><span class="monitor-status {r.status >= 400 ? 'is-error' : ''}">{r.status}</span></td>
+                <td><div class="cell-ellipsis client-cell" title={r.client}>{r.client}</div></td>
+                <td>
+                  <div class="status-cell">
+                    <span class={"monitor-status " + (r.status >= 400 ? 'is-error' : '')}>{r.status}</span>
+                    {#if r.error}
+                      <button type="button" class="error-detail-link" title={r.error} onclick={() => openErrorDetail(r)}>详情</button>
+                    {/if}
+                  </div>
+                </td>
                 <td class="num">{fmtDuration(r.durationMs)}</td>
                 <td class="num">{fmtCompact(r.inputTokens)} / {fmtCompact(r.outputTokens)}</td>
                 <td class="num">{fmtCacheRate(r.cacheHitRate)}</td>
-                <td class="monitor-error">
-                  {#if r.error}
-                    <button type="button" class="monitor-error-btn" title={r.error} onclick={() => showDialog({ kind: 'error', title: '请求失败详情（HTTP ' + r.status + '）', message: r.error, detail: '模型：' + displayModelName(ui.state, r.provider, r.model) + '\n客户端：' + r.client + '\n时间：' + fmtAt(r.startedAt) })}>{r.error}</button>
-                  {:else}—{/if}
-                </td>
               </tr>
             {/each}
           </tbody>

@@ -30,7 +30,7 @@ func run() {
 		MinHeight:         600,
 		HideWindowOnClose: true,
 		AssetServer:       &assetserver.Options{Assets: assets},
-		BackgroundColour:  &options.RGBA{R: 18, G: 20, B: 26, A: 1},
+		BackgroundColour:  &options.RGBA{R: 246, G: 245, B: 241, A: 255},
 		Linux: &linux.Options{
 			Icon: appIconPNG,
 			// Wails 在 Linux 选项为空时默认禁用 GPU；显式设置图标后保持原行为。
