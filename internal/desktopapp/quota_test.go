@@ -18,7 +18,7 @@ func TestAddBuiltinProviderAndQuotaState(t *testing.T) {
 	data, _ := json.Marshal(map[string]any{
 		"listen": "127.0.0.1:11438",
 		"providers": map[string]any{
-			"deepseek": map[string]any{"enabled": false},
+			"deepseek": map[string]any{"enabled": false, "modelsUrl": offlineModelsURL(t)},
 		},
 	})
 	if err := os.WriteFile(cfgPath, data, 0600); err != nil {
@@ -94,7 +94,7 @@ func TestRefreshQuotasPopulatesViews(t *testing.T) {
 					"remaining": "balance_infos[0].total_balance",
 				},
 			},
-			"opencode-go":  map[string]any{"enabled": false},
+			"opencode-go":  map[string]any{"enabled": false, "modelsUrl": offlineModelsURL(t)},
 			"workbuddy":    map[string]any{"enabled": false, "type": "workbuddy"},
 			"workbuddy-ai": map[string]any{"enabled": false, "type": "workbuddy"},
 		},
@@ -135,7 +135,7 @@ func TestRefreshProviderQuotaOnlyUpdatesOneProvider(t *testing.T) {
 			"deepseek": map[string]any{
 				"enabled": true, "baseUrl": up.URL, "apiKey": "ds-test",
 			},
-			"opencode-go":  map[string]any{"enabled": false},
+			"opencode-go":  map[string]any{"enabled": false, "modelsUrl": offlineModelsURL(t)},
 			"workbuddy":    map[string]any{"enabled": false, "type": "workbuddy"},
 			"workbuddy-ai": map[string]any{"enabled": false, "type": "workbuddy"},
 		},

@@ -68,8 +68,8 @@ func setupCodexHome(t *testing.T) (string, string) {
 	doc := map[string]any{
 		"listen": "127.0.0.1:11437",
 		"providers": map[string]any{
-			"deepseek":     map[string]any{"enabled": true},
-			"opencode-go":  map[string]any{"enabled": true},
+			"deepseek":     map[string]any{"enabled": true, "modelsUrl": offlineModelsURL(t)},
+			"opencode-go":  map[string]any{"enabled": true, "modelsUrl": offlineModelsURL(t)},
 			"workbuddy":    map[string]any{"enabled": false, "type": "workbuddy"},
 			"workbuddy-ai": map[string]any{"enabled": false, "type": "workbuddy"},
 		},

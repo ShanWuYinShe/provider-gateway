@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,15 @@ import (
 	"providergateway/internal/registry"
 )
 
+func offlineModelsURL(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL + "/models"
+}
+
 func setupApp(t *testing.T) (*App, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -24,8 +34,8 @@ func setupApp(t *testing.T) (*App, string) {
 	doc := map[string]any{
 		"listen": "127.0.0.1:11437",
 		"providers": map[string]any{
-			"deepseek":     map[string]any{"enabled": true},
-			"opencode-go":  map[string]any{"enabled": true},
+			"deepseek":     map[string]any{"enabled": true, "modelsUrl": offlineModelsURL(t)},
+			"opencode-go":  map[string]any{"enabled": true, "modelsUrl": offlineModelsURL(t)},
 			"workbuddy":    map[string]any{"enabled": false, "type": "workbuddy"},
 			"workbuddy-ai": map[string]any{"enabled": false, "type": "workbuddy"},
 		},
@@ -437,8 +447,8 @@ func TestHarnessAutoSyncOptions(t *testing.T) {
 	doc := map[string]any{
 		"listen": "127.0.0.1:11437",
 		"providers": map[string]any{
-			"deepseek":     map[string]any{"enabled": false},
-			"opencode-go":  map[string]any{"enabled": false},
+			"deepseek":     map[string]any{"enabled": false, "modelsUrl": offlineModelsURL(t)},
+			"opencode-go":  map[string]any{"enabled": false, "modelsUrl": offlineModelsURL(t)},
 			"workbuddy":    map[string]any{"enabled": false, "type": "workbuddy"},
 			"workbuddy-ai": map[string]any{"enabled": false, "type": "workbuddy"},
 		},
@@ -566,8 +576,8 @@ func TestModelDisplayNameAliasKeepsIDRoutingAndPrice(t *testing.T) {
 		"listen": "127.0.0.1:11437",
 		"providers": map[string]any{
 			"workbuddy":    map[string]any{"enabled": true, "models": []string{"glm-5.3"}},
-			"deepseek":     map[string]any{"enabled": false},
-			"opencode-go":  map[string]any{"enabled": false},
+			"deepseek":     map[string]any{"enabled": false, "modelsUrl": offlineModelsURL(t)},
+			"opencode-go":  map[string]any{"enabled": false, "modelsUrl": offlineModelsURL(t)},
 			"workbuddy-ai": map[string]any{"enabled": false, "type": "workbuddy"},
 		},
 	}
@@ -650,9 +660,9 @@ func TestModelDisplayNameRestoredOnNew(t *testing.T) {
 	doc := map[string]any{
 		"listen": "127.0.0.1:11437",
 		"providers": map[string]any{
-			"deepseek":     map[string]any{"enabled": true, "models": []string{"deepseek-flash"}},
+			"deepseek":     map[string]any{"enabled": true, "models": []string{"deepseek-flash"}, "modelsUrl": offlineModelsURL(t)},
 			"workbuddy":    map[string]any{"enabled": false, "type": "workbuddy"},
-			"opencode-go":  map[string]any{"enabled": false},
+			"opencode-go":  map[string]any{"enabled": false, "modelsUrl": offlineModelsURL(t)},
 			"workbuddy-ai": map[string]any{"enabled": false, "type": "workbuddy"},
 		},
 		"modelDisplayNames": map[string]string{"deepseek/deepseek-flash": "deepseek/v4-flash"},
@@ -702,9 +712,9 @@ func TestModelDisplayNameAllowsDisabledModel(t *testing.T) {
 	doc := map[string]any{
 		"listen": "127.0.0.1:11437",
 		"providers": map[string]any{
-			"deepseek":     map[string]any{"enabled": true, "models": []string{"other"}},
+			"deepseek":     map[string]any{"enabled": true, "models": []string{"other"}, "modelsUrl": offlineModelsURL(t)},
 			"workbuddy":    map[string]any{"enabled": false, "type": "workbuddy"},
-			"opencode-go":  map[string]any{"enabled": false},
+			"opencode-go":  map[string]any{"enabled": false, "modelsUrl": offlineModelsURL(t)},
 			"workbuddy-ai": map[string]any{"enabled": false, "type": "workbuddy"},
 		},
 	}
