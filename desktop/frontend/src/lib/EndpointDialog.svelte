@@ -1,12 +1,18 @@
 <script>
   import { ui, refresh, selectProvider } from './store.svelte.js';
   import Icon from './Icon.svelte';
+  import SecretToggle from './SecretToggle.svelte';
 
   let dialogEl;
   let advancedOpen = $state(false);
+  let endpointKeyVisible = $state(false);
 
   $effect(() => {
-    if (!ui.endpointDialogOpen) { advancedOpen = false; return; }
+    if (!ui.endpointDialogOpen) {
+      advancedOpen = false;
+      endpointKeyVisible = false;
+      return;
+    }
     const f = ui.endpointForm;
     advancedOpen = Boolean(
       (f.modelsUrl || '').trim() || (f.quotaUrl || '').trim() || (f.quotaFormat || '').trim() ||
@@ -69,6 +75,7 @@
       delete ui.busy.endpointSave;
     }
   }
+  let showEndpointKeyToggle = $derived(Boolean(ui.endpointForm.apiKey));
 </script>
 
 <dialog id="endpointDialog" class="endpoint-dialog" bind:this={dialogEl} aria-labelledby="endpointDialogTitle" onclose={() => ui.endpointDialogOpen = false} onclick={(ev) => { if (ev.target === ev.currentTarget) ui.endpointDialogOpen = false; }} tabindex="-1">
@@ -89,10 +96,18 @@
           <input id="epName" type="text" bind:value={ui.endpointForm.name} disabled={Boolean(ui.endpointEditingName)} spellcheck="false" autocomplete="off" placeholder="例如 acme" maxlength="64" />
           <small>用于区分渠道，仅限小写字母、数字、点、下划线和连字符。</small>
         </label>
-        <label class={"form-field" + (ui.endpointEditingName ? " hidden" : "")} id="epKeyRow"><span>API 密钥（可选）</span>
-          <input id="epKey" type="password" bind:value={ui.endpointForm.apiKey} autocomplete="off" placeholder="留空 = 无鉴权" />
+        <div class={"form-field" + (ui.endpointEditingName ? " hidden" : "")} id="epKeyRow">
+          <label for="epKey">API 密钥（可选）</label>
+          <div class={"key-input-wrap" + (showEndpointKeyToggle ? " has-toggle" : "")}>
+            <input id="epKey" type={endpointKeyVisible ? 'text' : 'password'} bind:value={ui.endpointForm.apiKey}
+              autocomplete="off" spellcheck="false" placeholder="留空 = 无鉴权" />
+            {#if showEndpointKeyToggle}
+              <SecretToggle visible={endpointKeyVisible} label="API 密钥"
+                data-action="toggle-endpoint-key" onclick={() => endpointKeyVisible = !endpointKeyVisible} />
+            {/if}
+          </div>
           <small>仅保存在本机。添加后也可在渠道卡片上修改。</small>
-        </label>
+        </div>
       </div>
       <fieldset class="form-fieldset">
         <legend>支持协议 *（可多选）</legend>

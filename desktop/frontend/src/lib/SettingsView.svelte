@@ -1,27 +1,30 @@
 <script>
   import { ui, refresh, call, showError } from './store.svelte.js';
   import Icon from './Icon.svelte';
+  import SecretToggle from './SecretToggle.svelte';
 
   let listenInput = $state('');
-  let previousListen = '';
+  let listenDirty = $state(false);
   let proxyInput = $state('');
-  let previousProxy = '';
+  let proxyDirty = $state(false);
   let gatewayKey = $state('');
   let gatewayKeyVisible = $state(false);
+  let gatewayKeyLoaded = $state(false);
 
   $effect(() => {
     const st = ui.state;
     if (!st) return;
-    if (listenInput === '' || listenInput === previousListen) listenInput = st.listen;
-    previousListen = st.listen;
-    if (proxyInput === '' || proxyInput === previousProxy) proxyInput = st.proxy || '';
-    previousProxy = st.proxy || '';
+    if (!listenDirty) listenInput = st.listen || '';
+    if (!proxyDirty) proxyInput = st.proxy || '';
   });
 
   async function toggleGatewayKey() {
     const show = !gatewayKeyVisible;
-    if (show && !gatewayKey && ui.state?.gatewayKeySet) {
-      try { gatewayKey = await window.go.main.App.GetGatewayAPIKey(); }
+    if (show && ui.state?.gatewayKeySet && !gatewayKeyLoaded) {
+      try {
+        gatewayKey = await window.go.main.App.GetGatewayAPIKey();
+        gatewayKeyLoaded = true;
+      }
       catch (e) { await showError('读取网关密钥失败', e); return; }
     }
     gatewayKeyVisible = show;
@@ -33,21 +36,33 @@
       await window.go.main.App.SetGatewayAPIKey(value);
       gatewayKey = '';
       gatewayKeyVisible = false;
+      gatewayKeyLoaded = false;
       await refresh();
     } catch (e) { await showError('设置网关密钥失败', e); }
   }
 
   async function saveListen() {
-    try { await window.go.main.App.SetListen(listenInput); await refresh(); }
+    const value = listenInput;
+    try {
+      await window.go.main.App.SetListen(value);
+      await refresh();
+      if (listenInput === value) listenDirty = false;
+    }
     catch (e) { await showError('设置监听地址失败', e); }
   }
 
   async function saveProxy() {
-    try { await window.go.main.App.SetProxy(proxyInput); await refresh(); }
+    const value = proxyInput;
+    try {
+      await window.go.main.App.SetProxy(value);
+      await refresh();
+      if (proxyInput === value) proxyDirty = false;
+    }
     catch (e) { await showError('设置上游代理失败', e); }
   }
 
   let proxyEnabled = $derived(Boolean((ui.state?.proxy || '').trim()));
+  let showGatewayKeyToggle = $derived(Boolean(ui.state?.gatewayKeySet || gatewayKey));
 </script>
 
 <section id="settingsView" class="settings-view" aria-labelledby="settingsTitle">
@@ -76,7 +91,7 @@
         <div class="input-group">
           <input id="proxyInput" type="text" spellcheck="false" autocomplete="off"
             placeholder="例如 http://127.0.0.1:7890 或 http://user:pass@127.0.0.1:7890"
-            bind:value={proxyInput} />
+            bind:value={proxyInput} oninput={() => { proxyDirty = true; }} />
           <button id="btnProxy" type="button" class="btn btn-small" aria-label="保存上游代理" onclick={saveProxy}>保存</button>
         </div>
         <p class="settings-hint">留空并保存即恢复系统环境变量代理（HTTP_PROXY / HTTPS_PROXY）；支持带账号密码的 <code>http://user:pass@host:port</code>。代理热更新无需重启网关或桌面 App。</p>
@@ -97,7 +112,8 @@
           <span class="chip chip-muted">当前：{ui.state?.listen || '—'}</span>
         </div>
         <div class="input-group">
-          <input id="listenInput" type="text" spellcheck="false" autocomplete="off" bind:value={listenInput} />
+          <input id="listenInput" type="text" spellcheck="false" autocomplete="off"
+            bind:value={listenInput} oninput={() => { listenDirty = true; }} />
           <button id="btnListen" type="button" class="btn btn-small" aria-label="保存监听地址" onclick={saveListen}>保存</button>
         </div>
         <p class="settings-hint">默认 <code>127.0.0.1:11435</code>；改为非回环地址时务必同时设置网关密钥。</p>
@@ -109,19 +125,13 @@
           </span>
         </div>
         <div class="input-group">
-          <div class={"key-input-wrap" + (ui.state?.gatewayKeySet ? " has-toggle" : "")}>
+          <div class={"key-input-wrap" + (showGatewayKeyToggle ? " has-toggle" : "")}>
             <input id="keyInput" type={gatewayKeyVisible ? 'text' : 'password'} autocomplete="off" spellcheck="false" data-gateway-key
               placeholder={ui.state?.gatewayKeySet ? '••••••••••••' : '未设置，输入新的网关密钥'}
               bind:value={gatewayKey} />
-            {#if ui.state?.gatewayKeySet}
-              <button type="button" class={"key-reveal" + (gatewayKeyVisible ? " is-visible" : "")}
-                data-action="toggle-gateway-key"
-                aria-label={gatewayKeyVisible ? '隐藏网关密钥' : '显示网关密钥'}
-                aria-pressed={gatewayKeyVisible ? 'true' : 'false'}
-                title={gatewayKeyVisible ? '隐藏密钥' : '显示密钥'}
-                onclick={toggleGatewayKey}>
-                <Icon name={gatewayKeyVisible ? 'eyeOff' : 'eye'} size={15} />
-              </button>
+            {#if showGatewayKeyToggle}
+              <SecretToggle visible={gatewayKeyVisible} label="网关密钥"
+                data-action="toggle-gateway-key" onclick={toggleGatewayKey} />
             {/if}
           </div>
           <button id="btnKey" type="button" class="btn btn-small" aria-label="保存网关密钥" onclick={saveGatewayKey}>保存</button>
