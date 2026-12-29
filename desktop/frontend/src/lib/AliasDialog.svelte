@@ -1,13 +1,23 @@
 <script>
+  import { tick } from 'svelte';
   import { ui, refresh } from './store.svelte.js';
   import Icon from './Icon.svelte';
 
   let dialogEl = $state(null);
+  let inputEl = $state(null);
+  let focusedOpen = false;
 
   $effect(() => {
+    if (ui.aliasDialogOpen && ui.aliasEditing) {
+      if (!focusedOpen) {
+        focusedOpen = true;
+        tick().then(() => inputEl?.focus());
+      }
+    } else {
+      focusedOpen = false;
+    }
     if (!dialogEl) return;
     if (ui.aliasDialogOpen && ui.aliasEditing && !dialogEl.open) dialogEl.showModal();
-    else if ((!ui.aliasDialogOpen || !ui.aliasEditing) && dialogEl.open) dialogEl.close();
   });
 
   function onClose() {
@@ -41,29 +51,29 @@
     ev.preventDefault();
     onClose();
   }
-  function onBackdropClick(ev) {
-    if (ev.target === ev.currentTarget) onClose();
-  }
 </script>
 
 {#if ui.aliasDialogOpen && ui.aliasEditing}
   <dialog id="aliasDialog" class="message-dialog" bind:this={dialogEl}
     aria-labelledby="aliasDialogTitle" aria-describedby="aliasDialogBody"
-    onclose={onClose} oncancel={onCancel} onclick={onBackdropClick} tabindex="-1">
-    <div class="message-dialog-head">
-      <div class="message-dialog-icon is-info" aria-hidden="true"><Icon name="tag" size={18} /></div>
-      <div class="message-dialog-heading">
+    onclose={onClose} oncancel={onCancel}
+    onclick={(ev) => { if (ev.target === ev.currentTarget) onClose(); }}>
+    <div class="dialog-head message-head-plain">
+      <div>
         <h2 id="aliasDialogTitle">设置模型展示别名</h2>
-        <p>只更改显示名称，模型 ID、路由与费率均保持不变。</p>
+        <p class="dialog-hint">只更改显示名称，模型 ID、路由与费率均保持不变。</p>
       </div>
+      <button type="button" class="btn btn-ghost btn-icon" aria-label="关闭对话框" onclick={onClose}>
+        <Icon name="x" size={16} />
+      </button>
     </div>
-    <form onsubmit={(ev) => { ev.preventDefault(); saveAlias(); }}>
+    <form onsubmit={(ev) => { ev.preventDefault(); saveAlias(); }} class="dialog-form">
       <div id="aliasDialogBody" class="dialog-body">
         <label class="form-field" for="aliasInput">
           <span>展示别名</span>
-          <input id="aliasInput" type="text" maxlength="80" spellcheck="false" autocomplete="off"
+          <input id="aliasInput" bind:this={inputEl} type="text" maxlength="80" spellcheck="false" autocomplete="off"
             bind:value={ui.aliasValue} placeholder={'留空恢复默认：' + ui.aliasEditing.publicId} />
-          <small>留空并保存可恢复默认模型名；费率后缀（如 x0.69 / 免费）会自动附加在别名后。</small>
+          <small>留空并保存可恢复默认模型名；费率后缀会自动附加在别名后。</small>
         </label>
         <div class="alias-meta">
           <span>实际模型 ID</span>

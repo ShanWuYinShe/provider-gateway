@@ -75,6 +75,7 @@ export function showDialog(opts = {}) {
       confirmLabel: opts.confirmLabel || '确定',
       cancelLabel: opts.cancelLabel || '取消',
       hint: opts.hint || '',
+      danger: Boolean(opts.danger),
       resolve
     };
   });
@@ -97,7 +98,8 @@ export function confirmDialog(message, opts = {}) {
     message,
     hint: opts.hint || '',
     confirmLabel: opts.confirmLabel || '确定',
-    cancelLabel: opts.cancelLabel || '取消'
+    cancelLabel: opts.cancelLabel || '取消',
+    danger: Boolean(opts.danger)
   }).then(Boolean);
 }
 
@@ -346,7 +348,4 @@ export async function copyText(text, key) {
   if (!key) return;
   ui.copied[key] = true;
   setTimeout(() => { delete ui.copied[key]; }, 1200);
-}
-function iconCheck() {
-  return '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
 }
