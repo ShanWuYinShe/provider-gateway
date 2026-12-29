@@ -57,6 +57,8 @@ func (a *App) SetGatewayAPIKey(key string) error { return a.core.SetGatewayAPIKe
 
 func (a *App) GetGatewayAPIKey() string { return a.core.GetGatewayAPIKey() }
 
+func (a *App) SetProxy(raw string) error { return a.core.SetProxy(raw) }
+
 func (a *App) SetProviderAPIKey(provider, key string) error {
 	return a.core.SetProviderAPIKey(provider, key)
 }

@@ -1,6 +1,7 @@
 {
   "listen": "127.0.0.1:11435",
   "apiKey": "",
+  "proxy": "",
   "providers": {
     "deepseek": {
       "type": "custom",

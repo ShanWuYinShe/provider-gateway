@@ -189,6 +189,7 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 | --- | --- |
 | `listen` | 监听地址，默认 `127.0.0.1:11435`（也可用 `-listen` 或 `GATEWAY_LISTEN`） |
 | `apiKey` | 网关自身密钥，空=不校验（也可用 `GATEWAY_API_KEY`） |
+| `proxy` | 全局上游代理，支持 `http://` / `https://` / `socks5://`（带认证用 `http://user:pass@host:port`）；空=使用系统环境变量代理（`HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`）。也可用 `GATEWAY_PROXY` 覆盖，支持 `${ENV}` 展开。作用于所有上游请求（模型调用、模型目录、额度查询、WorkBuddy 签到），桌面端在「设置」页修改后即时热生效，无需重启 |
 | `providers.<name>.type` | `workbuddy` / `custom`（旧配置中的 `deepseek`、`opencode-go`、`openai-compatible` 自动兼容） |
 | `providers.<name>.apiKeyEnv` | 上游密钥的环境变量名（`apiKey` 字段可直接填值或 `${ENV}` 展开） |
 | `providers.<name>.enabled` | 是否启用该渠道（不启用则其模型不可见、也不会去读凭据） |
@@ -434,7 +435,7 @@ Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原
 
 ## 桌面版（Wails）
 
-`desktop/` 下是 Wails v2 桌面应用（与命令行版共用同一套核心：配置、注册表、三家适配、翻译与 HTTP 服务）。左侧栏固定显示工作区入口与网关设置，渠道列表独立滚动：每个渠道显示启用状态与「已启用/总数」计数，底部有醒目的「添加渠道」入口（内置预设一键添加 + 自定义端点），网关监听地址、网关密钥与启停按钮也在此处或顶部状态栏；右侧是渠道卡片、模型工作区与专门的 Harness 导出页：模型工具栏提供独立搜索（空格分词 AND 匹配）与「只显示已启用」筛选开关，可逐个勾选模型，也可对搜索匹配结果「启用筛选结果」或「只启用筛选结果」，渠道卡片支持整渠道启停、编辑/删除自定义端点、修改上游密钥（WorkBuddy 渠道使用桌面登录态，只显示「检查登录状态」而不显示通用 API Key 输入框；其余渠道密钥默认掩码显示并可切换查看）、刷新模型目录并检查 WorkBuddy 登录态；每个模型行显示可路由模型 ID 与独立费率标签，「复制 ID」一键复制 `provider/model`（顶部显示并支持复制统一 API URL）；Harness 导出页按启用模型生成 Codex 模型目录 `provider-gateway-models.json` 与 DSH YAML 补丁。所有改动自动写入配置文件（默认 `~/.provider-gateway/config.json`，与命令行版 `-config` 可指同一文件）。
+`desktop/` 下是 Wails v2 桌面应用（与命令行版共用同一套核心：配置、注册表、三家适配、翻译与 HTTP 服务）。左侧栏固定显示工作区入口、设置入口与启停按钮，渠道列表独立滚动：每个渠道显示启用状态与「已启用/总数」计数，底部有醒目的「添加渠道」入口（内置预设一键添加 + 自定义端点）；右侧是渠道卡片、模型工作区、专门的 Harness 导出页与统一的「设置」页：模型工具栏提供独立搜索（空格分词 AND 匹配）与「只显示已启用」筛选开关，可逐个勾选模型，也可对搜索匹配结果「启用筛选结果」或「只启用筛选结果」，渠道卡片支持整渠道启停、编辑/删除自定义端点、修改上游密钥（WorkBuddy 渠道使用桌面登录态，只显示「检查登录状态」而不显示通用 API Key 输入框；其余渠道密钥默认掩码显示并可切换查看）、刷新模型目录并检查 WorkBuddy 登录态；每个模型行显示可路由模型 ID 与独立费率标签，「复制 ID」一键复制 `provider/model`（顶部显示并支持复制统一 API URL）；Harness 导出页按启用模型生成 Codex 模型目录 `provider-gateway-models.json` 与 DSH YAML 补丁；「设置」页集中管理上游代理、网关监听地址与网关密钥。所有改动自动写入配置文件（默认 `~/.provider-gateway/config.json`，与命令行版 `-config` 可指同一文件）。
 
 「额度总览」页以紧凑卡片集中展示每个 provider 的剩余额度与限额用量（WorkBuddy 显示剩余 credits、DeepSeek 显示剩余金额、OpenCode Go 的 5 小时 / 每周 / 每月限额分别显示进度条与已用百分比、各窗口重置时间，限流时标红；由额度 JSON 的 `quotaFormat` 统一配置，配 `windows` 即可为任意自定义渠道开启多窗口进度条），自动刷新并支持手动「刷新额度」；未设置密钥显示「未设置密钥」，未配置额度接口显示「不支持」，不伪造数据。渠道卡片顶部也显示额度状态徽标。
 

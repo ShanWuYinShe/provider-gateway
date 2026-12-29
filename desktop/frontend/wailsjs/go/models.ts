@@ -402,6 +402,7 @@ export namespace desktopapp {
 	    listen: string;
 	    displayBase: string;
 	    apiBase: string;
+	    proxy: string;
 	    gatewayKeySet: boolean;
 	    running: boolean;
 	    serveErr: string;
@@ -426,6 +427,7 @@ export namespace desktopapp {
 	        this.listen = source["listen"];
 	        this.displayBase = source["displayBase"];
 	        this.apiBase = source["apiBase"];
+	        this.proxy = source["proxy"];
 	        this.gatewayKeySet = source["gatewayKeySet"];
 	        this.running = source["running"];
 	        this.serveErr = source["serveErr"];

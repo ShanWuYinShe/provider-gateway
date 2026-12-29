@@ -16,6 +16,7 @@ import (
 	"providergateway/internal/config"
 	"providergateway/internal/providers"
 	"providergateway/internal/server"
+	"providergateway/internal/upstream"
 )
 
 // version 由发布构建经 -ldflags "-X main.version=vX.Y.Z" 注入，未注入时为 dev。
@@ -46,6 +47,9 @@ func main() {
 	reg, runtimes, err := providers.Build(cfg)
 	if err != nil {
 		log.Fatalf("build providers: %v", err)
+	}
+	if err := upstream.SetProxy(cfg.Proxy); err != nil {
+		log.Fatalf("apply proxy: %v", err)
 	}
 
 	modelCount := len(reg.Models())
