@@ -553,7 +553,11 @@ func (a *App) SetListen(addr string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if addr == a.cfg.Listen {
-		return a.saveLocked()
+		if err := a.saveLocked(); err != nil {
+			return err
+		}
+		a.maybeSyncHarnessesLocked()
+		return nil
 	}
 	probe := *a.cfg
 	probe.Listen = addr
@@ -562,7 +566,11 @@ func (a *App) SetListen(addr string) error {
 	}
 	if !a.running {
 		a.cfg.Listen = addr
-		return a.saveLocked()
+		if err := a.saveLocked(); err != nil {
+			return err
+		}
+		a.maybeSyncHarnessesLocked()
+		return nil
 	}
 	// 运行中改地址：先在新地址上绑好监听，失败则保持旧服务不动；成功后切换并停掉旧服务。
 	listener, err := net.Listen("tcp", addr)
@@ -586,6 +594,7 @@ func (a *App) SetListen(addr string) error {
 		cancel()
 	}
 	a.serveAsync(srv, listener)
+	a.maybeSyncHarnessesLocked()
 	return nil
 }
 
@@ -593,7 +602,11 @@ func (a *App) SetGatewayAPIKey(key string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.cfg.APIKey = strings.TrimSpace(key)
-	return a.saveLocked()
+	if err := a.saveLocked(); err != nil {
+		return err
+	}
+	a.maybeSyncHarnessesLocked()
+	return nil
 }
 
 // SetProxy 保存并全局应用上游代理（留空=跟随系统环境变量代理）。
@@ -671,6 +684,7 @@ func (a *App) SetProviderEnabled(name string, enabled bool) error {
 	}
 	a.syncProviderLocked(name)
 	a.syncCodexCatalogLocked()
+	a.maybeSyncHarnessesLocked()
 	return nil
 }
 
@@ -733,6 +747,7 @@ func (a *App) SetModelEnabled(provider, modelID string, enabled bool) error {
 	}
 	a.syncProviderLocked(provider)
 	a.syncCodexCatalogLocked()
+	a.maybeSyncHarnessesLocked()
 	return nil
 }
 
@@ -759,6 +774,7 @@ func (a *App) SetAllModelsEnabled(provider string, enabled bool) error {
 	}
 	a.syncProviderLocked(provider)
 	a.syncCodexCatalogLocked()
+	a.maybeSyncHarnessesLocked()
 	return nil
 }
 
@@ -796,6 +812,7 @@ func (a *App) SetEnabledModels(provider string, ids []string) error {
 	}
 	a.syncProviderLocked(provider)
 	a.syncCodexCatalogLocked()
+	a.maybeSyncHarnessesLocked()
 	return nil
 }
 
@@ -956,16 +973,16 @@ func (a *App) syncEnabledHarnessesLocked() error {
 }
 
 func (a *App) syncHarnessLocked(id string) error {
-	var chosen *harnessExporter
-	for _, ex := range harnessExporters() {
-		if ex.id == id {
-			e := ex
-			chosen = &e
-			break
+	if st, ok := a.cfg.Desktop.HarnessApplied[id]; ok && (st.ExportPath != "" || st.ConfigPath != "") {
+		_, err := a.applyHarnessLocked(id, st.ExportPath, st.ConfigPath, "自动同步前自动备份", false)
+		if err != nil && id == "codex" {
+			a.codexCatalogErr = err.Error()
 		}
+		return err
 	}
-	if chosen == nil {
-		return fmt.Errorf("未知的 Harness 导出器 %q", id)
+	chosen, err := findHarnessExporter(id)
+	if err != nil {
+		return err
 	}
 	rawPath := strings.TrimSpace(chosen.defaultPath(a))
 	if rawPath == "" || len(a.reg.Models()) == 0 {
@@ -985,19 +1002,21 @@ func (a *App) syncHarnessLocked(id string) error {
 		}
 		return err
 	}
-	old, _ := os.ReadFile(resolved)
-	if string(old) == string(data) {
+	target, err := readHarnessTarget(resolved, data, true, 0644)
+	if err != nil {
+		return err
+	}
+	if !target.changed {
 		if id == "codex" {
 			a.codexCatalogCount = len(a.reg.Models())
 			a.codexCatalogErr = ""
 		}
 		return nil
 	}
-	mode := os.FileMode(0644)
-	if info, err := os.Stat(resolved); err == nil {
-		mode = info.Mode().Perm()
+	if _, err := createHarnessBackup(id, "自动同步前自动备份", []harnessApplyTarget{target}); err != nil {
+		return err
 	}
-	if err := replaceFile(resolved, data, mode); err != nil {
+	if err := writeHarnessTarget(target); err != nil {
 		if id == "codex" {
 			a.codexCatalogErr = err.Error()
 		}

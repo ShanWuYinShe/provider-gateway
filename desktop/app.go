@@ -51,6 +51,14 @@ func (a *App) ExportHarness(id, path string) (desktopapp.HarnessExportResult, er
 	return a.core.ExportHarness(id, path)
 }
 
+func (a *App) ApplyHarness(id, exportPath, configPath string) (desktopapp.HarnessExportResult, error) {
+	return a.core.ApplyHarness(id, exportPath, configPath)
+}
+
+func (a *App) RestoreHarnessBackup(id, backupID string) (desktopapp.HarnessExportResult, error) {
+	return a.core.RestoreHarnessBackup(id, backupID)
+}
+
 func (a *App) SetListen(addr string) error { return a.core.SetListen(addr) }
 
 func (a *App) SetGatewayAPIKey(key string) error { return a.core.SetGatewayAPIKey(key) }

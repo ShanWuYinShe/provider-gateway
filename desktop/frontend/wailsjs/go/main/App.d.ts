@@ -4,6 +4,8 @@ import {desktopapp} from '../models';
 
 export function AddBuiltinProvider(arg1:string):Promise<void>;
 
+export function ApplyHarness(arg1:string,arg2:string,arg3:string):Promise<desktopapp.HarnessExportResult>;
+
 export function AddCustomEndpoint(arg1:string,arg2:desktopapp.CustomEndpointInput):Promise<void>;
 
 export function CheckCredential(arg1:string):Promise<string>;
@@ -27,6 +29,8 @@ export function RefreshCatalog(arg1:string):Promise<number>;
 export function RefreshProviderQuota(arg1:string):Promise<desktopapp.QuotaView>;
 
 export function RefreshQuotas():Promise<Record<string, desktopapp.QuotaView>>;
+
+export function RestoreHarnessBackup(arg1:string,arg2:string):Promise<desktopapp.HarnessExportResult>;
 
 export function RunWorkBuddyCheckin(arg1:string):Promise<desktopapp.DailyCheckinView>;
 

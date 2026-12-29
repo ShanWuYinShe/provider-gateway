@@ -385,16 +385,12 @@ Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原
 
 ### Harness 导出（桌面 App）
 
-左侧栏的「Harness 导出」入口打开专门页面，按当前**已启用**的模型为不同 harness 生成文件。页面顶部右侧提供当前所选 harness 的「导出文件」主按钮；切换 Codex / DSH 标签后，卡片显示格式、启用模型数、自动同步开关、可编辑的导出路径与说明。点击「导出文件」后写入目标路径，并在卡片内显示模型数、文件大小与结果路径。只有已启用的模型会被导出。后续新增 harness 只需在后端导出器注册表 `harnessExporters` 中追加实现，页面会自动生成对应标签与卡片。
+左侧栏的「Harness 导出」入口打开专门页面，按当前**已启用**的模型直接维护 Codex 与 DSH 的配置：不再只是生成一个文件让用户手动搬运。页面支持「应用并备份」主操作与「仅导出文件」次要操作；每次写入前会自动备份原有文件，页面下方「备份历史」列出历次备份（保留最近 20 份），每条备份都可一键「还原」。
 
-- **Codex**：导出原生模型目录（`{ "models": [ModelInfo...] }`）。默认写入独立的 `$CODEX_HOME/provider-gateway-models.json`（默认 `~/.codex/provider-gateway-models.json`），若 `model_catalog_json` 显式指向其它自定义文件则取该配置路径；Codex 原始 `$CODEX_HOME/models.json` 永远不作为导出目标，**不会覆盖原始 `models.json`**。若目标文件已有指令模板会复用。导出后需在 Codex `config.toml` 配置 `model_catalog_json` 指向该独立文件并重启 Codex 才会加载。导出页的路径、配置示例与提示均使用当前系统的实际路径（Windows 为反斜杠路径，Linux / macOS 为 POSIX 路径），并随导出路径实时更新；Codex 配置片段默认折叠在「查看 Codex 配置片段」区域中，可展开查看并一键复制。桌面 App 同时保留模型启停后的自动同步（见上）。
-- **DeepSeek Harness (DSH)**：导出 pi-ai provider 补丁 YAML，注册自定义路由 `provider-gateway`（`api: openai-completions`，`baseURL` 为当前统一 API 地址）。模型 id 使用网关全名 `provider/model`，包含上下文窗口、输出上限、输入模态与 `reasoningEfforts`（省略 `off` 与不支持的档位）。默认路径为 `$DSH_HOME/provider-gateway.patch.yml`（默认 `~/.dsh/provider-gateway.patch.yml`）。用以下方式加载：
-
-  ```bash
-  dsh --profile web --patch ~/.dsh/provider-gateway.patch.yml
-  ```
-
-  也可把导出文件中的 `- insert` 条目并入 `$DSH_HOME/cordis.patch.yml` 或 profile 的 `cordis.patch.yml`。网关设置了 `apiKey` 时导出内容带 `apiKeyEnv: PROVIDER_GATEWAY_API_KEY`（不包含密钥本身），在 DSH 侧为该 provider 提供对应凭据/环境变量。通过 `--patch` 加载时 DSH 在启动阶段读取，模型变化后重新导出并重启 DSH；修改 profile 目录中的补丁时 DSH 在下次请求读取变更。
+- **应用并备份（Codex）**：写入模型目录 `provider-gateway-models.json`（或 `config.toml` 中 `model_catalog_json` 当前指向的自定义文件，默认不会修改 Codex 原始 `models.json`），并精确更新 `~/.codex/config.toml`：设置 `model_provider = "provider-gateway"`、`model`（第一个已启用模型）、`model_catalog_json` 以及 `[model_providers.provider-gateway]` 区块（`name`、`base_url`、`wire_api = "responses"`，设置网关密钥时附 `http_headers`）；若 `[desktop]` 尚未设置 `enabled-reasoning-efforts` 则补充常用推理档位。其它已有配置、注释与未涉及的区块保持不变。
+- **应用并备份（DSH）**：生成独立补丁 `provider-gateway.patch.yml`（也可手动 `--patch` 使用），同时把带 `# >>> provider-gateway managed patch >>>` / `# <<< provider-gateway managed patch <<<` 标记的托管补丁块合并进目标 profile 的 `cordis.patch.yml`（默认自动探测 `profiles/web`、`profiles/desktop` 等现有 profile，可在页面修改路径）；DSH 下次启动即自动加载，无需再手动传 `--patch`。重复应用会幂等替换旧托管块，不会重复追加；若目标文件不是顶层 YAML 列表则拒绝修改并报错。
+- **自动备份与还原**：所有由「应用并备份」「仅导出文件」（目标已存在时）以及自动同步引起的文件变更，都会在 `~/.provider-gateway/harness-backups/<harness>/<时间戳>/` 创建一份备份目录（`manifest.json` 记录原路径、当时是否存在、权限与大小，文件副本以 0600 保存）。「备份历史」每条记录列出时间与涉及文件，点击「还原」即可把文件恢复到该备份状态；还原前还会自动生成一份「还原前自动备份」，所以还原操作本身也可撤销。还原后会暂停该 harness 的直接应用状态（自动同步退回仅更新导出文件）。
+- **自动同步**：开启「自动同步」后，模型目录刷新、模型/渠道启停以及监听地址、网关密钥变化时都会自动更新导出文件；若该 harness 已应用过，则同步维护已修改的 Harness 配置文件（内容未变化时不会重复写入或产生冗余备份）。「仅导出文件」仍保留，用于只生成文件而不修改 Harness 配置的场景。
 
 ### 其他 OpenAI 兼容客户端（Cline / Continue / Aider / SDK）
 
@@ -435,7 +431,7 @@ Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原
 
 ## 桌面版（Wails）
 
-`desktop/` 下是 Wails v2 桌面应用（与命令行版共用同一套核心：配置、注册表、三家适配、翻译与 HTTP 服务）。桌面端采用「暖纸 · 松石」浅色工作台风格，左侧栏与工作区顶栏分工清晰：顶栏固定显示网关运行状态、统一 API 地址（支持一键复制）与网关启停按钮；网关服务异常或模型目录同步失败会在顶栏下方以醒目的警示横幅完整展示。左侧栏上半部分为可独立滚动的渠道列表，显示渠道名、类型与「已启用/总数」计数，列表下方固定「添加渠道」入口（内置预设支持搜索与双列卡片选择 + 底部固定的自定义端点入口），最下方为额度总览、调用监控、Harness 导出与设置四个工作区导航；右侧主区通过统一的页面标题栏呈现当前页面与主操作。渠道页标题栏提供整渠道启停、刷新模型列表、编辑端点（WorkBuddy 额外提供「检查登录」）与删除入口；连接与凭据摘要卡中，密钥默认只显示配置状态，点击「设置/修改密钥」后展开掩码输入框与显隐切换（WorkBuddy 渠道使用桌面登录态，不显示 API Key 输入框）；模型面板内置搜索（空格分词 AND 匹配）、「只显示已启用」筛选与「全部启用/全部停用」（搜索时可「启用匹配结果」或「只启用匹配结果」）。每个模型行显示模型 ID、纯文本费率标签（与模型名保留间距）、别名及上下文/输出/图像/推理/直通协议等纯文本元信息，右侧提供「别名」与「复制 ID」按钮；无渠道时主区显示一键添加入门引导。Harness 导出页按启用模型生成 Codex 模型目录 `provider-gateway-models.json` 与 DSH YAML 补丁；「设置」页以单列分组卡片集中管理上游代理、网关监听地址、网关密钥与配置文件路径，保存按钮在内容未修改时保持禁用（清空已有配置仍可保存生效）。所有改动自动写入配置文件（默认 `~/.provider-gateway/config.json`，与命令行版 `-config` 可指同一文件）。
+`desktop/` 下是 Wails v2 桌面应用（与命令行版共用同一套核心：配置、注册表、三家适配、翻译与 HTTP 服务）。桌面端采用「暖纸 · 松石」浅色工作台风格，左侧栏与工作区顶栏分工清晰：顶栏固定显示网关运行状态、统一 API 地址（支持一键复制）与网关启停按钮；网关服务异常或模型目录同步失败会在顶栏下方以醒目的警示横幅完整展示。左侧栏上半部分为可独立滚动的渠道列表，显示渠道名、类型与「已启用/总数」计数，列表下方固定「添加渠道」入口（内置预设支持搜索与双列卡片选择 + 底部固定的自定义端点入口），最下方为额度总览、调用监控、Harness 导出与设置四个工作区导航；右侧主区通过统一的页面标题栏呈现当前页面与主操作。渠道页标题栏提供整渠道启停、刷新模型列表、编辑端点（WorkBuddy 额外提供「检查登录」）与删除入口；连接与凭据摘要卡中，密钥默认只显示配置状态，点击「设置/修改密钥」后展开掩码输入框与显隐切换（WorkBuddy 渠道使用桌面登录态，不显示 API Key 输入框）；模型面板内置搜索（空格分词 AND 匹配）、「只显示已启用」筛选与「全部启用/全部停用」（搜索时可「启用匹配结果」或「只启用匹配结果」）。每个模型行显示模型 ID、纯文本费率标签（与模型名保留间距）、别名及上下文/输出/图像/推理/直通协议等纯文本元信息，右侧提供「别名」与「复制 ID」按钮；无渠道时主区显示一键添加入门引导。Harness 导出页支持直接维护 Codex 与 DSH 的配置文件：一键「应用并备份」会先自动备份再将模型目录/补丁写入目标 harness 配置（Codex 同步更新 `config.toml`，DSH 写入 profile 的 `cordis.patch.yml`），并保留备份历史支持一键还原；「设置」页以单列分组卡片集中管理上游代理、网关监听地址、网关密钥与配置文件路径，保存按钮在内容未修改时保持禁用（清空已有配置仍可保存生效）。所有改动自动写入配置文件（默认 `~/.provider-gateway/config.json`，与命令行版 `-config` 可指同一文件）。
 
 「额度总览」页以紧凑卡片集中展示每个 provider 的剩余额度与限额用量：非窗口指标逐条完整展示（余额、已用、总额等归一化指标与 `values` 自定义扩展字段一并显示），多周期限额窗口（如 OpenCode Go 的 5 小时 / 每周 / 每月）分别显示已用进度条、百分比与重置时间，限流或用量达 80% 以上时高亮警示（由额度 JSON 的 `quotaFormat` 统一配置）。卡片自动刷新并支持手动「刷新额度」与单卡刷新；未设置密钥显示「未设置密钥」（可直接跳转配置）、未配置额度接口显示「不支持」，不伪造数据。渠道状态圆点反映连接与目录状态。
 
