@@ -229,6 +229,7 @@ export function isCheckinBusy(name, action) {
 }
 
 export function isDailyCheckinDone(view) {
+  if (typeof view?.canRun === 'boolean') return !view.canRun;
   return view?.status === 'claimed' || view?.status === 'already';
 }
 

@@ -63,6 +63,7 @@ func (a *App) dailyCheckinViewLocked(name string) *DailyCheckinView {
 	}
 	rec, ok := a.checkinSvc.Lookup(name)
 	if !ok || rec.Day != checkin.Day(time.Now()) {
+		view.CanRun = true
 		return view
 	}
 	view.Status = rec.Status
@@ -73,6 +74,7 @@ func (a *App) dailyCheckinViewLocked(name string) *DailyCheckinView {
 	view.Error = rec.Error
 	view.CheckedAt = rec.CheckedAt
 	view.NextRetryAt = rec.NextRetryAt
+	view.CanRun = checkin.CanRunToday(rec)
 	return view
 }
 
@@ -127,7 +129,7 @@ func (a *App) RunWorkBuddyCheckin(provider string) (DailyCheckinView, error) {
 	_, runErr := a.checkinSvc.RunOnce(ctx, provider)
 	a.mu.Lock()
 	view := a.dailyCheckinViewLocked(provider)
-	if runErr == nil {
+	if runErr == nil || view != nil && !view.CanRun {
 		a.refreshQuotasLocked()
 	}
 	a.mu.Unlock()

@@ -133,6 +133,7 @@ type ProviderView struct {
 type DailyCheckinView struct {
 	Enabled     bool    `json:"enabled"`
 	Runnable    bool    `json:"runnable"`
+	CanRun      bool    `json:"canRun"`
 	At          string  `json:"at"`
 	Status      string  `json:"status,omitempty"`
 	Credit      float64 `json:"credit,omitempty"`
