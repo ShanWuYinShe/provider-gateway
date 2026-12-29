@@ -27,6 +27,7 @@ export const ui = $state({
   modelLimit: MODEL_PAGE,
   activeHarness: 'codex',
   exportPaths: {},
+  harnessConfigPaths: {},
   exportResults: {},
   endpointEditingName: null,
   endpointError: '',

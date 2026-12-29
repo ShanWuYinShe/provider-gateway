@@ -160,7 +160,15 @@ type Config struct {
 // DesktopConfig 保存桌面端 UI 偏好；HarnessAutoSync 按 harness id 控制
 // 模型目录/启用状态变化时是否自动重写对应导出文件。
 type DesktopConfig struct {
-	HarnessAutoSync map[string]bool `json:"harnessAutoSync,omitempty"`
+	HarnessAutoSync map[string]bool               `json:"harnessAutoSync,omitempty"`
+	HarnessApplied  map[string]HarnessApplyConfig `json:"harnessApplied,omitempty"`
+}
+
+// HarnessApplyConfig 记录用户最近一次应用某个 harness 时写入的实际路径，
+// 用于自动同步时继续维护同一批文件。
+type HarnessApplyConfig struct {
+	ExportPath string `json:"exportPath,omitempty"`
+	ConfigPath string `json:"configPath,omitempty"`
 }
 
 func boolp(b bool) *bool { return &b }
@@ -477,6 +485,12 @@ func Load(path string) (*Config, error) {
 				cfg.Desktop.HarnessAutoSync = map[string]bool{}
 				for k, v := range overlay.Desktop.HarnessAutoSync {
 					cfg.Desktop.HarnessAutoSync[k] = v
+				}
+			}
+			if len(overlay.Desktop.HarnessApplied) > 0 {
+				cfg.Desktop.HarnessApplied = map[string]HarnessApplyConfig{}
+				for k, v := range overlay.Desktop.HarnessApplied {
+					cfg.Desktop.HarnessApplied[k] = v
 				}
 			}
 		}

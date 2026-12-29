@@ -14,25 +14,31 @@ import (
 
 // HarnessExportView 描述一个可导出的 harness 及其当前导出参数。
 type HarnessExportView struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	Description     string `json:"description"`
-	Format          string `json:"format"`
-	FileName        string `json:"fileName"`
-	DefaultPath     string `json:"defaultPath"`
-	Hint            string `json:"hint"`
-	ModelCount      int    `json:"modelCount"`
-	ConfigPath      string `json:"configPath,omitempty"`
-	AutoSyncEnabled bool   `json:"autoSyncEnabled"`
+	ID              string              `json:"id"`
+	Name            string              `json:"name"`
+	Description     string              `json:"description"`
+	Format          string              `json:"format"`
+	FileName        string              `json:"fileName"`
+	DefaultPath     string              `json:"defaultPath"`
+	Hint            string              `json:"hint"`
+	ModelCount      int                 `json:"modelCount"`
+	ConfigPath      string              `json:"configPath,omitempty"`
+	AutoSyncEnabled bool                `json:"autoSyncEnabled"`
+	Applied         bool                `json:"applied"`
+	Backups         []HarnessBackupView `json:"backups,omitempty"`
 }
 
-// HarnessExportResult 是某次导出文件的结果。
+// HarnessExportResult 是某次导出或直接应用/还原文件的结果。
 type HarnessExportResult struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Path       string `json:"path"`
-	ModelCount int    `json:"modelCount"`
-	Bytes      int    `json:"bytes"`
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Path       string   `json:"path"`
+	ModelCount int      `json:"modelCount"`
+	Bytes      int      `json:"bytes"`
+	Applied    bool     `json:"applied,omitempty"`
+	BackupID   string   `json:"backupId,omitempty"`
+	Files      []string `json:"files,omitempty"`
+	Message    string   `json:"message,omitempty"`
 }
 
 type harnessExporter struct {
@@ -59,11 +65,14 @@ func (a *App) harnessExportViewsLocked() []HarnessExportView {
 	exporters := harnessExporters()
 	views := make([]HarnessExportView, 0, len(exporters))
 	for _, ex := range exporters {
+		_, applied := a.cfg.Desktop.HarnessApplied[ex.id]
 		view := HarnessExportView{
 			ID: ex.id, Name: ex.name, Description: ex.description,
 			Format: ex.format, FileName: ex.fileName,
 			DefaultPath: ex.defaultPath(a), Hint: ex.hint, ModelCount: modelCount,
 			AutoSyncEnabled: a.autoSyncHarnesses()[ex.id],
+			Applied:         applied,
+			Backups:         a.harnessBackups(ex.id),
 		}
 		if ex.view != nil {
 			ex.view(a, &view)
@@ -78,19 +87,12 @@ func (a *App) harnessExportViewsLocked() []HarnessExportView {
 func (a *App) ExportHarness(id, targetPath string) (HarnessExportResult, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	var chosen *harnessExporter
-	for _, ex := range harnessExporters() {
-		if ex.id == id {
-			e := ex
-			chosen = &e
-			break
-		}
-	}
-	if chosen == nil {
-		return HarnessExportResult{}, fmt.Errorf("未知的 Harness 导出器 %q", id)
+	chosen, err := findHarnessExporter(id)
+	if err != nil {
+		return HarnessExportResult{}, err
 	}
 	// 导出前按当前配置重新注入展示别名，避免后台目录刷新覆盖注册表展示名。
-	a.refreshAllDisplayAliasesLocked()
+	a.refreshRegistryAliasesLocked()
 	models := a.reg.Models()
 	if len(models) == 0 {
 		return HarnessExportResult{}, fmt.Errorf("没有已启用的模型可导出")
@@ -103,26 +105,32 @@ func (a *App) ExportHarness(id, targetPath string) (HarnessExportResult, error) 
 	if err != nil {
 		return HarnessExportResult{}, err
 	}
-	if info, err := os.Stat(resolved); err == nil && info.IsDir() {
-		return HarnessExportResult{}, fmt.Errorf("导出路径是目录: %s", resolved)
-	} else if err != nil && !os.IsNotExist(err) {
-		return HarnessExportResult{}, err
-	}
 	data, err := chosen.render(a, resolved)
 	if err != nil {
 		return HarnessExportResult{}, err
 	}
-	mode := os.FileMode(0644)
-	if info, err := os.Stat(resolved); err == nil {
-		mode = info.Mode().Perm()
-	}
-	if err := replaceFile(resolved, data, mode); err != nil {
+	target, err := readHarnessTarget(resolved, data, true, 0644)
+	if err != nil {
 		return HarnessExportResult{}, err
 	}
-	return HarnessExportResult{
+	result := HarnessExportResult{
 		ID: chosen.id, Name: chosen.name, Path: resolved,
-		ModelCount: len(models), Bytes: len(data),
-	}, nil
+		ModelCount: len(models), Bytes: len(data), Files: []string{resolved},
+	}
+	if !target.changed {
+		result.Message = "导出文件已是最新，无需修改"
+		return result, nil
+	}
+	backup, err := createHarnessBackup(id, "导出前自动备份", []harnessApplyTarget{target})
+	if err != nil {
+		return HarnessExportResult{}, fmt.Errorf("创建备份失败: %w", err)
+	}
+	if err := writeHarnessTarget(target); err != nil {
+		return HarnessExportResult{}, err
+	}
+	result.BackupID = backup.ID
+	result.Message = "已导出 " + strconv.Itoa(len(models)) + " 个模型，原文件已备份（" + backup.ID + "）"
+	return result, nil
 }
 
 func resolveHarnessExportPath(raw string) (string, error) {
@@ -168,7 +176,7 @@ func codexHarnessExporter() harnessExporter {
 	return harnessExporter{
 		id:          "codex",
 		name:        "Codex",
-		description: "Codex 自定义 provider 的原生模型目录（{\"models\": [ModelInfo...]}）。默认生成独立的 provider-gateway-models.json，可在 Codex 配置中用 model_catalog_json 指向它，不会覆盖 Codex 原始 models.json。",
+		description: "直接维护 Codex 的模型目录与 config.toml 接入配置：写入 provider-gateway 模型目录，并设置 model_provider、model 与 model_catalog_json，不会修改 Codex 原始 models.json。",
 		format:      "JSON",
 		fileName:    defaultCodexCatalogFileName,
 		defaultPath: func(a *App) string {
@@ -180,18 +188,18 @@ func codexHarnessExporter() harnessExporter {
 		},
 		view: func(a *App, view *HarnessExportView) {
 			info, err := codexCatalogTarget(codexHome())
+			view.ConfigPath = info.ConfigPath
 			if info.TargetPath != "" {
 				view.DefaultPath = info.TargetPath
 				view.FileName = filepath.Base(info.TargetPath)
-				view.ConfigPath = info.ConfigPath
-				view.Hint = codexCatalogHint(info)
+				view.Hint = codexApplyHint(info)
 				if err != nil {
 					view.Hint = "读取 Codex 配置失败: " + err.Error()
 				}
 				return
 			}
 			view.DefaultPath = ""
-			view.Hint = codexCatalogHint(info)
+			view.Hint = codexApplyHint(info)
 		},
 		render: func(a *App, target string) ([]byte, error) {
 			// 仅从目标文件复用指令模板，避免误读 Codex 原始 models.json。
@@ -215,7 +223,7 @@ func dshHarnessExporter() harnessExporter {
 	return harnessExporter{
 		id:          "dsh",
 		name:        "DeepSeek Harness (DSH)",
-		description: "DSH pi-ai provider 补丁（YAML overlay），把当前启用的网关模型注册为自定义 pi-ai 路由。",
+		description: "直接维护 DSH profile 的 cordis.patch.yml：写入带托管标记的 provider-gateway 补丁块并生成独立补丁文件，无需手动添加 --patch 参数。",
 		format:      "YAML",
 		fileName:    "provider-gateway.patch.yml",
 		hint:        "仅包含当前启用的网关模型。用 dsh --profile <name> --patch <文件> 加载，也可把内容并入 $DSH_HOME/cordis.patch.yml 或 profile 的 cordis.patch.yml；DSH 在下次请求读取变更。",
@@ -226,10 +234,27 @@ func dshHarnessExporter() harnessExporter {
 			}
 			return filepath.Join(home, "provider-gateway.patch.yml")
 		},
+		view: func(a *App, view *HarnessExportView) {
+			view.ConfigPath = dshDefaultConfigPath()
+			if view.ConfigPath != "" {
+				view.Hint = "点击「应用并备份」会把带托管标记的补丁块写入 " + view.ConfigPath + "（保留文件中的其它补丁，重复应用自动替换旧块），同时生成独立补丁文件 " + view.DefaultPath + "；修改前自动备份，可在备份历史中一键还原。"
+			}
+		},
 		render: func(a *App, target string) ([]byte, error) {
 			return renderDSHExport(a.reg.Models(), a.cfg)
 		},
 	}
+}
+
+func codexApplyHint(info codexCatalogInfo) string {
+	if info.TargetPath == "" {
+		return "点击「应用并备份」会写入 Codex 模型目录并更新 config.toml 的 model_provider、model、model_catalog_json 与 [model_providers.provider-gateway]；修改前自动备份，可在备份历史中一键还原。"
+	}
+	hint := "点击「应用并备份」会写入 Codex 模型目录 " + info.TargetPath + "，并更新 " + info.ConfigPath + " 中的 model_provider、model、model_catalog_json 与 [model_providers.provider-gateway] 区块；修改前会自动备份，可在备份历史中一键还原。"
+	if info.Custom && info.DefaultPath != "" {
+		hint += " 默认独立目录文件为 " + info.DefaultPath + "。"
+	}
+	return hint
 }
 
 func yamlString(s string) string {

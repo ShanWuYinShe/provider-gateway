@@ -189,12 +189,68 @@ export namespace desktopapp {
 		    return a;
 		}
 	}
+	export class HarnessBackupFileView {
+	    path: string;
+	    existed: boolean;
+	    size?: number;
+
+	    static createFrom(source: any = {}) {
+	        return new HarnessBackupFileView(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.existed = source["existed"];
+	        this.size = source["size"];
+	    }
+	}
+	export class HarnessBackupView {
+	    id: string;
+	    label: string;
+	    createdAt: string;
+	    files: HarnessBackupFileView[];
+
+	    static createFrom(source: any = {}) {
+	        return new HarnessBackupView(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.createdAt = source["createdAt"];
+	        this.files = this.convertValues(source["files"], HarnessBackupFileView);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class HarnessExportResult {
 	    id: string;
 	    name: string;
 	    path: string;
 	    modelCount: number;
 	    bytes: number;
+	    applied?: boolean;
+	    backupId?: string;
+	    files?: string[];
+	    message?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new HarnessExportResult(source);
@@ -207,6 +263,10 @@ export namespace desktopapp {
 	        this.path = source["path"];
 	        this.modelCount = source["modelCount"];
 	        this.bytes = source["bytes"];
+	        this.applied = source["applied"];
+	        this.backupId = source["backupId"];
+	        this.files = source["files"];
+	        this.message = source["message"];
 	    }
 	}
 	export class HarnessExportView {
@@ -220,6 +280,8 @@ export namespace desktopapp {
 	    modelCount: number;
 	    configPath?: string;
 	    autoSyncEnabled: boolean;
+	    applied?: boolean;
+	    backups?: HarnessBackupView[];
 	
 	    static createFrom(source: any = {}) {
 	        return new HarnessExportView(source);
@@ -237,7 +299,27 @@ export namespace desktopapp {
 	        this.modelCount = source["modelCount"];
 	        this.configPath = source["configPath"];
 	        this.autoSyncEnabled = source["autoSyncEnabled"];
+	        this.applied = source["applied"];
+	        this.backups = this.convertValues(source["backups"], HarnessBackupView);
 	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class ModelView {
 	    id: string;

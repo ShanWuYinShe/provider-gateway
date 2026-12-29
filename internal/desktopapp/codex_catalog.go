@@ -485,6 +485,17 @@ func (a *App) syncCodexCatalogLocked() {
 		a.codexCatalogErr = ""
 		return
 	}
+	// 已应用的 Codex 配置由 applyHarnessLocked 统一维护：这样自动同步写入
+	// provider-gateway-models.json 前一定会先备份，且会同步更新 config.toml。
+	if st, ok := a.cfg.Desktop.HarnessApplied["codex"]; ok && sameCodexPath(info.TargetPath, st.ExportPath) {
+		if _, err := a.applyHarnessLocked("codex", st.ExportPath, st.ConfigPath, "自动同步前自动备份", false); err != nil {
+			a.codexCatalogErr = err.Error()
+			return
+		}
+		a.codexCatalogCount = len(a.reg.Models())
+		a.codexCatalogErr = ""
+		return
+	}
 	n, err := syncCodexCatalogFile(info.TargetPath, a.reg.Models())
 	if err != nil {
 		a.codexCatalogErr = err.Error()
