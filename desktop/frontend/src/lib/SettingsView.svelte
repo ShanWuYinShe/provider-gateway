@@ -1,5 +1,5 @@
 <script>
-  import { ui, refresh, copyText, showError, confirmDialog } from './store.svelte.js';
+  import { ui, refresh, call, copyText, showError, confirmDialog } from './store.svelte.js';
   import KeyField from './KeyField.svelte';
   import PageHeader from './PageHeader.svelte';
 
@@ -12,6 +12,16 @@
   let gatewayKeyLoaded = $state(false);
   let gatewayKeyEditing = $state(false);
   let gatewayKeyDirty = $state(false);
+  // 两个开关都用 bind:checked 双向绑定：只写 checked=... 的话，
+  // 用户点过之后画面会停在旧状态（后端改了也不动）。
+  let startGatewayOnLaunch = $state(true);
+  let launchAtLogin = $state(false);
+  $effect(() => {
+    const st = ui.state;
+    if (!st) return;
+    startGatewayOnLaunch = st.startGatewayOnLaunch !== false;
+    launchAtLogin = Boolean(st.autoStart?.enabled);
+  });
 
   $effect(() => {
     const st = ui.state;
@@ -176,6 +186,40 @@
           {/if}
         </div>
         <p class="settings-hint">已配置密钥时点眼睛可显示明文，「修改」可替换、「清除」会移除；客户端使用 <code>Authorization: Bearer &lt;key&gt;</code> 或 <code>x-api-key</code> 调用。</p>
+      </div>
+    </article>
+
+    <article class="card settings-card" aria-labelledby="settingsStartupTitle">
+      <div class="settings-card-head">
+        <div>
+          <h2 id="settingsStartupTitle">开机与启动</h2>
+          <p>让网关一直可用：打开这个 App 就自动跑起来，或登录系统后自动启动它。</p>
+        </div>
+      </div>
+      <div class="settings-card-body">
+        <label class="settings-toggle">
+          <input type="checkbox" bind:checked={startGatewayOnLaunch}
+            onchange={(ev) => call(() => window.go.main.App.SetStartGatewayOnLaunch(ev.currentTarget.checked))} />
+          <span class="switch-track" aria-hidden="true"></span>
+          <span class="settings-toggle-text">
+            <span class="settings-toggle-title">打开这个 App 时自动启动网关</span>
+            <span class="settings-toggle-hint">否则要自己点右上角的「启动网关」，请求才发得出去。</span>
+          </span>
+        </label>
+
+        <label class="settings-toggle">
+          <input type="checkbox" bind:checked={launchAtLogin}
+            disabled={!ui.state?.autoStart?.supported}
+            onchange={(ev) => call(() => window.go.main.App.SetAutoStart(ev.currentTarget.checked))} />
+          <span class="switch-track" aria-hidden="true"></span>
+          <span class="settings-toggle-text">
+            <span class="settings-toggle-title">登录系统后自动启动这个 App</span>
+            <span class="settings-toggle-hint">下次登录后自动启动：网关在后台跑，界面随时能从托盘图标点开。</span>
+          </span>
+        </label>
+        {#if ui.state?.autoStart?.detail}
+          <p class="settings-hint">{ui.state.autoStart.detail}</p>
+        {/if}
       </div>
     </article>
 

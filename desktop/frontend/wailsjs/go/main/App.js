@@ -78,6 +78,10 @@ export function RestoreHarnessBackup(arg1, arg2) {
   return window['go']['main']['App']['RestoreHarnessBackup'](arg1, arg2);
 }
 
+export function RunDiagnostics() {
+  return window['go']['main']['App']['RunDiagnostics']();
+}
+
 export function RunWorkBuddyCheckin(arg1) {
   return window['go']['main']['App']['RunWorkBuddyCheckin'](arg1);
 }
@@ -88,6 +92,10 @@ export function SetAllHarnessAutoSync(arg1) {
 
 export function SetAllModelsEnabled(arg1, arg2) {
   return window['go']['main']['App']['SetAllModelsEnabled'](arg1, arg2);
+}
+
+export function SetAutoStart(arg1) {
+  return window['go']['main']['App']['SetAutoStart'](arg1);
 }
 
 export function SetEnabledModels(arg1, arg2) {
@@ -132,6 +140,10 @@ export function SetProviderEnabled(arg1, arg2) {
 
 export function SetProxy(arg1) {
   return window['go']['main']['App']['SetProxy'](arg1);
+}
+
+export function SetStartGatewayOnLaunch(arg1) {
+  return window['go']['main']['App']['SetStartGatewayOnLaunch'](arg1);
 }
 
 export function SetWorkBuddyDailyCheckin(arg1, arg2, arg3) {

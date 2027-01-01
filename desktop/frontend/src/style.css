@@ -1012,7 +1012,7 @@ input:focus-visible + .switch-track { outline: 2px solid var(--brand); outline-o
 
 /* ============ 弹窗与表单 ============ */
 dialog:not([open]) { display: none !important; }
-.endpoint-dialog, .message-dialog {
+.endpoint-dialog, .message-dialog, .check-panel {
   padding: 0;
   margin: auto;
   border: 1px solid var(--line);
@@ -1025,7 +1025,7 @@ dialog:not([open]) { display: none !important; }
 .endpoint-dialog { width: min(780px, calc(100vw - 32px)); max-height: calc(100vh - 32px); container-type: inline-size; }
 .endpoint-dialog[open] { display: flex; flex-direction: column; }
 .message-dialog { width: min(480px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
-.endpoint-dialog::backdrop, .message-dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+.endpoint-dialog::backdrop, .message-dialog::backdrop, .check-panel::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
 
 .dialog-form { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; overflow: hidden; }
 .dialog-head {
@@ -1277,3 +1277,36 @@ dialog:not([open]) { display: none !important; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
 }
+
+/* ============ 检查一下 ============ */
+.check-panel { width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
+.check-panel[open] { display: flex; flex-direction: column; }
+.check-panel-head { display: flex; align-items: flex-start; gap: 12px; padding: 18px 20px 14px; border-bottom: 1px solid var(--line-soft); background: var(--bg-surface); }
+.check-panel-heading { min-width: 0; flex: 1 1 auto; padding-top: 2px; }
+.check-panel-heading h2 { margin: 0; font-family: var(--sans); font-size: 17px; font-weight: 650; line-height: 1.35; color: var(--ink); }
+.check-panel-heading p { margin: 4px 0 0; color: var(--ink-3); font-size: var(--fs-sm); line-height: 1.5; }
+.check-panel-scroll { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; overflow-y: auto; }
+.check-panel-body { padding: 14px 20px 16px; display: flex; flex-direction: column; gap: 10px; }
+.check-summary { margin: 0; color: var(--ink-2); font-size: var(--fs-sm); }
+.check-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.check-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: var(--r-md); background: var(--bg-surface); }
+.check-item.is-warn { border-color: var(--warn-border); }
+.check-item.is-fail { border-color: var(--danger-border); }
+.check-icon { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: var(--r-sm); flex-shrink: 0; margin-top: 1px; }
+.check-item.is-ok .check-icon { color: var(--success); background: var(--success-soft); }
+.check-item.is-warn .check-icon { color: var(--warn); background: var(--warn-soft); }
+.check-item.is-fail .check-icon { color: var(--danger); background: var(--danger-soft); }
+.check-text { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; }
+.check-title { color: var(--ink); font-size: var(--fs-md); font-weight: 600; }
+.check-detail { color: var(--ink-2); font-size: var(--fs-sm); line-height: 1.55; overflow-wrap: anywhere; }
+.check-empty { margin: 0; padding: 16px 0; color: var(--ink-3); font-size: var(--fs-md); }
+
+/* ============ 设置页的开关行 ============ */
+.settings-toggle { display: flex; align-items: flex-start; gap: var(--sp-2); cursor: pointer; user-select: none; }
+.settings-toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.settings-toggle .switch-track { margin-top: 2px; }
+.settings-toggle input:disabled + .switch-track { opacity: 0.45; }
+.settings-toggle-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.settings-toggle-title { color: var(--ink); font-size: var(--fs-md); line-height: 1.5; }
+.settings-toggle-hint { color: var(--ink-3); font-size: var(--fs-sm); line-height: 1.55; }
+

@@ -129,7 +129,11 @@ type State struct {
 	// ExportRewriteErr 是最近一次重写已应用导出文件失败的原因（空=没有失败）。
 	ExportRewriteErr string `json:"exportRewriteErr,omitempty"`
 	// ExportSyncErr 是最近一次自动同步没能更新导出文件的原因（空=没有失败）。
-	ExportSyncErr               string              `json:"exportSyncErr,omitempty"`
+	ExportSyncErr string `json:"exportSyncErr,omitempty"`
+	// AutoStart 是「登录时自动启动」的状态：状态存在系统里，不另存一份到配置文件。
+	AutoStart AutoStartView `json:"autoStart"`
+	// StartGatewayOnLaunch 表示打开 App 时会自动启动网关。
+	StartGatewayOnLaunch        bool                `json:"startGatewayOnLaunch"`
 	Harnesses                   []HarnessExportView `json:"harnesses"`
 	Providers                   []ProviderView      `json:"providers"`
 	Presets                     []PresetView        `json:"presets"`
@@ -181,6 +185,15 @@ func displayHost(listen string) string {
 }
 
 func (a *App) GetState() State {
+	st := a.snapshotState()
+	// 自启状态在锁外取：Windows 上这一步要起 reg.exe 子进程，
+	// 放在锁里会把整个应用卡住（界面每 4 秒轮询一次状态）。
+	st.AutoStart = autoStartStatus()
+	return st
+}
+
+// snapshotState 组出界面要用的状态快照。
+func (a *App) snapshotState() State {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	base := displayHost(a.cfg.Listen)
@@ -193,8 +206,9 @@ func (a *App) GetState() State {
 		Listen: a.cfg.Listen, DisplayBase: base, ApiBase: base + "/v1", Proxy: a.cfg.Proxy, GatewayKeySet: a.cfg.APIKey != "",
 		Running: a.running, ConfigPath: a.cfgPath, EnabledCount: len(a.reg.Models()),
 		CodexCatalogCount: a.codexCatalogCount, CodexCatalogErr: a.codexCatalogErr,
-		ExportRewriteErr: a.exportRewriteErr,
-		ExportSyncErr:    a.exportSyncErr,
+		ExportRewriteErr:     a.exportRewriteErr,
+		ExportSyncErr:        a.exportSyncErr,
+		StartGatewayOnLaunch: a.StartGatewayOnLaunchEnabled(),
 	}
 	if a.serveErr != nil {
 		st.ServeErr = a.serveErr.Error()

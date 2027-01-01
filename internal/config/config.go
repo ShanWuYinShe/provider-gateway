@@ -184,6 +184,10 @@ type DesktopConfig struct {
 	// ModelContextWindows 保存每个模型导出时使用的上下文大小默认值，
 	// 按 provider/model 索引（与 ModelDisplayNames 同一套键）。值为 0 表示用模型自身上限。
 	ModelContextWindows map[string]int `json:"modelContextWindows,omitempty"`
+	// StartGatewayOnLaunch 表示打开 App 时自动启动网关。
+	// 用指针：没设置（nil）= 默认开启。普通 bool 分不出「没设置」和「显式关」，
+	// 而 saveLocked 每次改设置都会把整份配置写回去，普通 bool 的 false 会把默认值覆盖掉。
+	StartGatewayOnLaunch *bool `json:"startGatewayOnLaunch,omitempty"`
 }
 
 // HarnessApplyConfig 记录用户最近一次应用某个 harness 时写入的实际路径，
@@ -541,6 +545,11 @@ func Load(path string) (*Config, error) {
 				for k, v := range overlay.Desktop.ModelContextWindows {
 					cfg.Desktop.ModelContextWindows[k] = v
 				}
+			}
+			// 指针字段单独覆盖：只有显式写了才生效，nil 表示「用默认值」。
+			if overlay.Desktop.StartGatewayOnLaunch != nil {
+				v := *overlay.Desktop.StartGatewayOnLaunch
+				cfg.Desktop.StartGatewayOnLaunch = &v
 			}
 		}
 	}

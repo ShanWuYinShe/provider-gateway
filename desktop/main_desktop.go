@@ -4,6 +4,7 @@ package main
 
 import (
 	"log"
+	"os"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -13,6 +14,16 @@ import (
 
 	"providergateway/internal/desktopapp"
 )
+
+// autostartRequested 判断这次是不是登录项拉起的启动。
+func autostartRequested() bool {
+	for _, arg := range os.Args[1:] {
+		if arg == "--autostart" {
+			return true
+		}
+	}
+	return false
+}
 
 func run() {
 	core, err := desktopapp.New("")
@@ -30,8 +41,11 @@ func run() {
 		MinWidth:          860,
 		MinHeight:         600,
 		HideWindowOnClose: true,
-		AssetServer:       &assetserver.Options{Assets: assets},
-		BackgroundColour:  &options.RGBA{R: 246, G: 245, B: 241, A: 255},
+		// 登录项拉起的启动不弹窗口：网关在后台跑起来就够了，
+		// 用户想看界面可以从托盘点开。
+		StartHidden:      autostartRequested(),
+		AssetServer:      &assetserver.Options{Assets: assets},
+		BackgroundColour: &options.RGBA{R: 246, G: 245, B: 241, A: 255},
 		Mac: &mac.Options{
 			// 透明无标题 + 内容铺满整窗：侧栏背景 seamless 融入标题栏。
 			// 系统交通灯会被藏掉（见 window_darwin.go）：macOS 对透明标题栏窗口，

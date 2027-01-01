@@ -45,6 +45,10 @@ export const ui = $state({
   contextEditing: null,
   contextChoice: 0,
   contextError: '',
+  checkOpen: false,
+  checkBusy: false,
+  checkReport: null,
+  checkError: '',
   dialog: null,
   endpointForm: {
     name: '', baseUrl: '', protocols: ['openai'], protocolUrls: {},
@@ -156,6 +160,51 @@ export async function addBuiltinPreset(name) {
     ui.presetAddingName = '';
     await showError('添加预设渠道失败', e);
   }
+}
+
+// 打开「检查一下」面板并立刻跑一遍体检。
+export function openCheck() {
+  ui.checkOpen = true;
+  ui.checkReport = null;
+  ui.checkError = '';
+  runCheck();
+}
+
+export function closeCheck() {
+  ui.checkOpen = false;
+}
+
+// runDiagnostics 跑一遍体检：只读检查，不改任何东西。
+export async function runCheck() {
+  if (ui.checkBusy) return;
+  ui.checkBusy = true;
+  ui.checkError = '';
+  try {
+    ui.checkReport = await api().RunDiagnostics();
+  } catch (e) {
+    ui.checkReport = null;
+    ui.checkError = errorText(e);
+  } finally {
+    ui.checkBusy = false;
+  }
+}
+
+// checkAction 处理体检结果里的「去处理」：能就地修的就地修，修不了的把人带到对应页面。
+export async function checkAction(action) {
+  if (action === 'start_gateway') {
+    try {
+      await api().StartGateway();
+    } catch (e) {
+      await showError('启动网关失败', e);
+      return;
+    }
+    await refresh();
+    await runCheck();
+    return;
+  }
+  if (action === 'open_settings') { closeCheck(); setView('settings'); return; }
+  if (action === 'open_providers') { closeCheck(); setView('providers'); return; }
+  if (action === 'open_exports') { closeCheck(); setView('exports'); return; }
 }
 
 export function setView(view) {

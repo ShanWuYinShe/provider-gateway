@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte';
-  import { ui, refresh, call, setView, copyText } from './lib/store.svelte.js';
+  import { ui, refresh, call, setView, copyText, openCheck } from './lib/store.svelte.js';
   import { waitBinding } from './lib/utils.js';
   import { onTitleBarDoubleClick } from './lib/window.js';
   import Sidebar from './lib/Sidebar.svelte';
@@ -12,6 +12,7 @@
   import EndpointDialog from './lib/EndpointDialog.svelte';
   import PresetDialog from './lib/PresetDialog.svelte';
   import MessageDialog from './lib/MessageDialog.svelte';
+  import CheckPanel from './lib/CheckPanel.svelte';
   import AliasDialog from './lib/AliasDialog.svelte';
   import ContextWindowDialog from './lib/ContextWindowDialog.svelte';
   import BrandMark from './lib/BrandMark.svelte';
@@ -64,6 +65,9 @@
       </div>
       <div class="topbar-right">
         {#if ui.state}
+          <button id="btnRunCheck" type="button" class="btn" aria-label="检查一下：看一遍网关与各处配置有没有对不上的地方" title="检查一下：看一遍网关与各处配置有没有对不上的地方" onclick={() => openCheck()}>
+            <Icon name="zap" size={15} /><span class="btn-check-label">检查一下</span>
+          </button>
           <button id="btnToggleGateway" type="button" class={"btn " + (ui.state.running ? "" : "btn-primary")}
             aria-label={ui.state.running ? '停止网关（网关运行中）' : '启动网关（网关未启动）'}
             onclick={() => call(() => ui.state?.running ? window.go.main.App.StopGateway() : window.go.main.App.StartGateway())}>
@@ -122,3 +126,4 @@
 <AliasDialog />
 <ContextWindowDialog />
 <MessageDialog />
+<CheckPanel />

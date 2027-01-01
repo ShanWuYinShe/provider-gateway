@@ -110,7 +110,7 @@ func (a *App) harnessExportViewsLocked() []HarnessExportView {
 			ID: ex.id, Name: ex.name, Description: ex.description,
 			Format: ex.format, FileName: ex.fileName,
 			DefaultPath: ex.defaultPath(a), Hint: ex.hint, ModelCount: modelCount,
-			AutoSyncEnabled: a.autoSyncHarnesses()[ex.id],
+			AutoSyncEnabled: a.harnessAutoSyncEnabled(ex.id),
 			Applied:         hasApplied,
 			Backups:         a.harnessBackups(ex.id),
 			BackupDir:       harnessBackupRoot(ex.id),
