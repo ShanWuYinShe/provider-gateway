@@ -88,9 +88,11 @@ func New(cfgPath string) (*App, error) {
 	// 初始化时把持久化的展示别名注入注册表，保证导出与目录同步立即使用别名。
 	app.refreshAllDisplayAliasesLocked()
 	// 首次自动刷新可能早于回调安装完成；已成功的刷新需要补做一次清理。
+	// 这里只做清理，不碰用户文件：构造阶段就改已应用的配置，
+	// 会让单测（以及用户刚改完设置的时机）出现意料之外的写盘。
 	for name, rt := range runtimes {
 		if rt.CatalogFetched() {
-			if err := app.onCatalogFetchedLocked(name); err != nil {
+			if err := app.reconcileCatalogLocked(name); err != nil {
 				app.catalogErrs[name] = err.Error()
 			}
 		}

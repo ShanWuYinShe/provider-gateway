@@ -250,15 +250,17 @@ func backupDirTimes(root string) []backupDirEntry {
 		}
 		dir := filepath.Join(root, e.Name())
 		at := time.Time{}
+		label := ""
 		if m, err := readBackupManifest(dir); err == nil {
 			at = m.CreatedAt
+			label = m.Label
 		}
 		if at.IsZero() {
 			if info, err := e.Info(); err == nil {
 				at = info.ModTime()
 			}
 		}
-		out = append(out, backupDirEntry{name: e.Name(), at: at})
+		out = append(out, backupDirEntry{name: e.Name(), at: at, label: label})
 	}
 	return out
 }
@@ -267,6 +269,8 @@ func backupDirTimes(root string) []backupDirEntry {
 type backupDirEntry struct {
 	name string
 	at   time.Time
+	// label 是这次备份的来由（手动应用 / 自动同步 …）。
+	label string
 }
 
 // sortBackupDirsByTime 从新到旧排备份目录。

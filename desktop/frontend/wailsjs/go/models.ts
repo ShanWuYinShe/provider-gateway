@@ -73,6 +73,24 @@ export namespace config {
 
 export namespace desktopapp {
 	
+	export class AutoStartView {
+	    supported: boolean;
+	    enabled: boolean;
+	    path?: string;
+	    detail?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new AutoStartView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.supported = source["supported"];
+	        this.enabled = source["enabled"];
+	        this.path = source["path"];
+	        this.detail = source["detail"];
+	    }
+	}
 	export class CustomEndpointInput {
 	    apiKey?: string;
 	    baseUrl: string;
@@ -150,6 +168,58 @@ export namespace desktopapp {
 	        this.checkedAt = source["checkedAt"];
 	        this.nextRetryAt = source["nextRetryAt"];
 	    }
+	}
+	export class DiagnosticItem {
+	    id: string;
+	    title: string;
+	    status: string;
+	    detail?: string;
+	    action?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DiagnosticItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.status = source["status"];
+	        this.detail = source["detail"];
+	        this.action = source["action"];
+	    }
+	}
+	export class DiagnosticsReport {
+	    items: DiagnosticItem[];
+	    checkedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DiagnosticsReport(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.items = this.convertValues(source["items"], DiagnosticItem);
+	        this.checkedAt = source["checkedAt"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class EndpointView {
 	    baseUrl: string;
@@ -752,6 +822,8 @@ export namespace desktopapp {
 	    codexCatalogErr?: string;
 	    exportRewriteErr?: string;
 	    exportSyncErr?: string;
+	    autoStart: AutoStartView;
+	    startGatewayOnLaunch: boolean;
 	    harnesses: HarnessExportView[];
 	    providers: ProviderView[];
 	    presets: PresetView[];
@@ -779,6 +851,8 @@ export namespace desktopapp {
 	        this.codexCatalogErr = source["codexCatalogErr"];
 	        this.exportRewriteErr = source["exportRewriteErr"];
 	        this.exportSyncErr = source["exportSyncErr"];
+	        this.autoStart = this.convertValues(source["autoStart"], AutoStartView);
+	        this.startGatewayOnLaunch = source["startGatewayOnLaunch"];
 	        this.harnesses = this.convertValues(source["harnesses"], HarnessExportView);
 	        this.providers = this.convertValues(source["providers"], ProviderView);
 	        this.presets = this.convertValues(source["presets"], PresetView);

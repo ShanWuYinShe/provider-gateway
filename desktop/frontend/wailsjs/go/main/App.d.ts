@@ -40,11 +40,15 @@ export function RefreshQuotas():Promise<Record<string, desktopapp.QuotaView>>;
 
 export function RestoreHarnessBackup(arg1:string,arg2:string):Promise<desktopapp.HarnessExportResult>;
 
+export function RunDiagnostics():Promise<desktopapp.DiagnosticsReport>;
+
 export function RunWorkBuddyCheckin(arg1:string):Promise<desktopapp.DailyCheckinView>;
 
 export function SetAllHarnessAutoSync(arg1:boolean):Promise<void>;
 
 export function SetAllModelsEnabled(arg1:string,arg2:boolean):Promise<void>;
+
+export function SetAutoStart(arg1:boolean):Promise<void>;
 
 export function SetEnabledModels(arg1:string,arg2:Array<string>):Promise<void>;
 
@@ -67,6 +71,8 @@ export function SetProviderAPIKey(arg1:string,arg2:string):Promise<void>;
 export function SetProviderEnabled(arg1:string,arg2:boolean):Promise<void>;
 
 export function SetProxy(arg1:string):Promise<void>;
+
+export function SetStartGatewayOnLaunch(arg1:boolean):Promise<void>;
 
 export function SetWorkBuddyDailyCheckin(arg1:string,arg2:boolean,arg3:string):Promise<void>;
 

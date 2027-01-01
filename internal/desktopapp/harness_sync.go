@@ -46,6 +46,19 @@ func (a *App) SetAllHarnessAutoSync(enabled bool) error {
 	return nil
 }
 
+// SyncAppliedHarnesses 把已经应用过的导出文件同步到当前设置。
+//
+// 只在桌面端启动时调用：模型目录还没拉到的时候不动文件——
+// 用一份残缺的模型列表去改用户已经配好的文件，比不同步更糟。
+func (a *App) SyncAppliedHarnesses() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.reg.Models()) == 0 {
+		return nil
+	}
+	return a.syncEnabledHarnessesLocked()
+}
+
 // maybeSyncHarnessesLocked 按每个 harness 的自动同步开关更新导出文件；需持有 a.mu。
 func (a *App) maybeSyncHarnessesLocked() {
 	_ = a.syncEnabledHarnessesLocked()
@@ -54,7 +67,7 @@ func (a *App) maybeSyncHarnessesLocked() {
 func (a *App) syncEnabledHarnessesLocked() error {
 	var firstErr error
 	for _, ex := range harnessExporters() {
-		if !a.autoSyncHarnesses()[ex.id] {
+		if !a.harnessAutoSyncEnabled(ex.id) {
 			continue
 		}
 		if err := a.syncHarnessLocked(ex.id); err != nil && firstErr == nil {
@@ -91,7 +104,7 @@ func (a *App) clearHarnessSyncErr(id string) {
 
 func (a *App) syncHarnessLocked(id string) error {
 	if st, ok := a.cfg.Desktop.HarnessApplied[id]; ok && (st.ExportPath != "" || st.ConfigPath != "") {
-		_, err := a.applyHarnessLocked(id, st.ExportPath, st.ConfigPath, "自动同步前自动备份", harnessApplyMode{})
+		_, err := a.applyHarnessLocked(id, st.ExportPath, st.ConfigPath, autoSyncBackupLabel, harnessApplyMode{})
 		if err != nil {
 			a.noteHarnessSyncErr(id, err)
 		} else {
@@ -139,7 +152,7 @@ func (a *App) syncHarnessLocked(id string) error {
 		a.clearHarnessSyncErr(id)
 		return nil
 	}
-	if _, err := createHarnessBackup(id, "自动同步前自动备份", []harnessApplyTarget{target}); err != nil {
+	if _, err := createHarnessBackup(id, autoSyncBackupLabel, []harnessApplyTarget{target}); err != nil {
 		a.noteHarnessSyncErr(id, err)
 		return err
 	}

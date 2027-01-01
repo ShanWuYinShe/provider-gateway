@@ -115,6 +115,19 @@ func (a *App) reconcileCatalogConfigLocked(provider string) error {
 }
 
 func (a *App) onCatalogFetchedLocked(provider string) error {
+	if err := a.reconcileCatalogLocked(provider); err != nil {
+		return err
+	}
+	// 自动导出仍严格遵守 harness 的 autoSync 开关，不能因后台刷新无条件写文件。
+	a.maybeSyncHarnessesLocked()
+	return nil
+}
+
+// reconcileCatalogLocked 目录拉取完成后的收尾：清掉失效的模型勾选、刷新别名。
+//
+// 它不碰用户文件：构造期（desktopapp.New）只做这一步，
+// 已应用配置的同步交给桌面层启动时做（SyncAppliedHarnesses）。
+func (a *App) reconcileCatalogLocked(provider string) error {
 	if _, ok := a.runtimes[provider]; !ok {
 		return nil
 	}
@@ -125,10 +138,8 @@ func (a *App) onCatalogFetchedLocked(provider string) error {
 		rt.SetConfig(a.cfg.Providers[provider])
 	}
 	// runtime 已在拉取成功后替换注册表模型；这里只同步可能被清理的别名配置。
-	// 自动导出仍严格遵守 harness 的 autoSync 开关，不能因后台刷新无条件写文件。
 	a.reg.SetAliases(a.cfg.Aliases)
 	a.reg.SetDisplayAliases(a.cfg.ModelDisplayNames)
-	a.maybeSyncHarnessesLocked()
 	return nil
 }
 

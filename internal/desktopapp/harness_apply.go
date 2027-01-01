@@ -14,7 +14,10 @@ import (
 )
 
 const (
-	harnessBackupKeep         = 20
+	harnessBackupKeep = 20
+	// autoSyncBackupLabel 是自动同步建的备份的来由标记。
+	// 剪枝时优先删它：用户手动应用留下的备份更该留住。
+	autoSyncBackupLabel       = "自动同步前自动备份"
 	harnessBackupManifestName = "manifest.json"
 )
 
@@ -226,8 +229,35 @@ func pruneHarnessBackups(root string) {
 	// 按备份时间保留最新的 N 份：不能按目录名排序——
 	// 新旧两种命名混在一起时，字符串顺序不等于时间顺序。
 	sortBackupDirsByTime(entries)
-	for _, e := range entries[:len(entries)-harnessBackupKeep] {
-		_ = os.RemoveAll(filepath.Join(root, e.name))
+	// 自动同步会频繁建备份（目录一变就写文件）：只按时间留最近 N 份的话，
+	// 用户手动应用时留下的那份很快就被挤掉。
+	// 所以先留手动备份，再用自动同步的补满剩下的名额。
+	keep := make([]bool, len(entries))
+	kept := 0
+	for i := range entries {
+		if kept >= harnessBackupKeep {
+			break
+		}
+		if entries[i].label == autoSyncBackupLabel {
+			continue
+		}
+		keep[i] = true
+		kept++
+	}
+	for i := range entries {
+		if kept >= harnessBackupKeep {
+			break
+		}
+		if keep[i] {
+			continue
+		}
+		keep[i] = true
+		kept++
+	}
+	for i := range entries {
+		if !keep[i] {
+			_ = os.RemoveAll(filepath.Join(root, entries[i].name))
+		}
 	}
 }
 
@@ -678,7 +708,20 @@ func (a *App) setHarnessAppliedLocked(id, exportPath string, configPaths []strin
 		// ConfigPath 保留第一项：老代码与旧记录都按它读。
 		next.ConfigPath = next.ConfigPaths[0]
 	}
-	if cur, ok := a.cfg.Desktop.HarnessApplied[id]; ok && sameHarnessApplyConfig(cur, next) {
+	cur, ok := a.cfg.Desktop.HarnessApplied[id]
+	// 刚应用过就把自动同步打开：用户主动应用了，就是希望它一直保持最新。
+	// 用户显式关过的不动：那是他自己的意愿，不能被一次「应用」顶回来。
+	autoSyncChanged := false
+	if _, explicit := a.cfg.Desktop.HarnessAutoSync[id]; !explicit {
+		if a.cfg.Desktop.HarnessAutoSync == nil {
+			a.cfg.Desktop.HarnessAutoSync = map[string]bool{}
+		}
+		if !a.cfg.Desktop.HarnessAutoSync[id] {
+			a.cfg.Desktop.HarnessAutoSync[id] = true
+			autoSyncChanged = true
+		}
+	}
+	if ok && sameHarnessApplyConfig(cur, next) && !autoSyncChanged {
 		return nil
 	}
 	a.cfg.Desktop.HarnessApplied[id] = next

@@ -245,6 +245,12 @@
   let backups = $derived(current?.backups || []);
   let disabled = $derived(!(current?.modelCount || 0));
   let guide = $derived(current && current.id === 'codex' ? codexConfigGuideContent(pathValue) : null);
+  // 自动同步开关用 bind:checked 双向绑定：
+  // 只写 checked=... 的话，用户点过之后开关的画面会停在旧状态（后端改了也不动）。
+  let autoSyncOn = $state(false);
+  $effect(() => {
+    autoSyncOn = Boolean(current?.autoSyncEnabled);
+  });
 </script>
 
 <section class="harness-view" aria-labelledby="harnessExportsTitle">
@@ -288,7 +294,7 @@
           <div class="harness-body">
             <p class="harness-desc">{current.description || ''}</p>
             <label class="auto-sync-toggle" title="开启后，模型目录变化、启用状态或网关地址变化时自动更新已应用配置与导出文件">
-              <input type="checkbox" checked={Boolean(current.autoSyncEnabled)}
+              <input type="checkbox" bind:checked={autoSyncOn}
                 onchange={(ev) => call(() => window.go.main.App.SetHarnessAutoSync(current.id, ev.currentTarget.checked))} />
               <span class="switch-track" aria-hidden="true"></span>
               <span>自动同步（模型或配置变化时自动更新）</span>

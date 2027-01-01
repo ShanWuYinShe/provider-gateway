@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
 	"sync"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -27,6 +28,18 @@ func (a *App) startup(ctx context.Context) {
 	hideNativeWindowButtons()
 	// Dock 图标跟随窗口开合：应用隐藏（收进托盘）时不占 Dock，窗口打开时回到 Dock。
 	installDockObserver()
+	// 打开 App 就把网关拉起来：这是这个 App 的主要用途，
+	// 还要用户点一下按钮才能用是多余的。
+	if a.core.StartGatewayOnLaunchEnabled() {
+		if err := a.core.StartGateway(); err != nil {
+			log.Printf("启动网关失败: %v", err)
+		}
+		a.syncTray()
+	}
+	// 把已经应用过的导出配置同步到最新（模型目录还没拉到时会自动跳过）。
+	if err := a.core.SyncAppliedHarnesses(); err != nil {
+		log.Printf("同步已应用的导出配置失败: %v", err)
+	}
 	go a.core.RunQuotaAutoRefresh(ctx)
 	go a.core.RunDailyCheckins(ctx)
 	a.ctxMu.Lock()
@@ -83,6 +96,19 @@ func (a *App) VerifyHarness(id string) (desktopapp.HarnessVerifyResult, error) {
 }
 
 func (a *App) SetListen(addr string) error { return a.core.SetListen(addr) }
+
+// SetAutoStart 开启或关闭「登录时自动启动」（状态存在系统登录项里）。
+func (a *App) SetAutoStart(enabled bool) error { return a.core.SetAutoStart(enabled) }
+
+// SetStartGatewayOnLaunch 设置「打开 App 时自动启动网关」。
+func (a *App) SetStartGatewayOnLaunch(enabled bool) error {
+	return a.core.SetStartGatewayOnLaunch(enabled)
+}
+
+// RunDiagnostics 跑一遍体检，返回逐条结论（只读，不改任何东西）。
+func (a *App) RunDiagnostics() (desktopapp.DiagnosticsReport, error) {
+	return a.core.RunDiagnostics()
+}
 
 func (a *App) SetGatewayAPIKey(key string) error { return a.core.SetGatewayAPIKey(key) }
 
