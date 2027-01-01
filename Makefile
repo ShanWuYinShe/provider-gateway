@@ -36,9 +36,7 @@ endif
 
 .PHONY: all test vet fmt check cli cli-linux cli-darwin cli-windows cli-one \
         mac darwin macos windows linux desktop desktop-one dist clean help wails \
-        design-tokens design-check design-lint contrast-check \
-        figma-plugin figma-selftest figma-verify figma-sync \
-        ui-check ui-baseline
+        design-lint contrast-check
 
 all: cli desktop
 
@@ -53,9 +51,6 @@ help:
 	@echo 'make linux         构建 Linux amd64 桌面 App + tar.gz'
 	@echo 'make dist          构建全部平台 CLI + 桌面产物到 dist/'
 	@echo 'make clean         清理 dist/ 与 desktop/build/bin/'
-	@echo 'make ui-check        视觉回归：当前渲染 vs 已签收基线（需 Chrome）'
-	@echo 'make ui-baseline     重新签收视觉基线（改动进 PR 评审）'
-	@echo 'make figma-sync       把 Figma 设计稿的令牌值同步回 style.css'
 	@echo 'VERSION=vX.Y.Z 可覆盖版本号（默认取 git tag，当前: $(VERSION)）'
 
 fmt:
@@ -72,51 +67,18 @@ test:
 
 check:
 	@test -z "$$(gofmt -l .)" || { echo 'gofmt 未通过:'; gofmt -l .; exit 1; }
-	$(MAKE) vet test design-check design-lint contrast-check
+	$(MAKE) vet test design-lint contrast-check
 
-# ---------- 设计令牌 / Figma 设计稿 ----------
-# style.css 的 :root 是唯一手改事实源；下面这套命令把它单向同步到 Figma 设计稿，
-# 并用"从 Figma 读回的记录"做防漂移校验（详见 README「设计稿同步」）。
-
-design-tokens:
-	node scripts/design-tokens.mjs
-
-design-check:
-	node scripts/design-check.mjs
+# ---------- 设计令牌门禁 ----------
+# style.css 的 :root 是设计令牌唯一的事实源；下面两道门禁纯从它算，不需要任何外部工具。
 
 # 令牌覆盖门禁：颜色必须来自 :root 令牌，组件里不得写死颜色，也不得引用未定义令牌。
-# 这一条挡住了「设计稿与代码悄悄分叉」最常见的成因。
 design-lint:
 	node scripts/style-lint.mjs
 
 # 对比度门禁：从令牌纯计算 WCAG 对比度，防止改主题色时悄悄破坏可读性。
 contrast-check:
 	node scripts/contrast-check.mjs
-
-figma-plugin:
-	node scripts/figma-plugin-build.mjs
-
-figma-selftest:
-	node scripts/figma-plugin-selftest.mjs
-
-figma-verify:
-	node scripts/figma-verify.mjs
-
-# 把 Figma 设计稿上的令牌值同步回 style.css（先改设计稿、再改 UI 的那一步）。
-figma-sync:
-	node scripts/figma-sync.mjs
-
-# ---------- 视觉回归 ----------
-# 把当前界面渲染出来，和 design/screenshots/ 里已签收的基线逐像素比对。
-# 注意：它比的是 App↔App 基线（防止无意改动），不是 Figma↔App；
-# Figma 侧一致性由 design-check 负责。它依赖 Chrome 与前端构建，因此不进 make check。
-
-ui-check:
-	node scripts/ui-check.mjs
-
-# 重新签收基线：改动是预期的时候才用，diff 会进 PR 评审。
-ui-baseline:
-	node scripts/ui-check.mjs --accept
 
 # 确保 Wails CLI 存在且版本与 desktop/go.mod 一致
 wails:

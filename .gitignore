@@ -38,6 +38,6 @@ coverage.out
 .worktrees/
 .workwork/
 
-# 视觉回归的临时产物（diff 图等）；基线图在 design/screenshots/ 是要提交的
+# 本机验证用的临时产物（截图、脚本、日志）
 .verify/
 desktop/frontend/preview-dist/
