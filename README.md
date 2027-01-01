@@ -490,104 +490,31 @@ python3 scripts/refresh-opencode-go-models.py --source <opencode-go.json 路径>
 go test ./internal/providers/...
 ```
 
-## 设计稿与 UI 的对齐流程（Figma → App）
+## 界面一致性门禁
 
-**Figma 是设计稿的上游**：设计的值先在 Figma 上定，改完再同步进代码，App 的 UI 按设计稿渲染。
+`desktop/frontend/src/style.css` 的 `:root` 是设计令牌**唯一的事实源**：颜色、字号、间距、圆角都在这里定义，组件里只允许 `var(--token)` 引用。
 
-插件**不会覆盖** Figma 上已有的变量值——那是设计稿的地盘，插件只做两件事：把新令牌补进 Figma、把 Figma 上的当前值导出出来供同步与校验。
+两道门禁都从这份事实源纯计算得出，不需要浏览器、不需要任何外部账号，进 `make check`，CI 每次 PR 都跑：
 
-### 一次性准备
-
-1. 在 Figma 里新建一个空文件（REST API 不能建文件），把文件 key 填进 `design/figma.json` 的 `fileKey`。
-2. 在 Figma Desktop：Plugins → Development → Import plugin from manifest… → 选 `design/figma-plugin/manifest.json`。
-3. 打开刚才那个文件，Plugins → Development → Provider Gateway 设计系统同步 → Run。
-4. 跑一次 `make figma-sync` 把 Figma 上的值同步进 `style.css`，再跑 `make figma-verify` 确认读回一致。
-
-插件会写入：
-
-| 产物 | 说明 |
-| --- | --- |
-| 变量集合 | 颜色 / 字号 / 间距 / 圆角 / 字体 / 度量，令牌逐项对应，命名 `group/token`（如 `color/brand`、`space/sp-4`） |
-| `Provider Gateway 设计系统` 页 | 令牌总表（色卡 + 原始 CSS 值）；阴影等 Figma 变量装不下的内容只写文字，不建 effect style |
-| `界面` 页 | **App 的真实渲染图**（渠道页 / 额度总览 / 设置，1120×780，由 `make ui-baseline` 产出并内嵌进插件），另附三张结构参考稿 |
-| `Provider Gateway 同步清单` 页 | 一个 `Sync Manifest` 文本节点，记录 Figma 上变量的**真实值**；单独成页，人工标注不会污染它 |
-
-插件只动自己生成的节点（`setPluginData('pg:generated','1')`）：页面里存在人工标注时**跳过该页并在通知里报告，绝不删除**。已有变量的值一律保留，缺的新建。
-
-### 日常流程：先改设计稿，再改 UI
+| 门禁 | 命令 | 拦住什么 |
+| --- | --- | --- |
+| 令牌覆盖 | `make design-lint` | 颜色写死在 `:root` 之外、组件里写死颜色、引用不存在的令牌 |
+| 对比度 | `make contrast-check` | 改主题色时文字对比度悄悄跌破 WCAG AA |
 
 ```bash
-# 1. 在 Figma 里改设计稿（改变量值、调整画板）
-# 2. 在 Figma 里跑一次插件（把 Figma 上的新值导出到清单）
-# 3. 把设计稿的值同步进代码
-make figma-sync       # 读 Figma 清单 → 写回 style.css 的 :root 令牌（--dry-run 可先看差异）
-make design-tokens    # 重新解析 → design/tokens.json
-make figma-plugin     # 把新令牌注入插件包 → design/figma-plugin/code.js
-# 4. 确认 App 渲染与设计稿一致
-make ui-check         # 视觉回归：当前渲染 vs 已签收基线
-make figma-verify     # 读回 Figma 清单，与 style.css 逐项比对
-make design-check     # 本地自查；CI 也会跑
-make design-lint      # 令牌覆盖门禁：颜色必须走 :root 令牌
-make contrast-check   # 对比度门禁：WCAG AA
-
-# 设计稿改过之后视觉基线一定会变（那是预期的），重新签收，diff 会进 PR 评审：
-make ui-baseline
+make design-lint      # 令牌覆盖门禁
+make contrast-check   # 对比度门禁（WCAG AA）
 ```
 
-`make figma-sync` 会把 Figma 上每个变量的当前值写回 `style.css` 对应的 `:root` 令牌；没有差异时什么都不做，有差异时逐条打印 `旧值 → 新值`。
+其中**令牌覆盖**是最便宜也最关键的一道：`style.css` 里每一处颜色都必须来自 `:root` 令牌。颜色一旦写死，之后换主题时它就不会跟着变，界面会悄悄走样。门禁会列出具体行号与内容。
 
-### 三道门禁各管什么
-
-- **`make design-check`**（进 `make check`，CI 每次 PR 跑）：比 **Figma 上的真实值 ↔ style.css 的值**，记录在 `design/figma-state.json`。不一致直接失败并打印逐项差异——设计师改了设计稿但没同步代码，CI 会红。
-- **`make design-lint`**（进 `make check`）：颜色必须来自 `:root` 令牌，组件里不得写死颜色，不得引用不存在的令牌。
-- **`make contrast-check`**（进 `make check`）：从令牌纯计算 WCAG 对比度，改主题色时不会悄悄破坏可读性。
-- **`make ui-check`**（独立 macOS job）：像素级视觉回归，拦住界面样式的无意改动。
-- `make figma-selftest` 用桩 `figma` API 跑一遍插件逻辑（不需要 Figma 账号），验证"不覆盖已有变量值""清单导出的是真实值""渲染图是图片填充""重跑幂等""人工内容不会被删"。
-
-**边界（说清楚免得误判）**：这条链路同步的是**令牌**（颜色、字号、间距、圆角、字体）。Figma 画板里放的是 App 的真实渲染图（位图），用来对照当前长什么样——**布局结构的改动仍在代码里做**，改完重新 `make ui-baseline` 让设计稿里的图更新。阴影等无法存进 Figma 变量的内容只作文档记录。
-
-### 视觉回归（App ↔ App 基线）
-
-令牌同步管的是"设计变量"，但界面真正的样子由 CSS 规则决定。视觉回归把当前界面渲染成图，和已签收的基线逐像素比对，拦住**无意中**的样式改动。
-
-```bash
-make ui-check        # 比对当前渲染 vs 已签收基线；有差异则打印包围盒并写 diff 图
-make ui-baseline     # 重新签收基线（改动是预期的时候才用）
-```
-
-- 渲染的是**真实组件 + 真实样式**：桌面端 `desktop/frontend/preview/` 用 mock 的 `window.go.main.App` 喂固定数据，配冻结时钟，页面尺寸与真实窗口一致（1120×780）。
-- 基线图在 `design/screenshots/`，签收信息（渲染器版本、视口、令牌哈希）记在同目录的 `baseline.json`。令牌或渲染环境变了会明确提示，不会让你对着一堆神秘像素差异猜。
-- 差异会输出 diff 图到 `.verify/ui-diff/`：**变化处标红、上下文保留**，一眼看出改了什么，而不是只给一个百分比让人 `--accept` 了事。
-- 渲染器用固定版本的 Chrome for Testing（`scripts/lib/chrome-for-testing.mjs`），保证本地与 CI 用同一个渲染器；`CHROME_BIN` 可覆盖。
-- 阈值不是拍脑袋定的：`design/ui-check.json` 记录了实测的噪声底与信号量。实测噪声底为 **0 像素**（渲染完全可复现），而 1px 间距改动、0.5px 字号改动都能检出；单通道差 ≤ 8/255 的纯色偏移按"肉眼不可辨"处理，刻意不报警。
-- 单页变化超过 20% 属于重做级别，`make ui-baseline` 会要求显式 `--force` 确认，避免手滑覆盖基线。
-- CI 里是**独立的 macOS job**（`visual regression (macos)`），失败时上传 diff 图。像素基线与字体渲染强相关，跨平台不可比，所以非 macOS 上明确不跑，而不是让门禁因字体差异变红。
-
-**边界（说清楚免得误判）**：视觉回归比的是 **App ↔ App 基线**，**不是** Figma ↔ App。它保证"代码不会无意间变样"，不保证"设计稿和代码一致"——后者由 `design-check`（令牌读回）负责。两者互补，缺一不可。另外它只覆盖渠道页 / 额度总览 / 设置三个界面，不是全应用截图。
-
-## 界面一致性的四道门禁
-
-想要"后续能有一个稳定一致的 UI"，靠的不是某一次改版，而是这几道互相独立的门禁：
-
-> **注意「令牌同步」这一道目前还没有真正生效**：`design/figma.json` 的 `fileKey` 还是空的、`design/figma-state.json` 还没生成，所以 `make design-check` 当前只打印警告并放行。要让它真正拦住"设计稿改了但代码没跟上"，需要先完成上面「一次性准备」的 4 步（建 Figma 文件 → 填 fileKey → 跑插件 → 跑一次 `make figma-sync` + `make figma-verify`）。另外三道门禁（令牌覆盖、对比度、视觉回归）现在就是生效的。
-
-| 门禁 | 命令 | 拦住什么 | 进 CI |
-| --- | --- | --- | --- |
-| 令牌覆盖 | `make design-lint` | 颜色写死在 `:root` 之外、组件里写死颜色、引用不存在的令牌 | ✅ 每次 PR |
-| 对比度 | `make contrast-check` | 改主题色时文字对比度悄悄跌破 WCAG AA | ✅ 每次 PR |
-| 令牌同步 | `make design-check` | Figma 设计稿改了但代码没跟上 | ⚠️ 每次 PR（**需先配 `fileKey` 并跑过一次 `make figma-verify`**，否则当前只警告不拦截） |
-| 视觉回归 | `make ui-check` | 无意中改动了界面的样子 | ✅ 独立 macOS job |
-
-前两道是纯计算、无需浏览器和 Figma 账号，因此放进 `make check`（CI 的 `core` job 每次 PR 都跑）。视觉回归依赖 Chrome 与前端构建，单独成 job。
-
-其中**令牌覆盖**是最便宜也最关键的一道：`style.css` 里每一处颜色都必须来自 `:root` 令牌。颜色一旦写死，它就不会出现在 Figma 的变量里，两边会悄悄分叉——这正是"设计稿和代码对不上"最常见的成因。门禁会列出具体行号与内容。## GitHub Actions：CI 与发布
+## GitHub Actions：CI 与发布
 
 ### CI（`.github/workflows/ci.yml`）
 
 - 触发：`push` 到 `main`、`pull_request`、手动 `workflow_dispatch`；也被 Release 通过 `workflow_call` 复用。PR 分支不再额外触发重复的 push run。
-- `core (ubuntu)`：`make check`（gofmt 零输出 + 根模块与 desktop 模块的 vet / test + 令牌覆盖 / 对比度 / 令牌同步门禁）。
+- `core (ubuntu)`：`make check`（gofmt 零输出 + 根模块与 desktop 模块的 vet / test + 令牌覆盖 / 对比度门禁）。
 - `desktop (macos / windows / linux)`：三平台 matrix。`desktop/` 模块的 `go vet ./...` / `go test ./...`，然后通过 `make mac` / `make windows` / `make linux` 验证桌面构建与打包；Linux 先安装 `libgtk-3-dev libwebkit2gtk-4.0-dev build-essential pkg-config`。
-- `visual regression (macos)`：视觉回归（详见上文「视觉回归」）。用固定版本 Chrome for Testing 渲染并与已签收基线比对，失败时上传 diff 图。
 - 同 workflow/ref 的旧 run 会被 `concurrency` 取消；手动重跑可从 Actions 页面或 `gh workflow run CI`。
 
 ### Release（`.github/workflows/release.yml`）

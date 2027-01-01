@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // 令牌覆盖门禁：确保所有颜色都来自 :root 里的令牌，而不是散落的字面量。
 //
-// 理由：Figma 侧只能同步令牌。如果 App 里有一处颜色写死了字面量，
-// 那一处在 Figma 上就不存在，两边会悄悄分叉——这正是「设计稿与代码不一致」最常见的成因。
+// 理由：:root 是设计令牌唯一的事实源，界面只允许通过 var(--token) 引用它。
+// 如果有一处颜色写死了字面量，之后换主题时它不会跟着变，界面会悄悄走样。
 // 所以这里要求：:root 之外不得出现任何颜色字面量；组件里也不得写死颜色。
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -140,8 +140,8 @@ try {
   throw e;
 }
 const defined = new Set(tokens.variables.map((v) => v.token));
-// 阴影令牌归入 repoOnly（Figma 变量装不下 effect style），但它们同样是合法令牌。
-for (const item of tokens.repoOnly) defined.add(item.token);
+// 阴影令牌归入 cssOnly（整段值，不拆成单一数值），但它们同样是合法令牌。
+for (const item of tokens.cssOnly) defined.add(item.token);
 defined.add('transparent');
 defined.add('currentColor');
 const used = new Set();

@@ -88,7 +88,7 @@ try {
 
 const byToken = new Map();
 for (const v of tokens.variables) byToken.set(v.token, v.source);
-for (const item of tokens.repoOnly) byToken.set(item.token, item.value);
+for (const item of tokens.cssOnly) byToken.set(item.token, item.value);
 
 const page = parseColor(byToken.get('bg') || '#ffffff');
 const failures = [];
