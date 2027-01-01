@@ -1,8 +1,9 @@
 <script>
   import { ui, setView, selectProvider, enabledCountOf, openPresetDialog } from './store.svelte.js';
   import { providerTypeLabel } from './utils.js';
+  import { onTitleBarDoubleClick } from './window.js';
   import Icon from './Icon.svelte';
-  import BrandMark from './BrandMark.svelte';
+  import WindowControls from './WindowControls.svelte';
 
   function quotaOkCount() {
     return (ui.state?.providers || []).filter((p) => p.quota && p.quota.status === 'ok').length;
@@ -10,9 +11,6 @@
   function requestCount() {
     const n = ui.state?.monitoring?.totalRequests || 0;
     return n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'k' : String(n);
-  }
-  function shortPath(p) {
-    return String(p || '').replace(/^\/Users\/[^/]+/, '~');
   }
   function dotClass(p) {
     if (!p.enabled) return 'is-off';
@@ -36,14 +34,9 @@
 </script>
 
 <aside class="sidebar" aria-label="渠道与工作区导航">
-  <div class="brand">
-    <div class="logo" aria-hidden="true"><BrandMark size={21} /></div>
-    <div class="brand-text">
-      <div class="title">Provider Gateway</div>
-      <div class="subtitle" id="statsText">
-        {#if ui.state}{ui.state.providers.length} 个渠道 · 启用 {ui.state.enabledCount}/{ui.state.totalCount}{:else}正在加载…{/if}
-      </div>
-    </div>
+  <div class="brand" ondblclick={onTitleBarDoubleClick}>
+    <WindowControls />
+    <div class="title">Provider Gateway</div>
   </div>
 
   <div class="sidebar-channels">
@@ -91,7 +84,6 @@
       <button id="btnOpenExports" type="button" class={"sidebar-nav-btn" + (ui.activeView === 'exports' ? " is-active" : "")} aria-current={ui.activeView === 'exports' ? 'page' : undefined} onclick={() => setView('exports')}>
         <Icon name="download" size={16} />
         <span class="nav-label">Harness 导出</span>
-        <span class="nav-count" title="当前已启用模型数">{ui.state ? (ui.state.enabledCount || 0) : '—'}</span>
       </button>
       <button id="btnOpenSettings" type="button" class={"sidebar-nav-btn" + (ui.activeView === 'settings' ? " is-active" : "")} aria-current={ui.activeView === 'settings' ? 'page' : undefined} onclick={() => setView('settings')}>
         <Icon name="settings" size={16} />
@@ -102,8 +94,7 @@
       </button>
     </div>
     <div class="sidebar-foot">
-      <div class="protocol-note">Chat · Anthropic · Responses</div>
-      <div class="footer" title={ui.state?.configPath || ''}>{ui.state?.configPath ? shortPath(ui.state.configPath) : ''}</div>
+      <div class="foot-stats">启用 {ui.state ? ui.state.enabledCount : 0} / {ui.state ? ui.state.totalCount : 0} 个模型</div>
     </div>
   </div>
 </aside>

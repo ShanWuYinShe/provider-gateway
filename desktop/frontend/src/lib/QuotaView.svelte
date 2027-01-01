@@ -29,6 +29,24 @@
     return m.text || (typeof m.percent === 'number' ? '已用 ' + Number(m.percent.toFixed(2)) + '%' : '—');
   }
   function quotaOf(p) { return p.quota || { status: 'loading' }; }
+  // 后端额度提示多为英文，这里统一翻成中文；未识别的原样保留。
+  const QUOTA_MESSAGES = {
+    'no quotaUrl configured for this provider': '该渠道未配置额度查询接口',
+    'response is not valid JSON': '响应不是合法 JSON'
+  };
+  function quotaMessage(text) {
+    const raw = String(text || '').trim();
+    if (!raw) return '';
+    if (QUOTA_MESSAGES[raw]) return QUOTA_MESSAGES[raw];
+    const key = raw.match(/^(.*?)\s+api key not configured$/);
+    if (key) return (key[1] ? key[1] + ' ' : '') + '未配置 API 密钥';
+    const fmt = raw.match(/^quotaFormat:\s*(.+)$/);
+    if (fmt) return '额度解析失败：' + (QUOTA_MESSAGES[fmt[1]] || fmt[1]);
+    // 业务错误是前缀 + 自由文本，不能走整串精确匹配的表。
+    const biz = raw.match(/^quota endpoint error:\s*(.+)$/);
+    if (biz) return '额度接口返回错误：' + biz[1];
+    return raw;
+  }
   function hasCheckin(p) { return Boolean(p.isWorkBuddy && p.dailyCheckin); }
   function busyKey(name) { return 'quota:' + name; }
   function valuesEntries(q) {
@@ -89,13 +107,13 @@
           {:else if quotaOf(p).status === 'no_key'}
             <div class="quota-empty-state">
               <div class="quota-placeholder">—</div>
-              <p>{quotaOf(p).error || '设置密钥后即可查询额度'}</p>
+              <p>{quotaMessage(quotaOf(p).error) || '设置密钥后即可查询额度'}</p>
               <button type="button" class="btn btn-small" onclick={() => selectProvider(p.name)}>去配置密钥</button>
             </div>
           {:else if quotaOf(p).status === 'error'}
-            <div class="quota-error-text">{quotaOf(p).error || quotaOf(p).summary || '额度查询失败'}</div>
+            <div class="quota-error-text">{quotaMessage(quotaOf(p).error || quotaOf(p).summary) || '额度查询失败'}</div>
           {:else if quotaOf(p).status === 'unsupported'}
-            <div class="quota-muted-text">{quotaOf(p).summary || quotaOf(p).error || '该渠道不支持额度查询'}</div>
+            <div class="quota-muted-text">{quotaMessage(quotaOf(p).summary || quotaOf(p).error) || '该渠道不支持额度查询'}</div>
           {:else}
             {@const others = (quotaOf(p).metrics || []).filter((m) => m.kind !== 'window')}
             {@const windows = (quotaOf(p).metrics || []).filter((m) => m.kind === 'window')}

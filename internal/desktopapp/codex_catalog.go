@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"providergateway/internal/config"
 	"providergateway/internal/registry"
 )
 
@@ -232,21 +233,38 @@ func hasCodexInstructions(m map[string]any) bool {
 	return false
 }
 
-func buildCodexCatalog(models []*registry.Model, template map[string]any) map[string]any {
+// buildCodexCatalog 生成 Codex 的模型目录。
+//
+// 这份文件就是 Codex 实际使用的模型列表：
+//   - 实测 Codex 会用它替换自带目录（内置模型不再出现在选择器里）；
+//   - Codex 也会尝试从 provider 拉远程目录，但网关的 /v1/models 是 OpenAI 形状，
+//     Codex 解析不了 → 刷新失败后它继续用这份文件（实测：无远程目录时同样用文件）。
+//
+// 所以这里写的每个模型上下文窗口就是生效的那个。
+// 反过来说：别把网关的 /v1/models 改成 Codex 原生目录形状
+// （{"models":[...]} 且每条带 base_instructions）——那样 Codex 会优先用远程目录，
+// 我们为每个模型选定的窗口就被远程目录盖掉了。
+func buildCodexCatalog(models []*registry.Model, template map[string]any, cfg *config.Config) map[string]any {
 	ordered := append([]*registry.Model(nil), models...)
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].PublicID() < ordered[j].PublicID() })
 	out := make([]map[string]any, 0, len(ordered))
 	for i, m := range ordered {
-		out = append(out, buildCodexModelInfo(m, i+1, template))
+		out = append(out, buildCodexModelInfo(m, i+1, template, cfg))
 	}
 	return map[string]any{"models": out}
 }
 
-func buildCodexModelInfo(m *registry.Model, priority int, template map[string]any) map[string]any {
+func buildCodexModelInfo(m *registry.Model, priority int, template map[string]any, cfg *config.Config) map[string]any {
 	entry := make(map[string]any, len(template)+16)
 	for k, v := range template {
 		entry[k] = v
 	}
+	// 这些字段一律按当前模型重算，不沿用模板里的旧值。
+	// 其中 auto_compact_token_limit 是刻意不写的：Codex 在目录里没有这个字段时，
+	// 会按生效窗口的 90% 推导自动压缩阈值
+	// （openai/codex 的 codex-rs/protocol/src/openai_models.rs），
+	// 正好跟着我们为每个模型选定的 context_window 走；
+	// 写死一个绝对值反而会在换档位后失准。
 	for _, k := range []string{
 		"slug", "display_name", "description",
 		"default_reasoning_level", "supported_reasoning_levels",
@@ -300,9 +318,13 @@ func buildCodexModelInfo(m *registry.Model, priority int, template map[string]an
 	entry["minimal_client_version"] = defaultCodexMinimalClientVersion
 	entry["comp_hash"] = defaultCodexCompHash
 	entry["effective_context_window_percent"] = defaultCodexEffectiveContextPct
-	if m.ContextWindow > 0 {
-		entry["context_window"] = m.ContextWindow
-		entry["max_context_window"] = m.ContextWindow
+	// 上下文窗口按模型分别设置：context_window 写用户为该模型选定的默认值，
+	// max_context_window 写模型自身上限——两者都是 Codex 原生支持的字段。
+	if plan := resolveModelContext(cfg, *m); plan.Chosen > 0 {
+		entry["context_window"] = plan.Chosen
+		if plan.Max > 0 {
+			entry["max_context_window"] = plan.Max
+		}
 	}
 	entry["input_modalities"] = modalities
 	if _, ok := entry["shell_type"]; !ok {
@@ -350,7 +372,7 @@ func ensureCodexInstructions(entry map[string]any) {
 }
 
 func codexReasoningLevels(levels []string) []map[string]string {
-	normalized := normalizedReasoningLevels(levels)
+	normalized := codexEffortLevels(levels)
 	out := make([]map[string]string, 0, len(normalized))
 	for _, effort := range normalized {
 		out = append(out, map[string]string{
@@ -361,15 +383,32 @@ func codexReasoningLevels(levels []string) []map[string]string {
 	return out
 }
 
+// normalizedReasoningLevels 去空白、转小写、去重。
+// "off"（该模型可以关闭思考）会被保留：它和「上游没报任何档位」是两种不同的状态，
+// 导出时必须能区分，否则会把支持推理的模型错判成非推理模型。
 func normalizedReasoningLevels(levels []string) []string {
 	out := make([]string, 0, len(levels))
 	seen := make(map[string]bool, len(levels))
 	for _, raw := range levels {
 		effort := strings.ToLower(strings.TrimSpace(raw))
-		if effort == "" || effort == "off" || seen[effort] {
+		if effort == "" || seen[effort] {
 			continue
 		}
 		seen[effort] = true
+		out = append(out, effort)
+	}
+	return out
+}
+
+// codexEffortLevels 是 Codex 能识别的思考等级：Codex 用 "none" 表示关闭，
+// 没有 "off" 这一档，所以导出到 Codex 时要去掉它。
+func codexEffortLevels(levels []string) []string {
+	normalized := normalizedReasoningLevels(levels)
+	out := make([]string, 0, len(normalized))
+	for _, effort := range normalized {
+		if effort == "off" {
+			continue
+		}
 		out = append(out, effort)
 	}
 	return out
@@ -399,7 +438,7 @@ func codexReasoningDescription(effort string) string {
 }
 
 func codexDefaultReasoningLevel(levels []string) string {
-	normalized := normalizedReasoningLevels(levels)
+	normalized := codexEffortLevels(levels)
 	if len(normalized) == 0 {
 		return ""
 	}
@@ -442,12 +481,12 @@ func writeCodexCatalog(path string, data []byte) error {
 	return replaceFile(path, data, mode)
 }
 
-func renderCodexCatalog(models []*registry.Model, templatePath string) ([]byte, error) {
+func renderCodexCatalog(models []*registry.Model, templatePath string, cfg *config.Config) ([]byte, error) {
 	if len(models) == 0 {
 		return nil, fmt.Errorf("没有已启用的模型可导出")
 	}
 	template := readCodexCatalogTemplate(templatePath)
-	doc := buildCodexCatalog(models, template)
+	doc := buildCodexCatalog(models, template, cfg)
 	out, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return nil, err
@@ -457,11 +496,11 @@ func renderCodexCatalog(models []*registry.Model, templatePath string) ([]byte, 
 
 // syncCodexCatalogFile writes a Codex-native model catalog for the enabled
 // gateway models, reusing the instruction template from an existing catalog.
-func syncCodexCatalogFile(path string, models []*registry.Model) (int, error) {
+func syncCodexCatalogFile(path string, models []*registry.Model, cfg *config.Config) (int, error) {
 	if path == "" || len(models) == 0 {
 		return 0, nil
 	}
-	out, err := renderCodexCatalog(models, path)
+	out, err := renderCodexCatalog(models, path, cfg)
 	if err != nil {
 		return 0, err
 	}
@@ -488,7 +527,7 @@ func (a *App) syncCodexCatalogLocked() {
 	// 已应用的 Codex 配置由 applyHarnessLocked 统一维护：这样自动同步写入
 	// provider-gateway-models.json 前一定会先备份，且会同步更新 config.toml。
 	if st, ok := a.cfg.Desktop.HarnessApplied["codex"]; ok && sameCodexPath(info.TargetPath, st.ExportPath) {
-		if _, err := a.applyHarnessLocked("codex", st.ExportPath, st.ConfigPath, "自动同步前自动备份", false); err != nil {
+		if _, err := a.applyHarnessLocked("codex", st.ExportPath, st.ConfigPath, "自动同步前自动备份", harnessApplyMode{}); err != nil {
 			a.codexCatalogErr = err.Error()
 			return
 		}
@@ -496,7 +535,13 @@ func (a *App) syncCodexCatalogLocked() {
 		a.codexCatalogErr = ""
 		return
 	}
-	n, err := syncCodexCatalogFile(info.TargetPath, a.reg.Models())
+	// 自动同步写盘前也要过守卫：model_catalog_json 可能被指到 config.toml
+	// 或某个 DSH 补丁文件上，那份文件整份冲掉就回不来了。
+	if err := a.checkHarnessExportPath(info.TargetPath, false); err != nil {
+		a.codexCatalogErr = err.Error()
+		return
+	}
+	n, err := syncCodexCatalogFile(info.TargetPath, a.reg.Models(), a.cfg)
 	if err != nil {
 		a.codexCatalogErr = err.Error()
 		return

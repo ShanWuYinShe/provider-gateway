@@ -17,12 +17,24 @@
     }
   });
 
+  // 预设按来源分组展示：国内厂商 / 海外厂商 / 本机服务。
+  const REGION_GROUPS = [
+    { key: 'cn', label: '国内厂商' },
+    { key: 'global', label: '海外厂商' },
+    { key: 'local', label: '本机服务' }
+  ];
+
   let unadded = $derived((ui.state?.presets || []).filter((p) => !p.added));
   let available = $derived.by(() => {
     const q = presetQuery.trim().toLowerCase();
     if (!q) return unadded;
     return unadded.filter((p) => `${p.name || ''} ${p.label || ''} ${p.description || ''} ${p.baseUrl || ''}`.toLowerCase().includes(q));
   });
+  let groups = $derived.by(() =>
+    REGION_GROUPS
+      .map((g) => ({ ...g, items: available.filter((p) => (p.region || 'global') === g.key) }))
+      .filter((g) => g.items.length)
+  );
   let allBusy = $derived(Boolean(ui.presetAddingName));
 
   function onCancel(ev) {
@@ -58,22 +70,26 @@
     </div>
     <div class="dialog-body preset-scroll-body">
       {#if unadded.length}
-        <div class="preset-section-label">内置预设（{unadded.length} 个未添加）</div>
-        {#if available.length}
-          <div class="preset-grid">
-            {#each available as p (p.name)}
-              <button type="button" class="preset-option" disabled={allBusy} title={p.description || p.baseUrl || p.name} onclick={() => addBuiltinPreset(p.name)}>
-                <span class="preset-badge" aria-hidden="true">{(p.label || p.name).slice(0, 1).toUpperCase()}</span>
-                <span class="preset-option-main">
-                  <span class="preset-option-name">{p.label || p.name}</span>
-                  <span class="preset-option-desc">{p.description || p.baseUrl || p.name}</span>
-                </span>
-                <span class="preset-add-affordance" aria-hidden="true">
-                  {#if ui.presetAddingName === p.name}<span class="adding-text">添加中…</span>{:else}<Icon name="plus" size={15} />{/if}
-                </span>
-              </button>
-            {/each}
-          </div>
+        {#if groups.length}
+          {#each groups as g (g.key)}
+            <div class="preset-group">
+              <div class="preset-section-label">{g.label}（{g.items.length}）</div>
+              <div class="preset-grid">
+                {#each g.items as p (p.name)}
+                  <button type="button" class="preset-option" disabled={allBusy} title={p.description || p.baseUrl || p.name} onclick={() => addBuiltinPreset(p.name)}>
+                    <span class="preset-badge" aria-hidden="true">{(p.label || p.name).slice(0, 1).toUpperCase()}</span>
+                    <span class="preset-option-main">
+                      <span class="preset-option-name">{p.label || p.name}</span>
+                      <span class="preset-option-desc">{p.description || p.baseUrl || p.name}</span>
+                    </span>
+                    <span class="preset-add-affordance" aria-hidden="true">
+                      {#if ui.presetAddingName === p.name}<span class="adding-text">添加中…</span>{:else}<Icon name="plus" size={15} />{/if}
+                    </span>
+                  </button>
+                {/each}
+              </div>
+            </div>
+          {/each}
         {:else}
           <p class="preset-no-match">没有匹配的内置预设，可以使用下方自定义端点。</p>
         {/if}

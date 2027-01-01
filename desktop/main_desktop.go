@@ -9,6 +9,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/linux"
+	"github.com/wailsapp/wails/v2/pkg/options/mac"
 
 	"providergateway/internal/desktopapp"
 )
@@ -31,6 +32,19 @@ func run() {
 		HideWindowOnClose: true,
 		AssetServer:       &assetserver.Options{Assets: assets},
 		BackgroundColour:  &options.RGBA{R: 246, G: 245, B: 241, A: 255},
+		Mac: &mac.Options{
+			// 透明无标题 + 内容铺满整窗：侧栏背景 seamless 融入标题栏。
+			// 系统交通灯会被藏掉（见 window_darwin.go）：macOS 对透明标题栏窗口，
+			// 失焦时根本不绘制原生按钮，界面改为自绘窗口按钮，任何时候都在。
+			DisableZoom: false,
+			TitleBar: &mac.TitleBar{
+				TitlebarAppearsTransparent: true,
+				HideTitle:                  true,
+				FullSizeContent:            true,
+				UseToolbar:                 false,
+				HideToolbarSeparator:       true,
+			},
+		},
 		Linux: &linux.Options{
 			Icon: appIconPNG,
 			// Wails 在 Linux 选项为空时默认禁用 GPU；显式设置图标后保持原行为。

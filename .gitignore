@@ -17,6 +17,7 @@ desktop/build/windows/*
 desktop/build/darwin/*.make-bak
 desktop/build/darwin/*.bak
 desktop/desktop.exe
+desktop/desktop
 desktop/*.exe
 desktop/*.dll
 desktop/wails.json.make-bak
@@ -36,3 +37,7 @@ coverage.out
 .agents/worktrees/
 .worktrees/
 .workwork/
+
+# 视觉回归的临时产物（diff 图等）；基线图在 design/screenshots/ 是要提交的
+.verify/
+desktop/frontend/preview-dist/

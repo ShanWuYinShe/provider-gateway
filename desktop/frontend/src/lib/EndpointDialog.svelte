@@ -1,25 +1,56 @@
 <script>
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
 
-  import { ui, refresh, selectProvider } from './store.svelte.js';
+  import { ui, refresh, selectProvider, confirmDialog } from './store.svelte.js';
   import Icon from './Icon.svelte';
-  import SecretToggle from './SecretToggle.svelte';
+  import KeyField from './KeyField.svelte';
+
+  // 与后端 customEndpointNameRE 保持一致：大小写字母、数字、点、下划线、连字符，首字符为字母或数字。
+  const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+  const PROTOCOLS = [
+    ['openai', 'OpenAI Chat', 'POST …/chat/completions', 'https://api.example.com/v1'],
+    ['anthropic', 'Anthropic Messages', 'POST …/v1/messages', 'https://api.example.com/anthropic'],
+    ['responses', 'OpenAI Responses', 'POST …/responses', 'https://api.example.com/v1']
+  ];
+  // 额度查询的鉴权头写法。第一项必须存空串：留空 = 跟随内置预设，
+  // 存成 "bearer" 会覆盖预设里的裸 key 写法（智谱开放平台监控接口就是裸 key）。
+  const QUOTA_AUTH_OPTIONS = [
+    ['', '默认', '跟随内置预设 / Bearer 令牌'],
+    ['bearer', 'Bearer 令牌', 'Authorization: Bearer 密钥'],
+    ['raw', '裸密钥', 'Authorization: 密钥'],
+    ['auto', '自动回退', '先 Bearer，鉴权失败再试裸密钥']
+  ];
 
   let dialogEl;
   let advancedOpen = $state(false);
   let endpointKeyVisible = $state(false);
+  let endpointKeyEditing = $state(false);
+  let nameTouched = $state(false);
+  let wasOpen = false;
 
   $effect(() => {
     if (!ui.endpointDialogOpen) {
+      wasOpen = false;
       advancedOpen = false;
       endpointKeyVisible = false;
+      endpointKeyEditing = false;
+      nameTouched = false;
+      // 关闭后不留明文密钥在内存里。
+      ui.endpointKeyDirty = false;
+      ui.endpointForm.apiKey = '';
       return;
     }
-    const f = ui.endpointForm;
-    advancedOpen = Boolean(
-      (f.modelsUrl || '').trim() || (f.quotaUrl || '').trim() || (f.quotaFormat || '').trim() ||
-      Object.values(f.protocolUrls || {}).some((v) => (v || '').trim())
-    );
+    if (wasOpen) return;
+    wasOpen = true;
+    // 只在打开时按已有内容决定是否展开；之后不再跟随表单变化，避免用户折叠后又被弹开。
+    advancedOpen = untrack(() => {
+      const f = ui.endpointForm;
+      return Boolean(
+        (f.modelsUrl || '').trim() || (f.quotaUrl || '').trim() || (f.quotaFormat || '').trim() ||
+        (f.quotaAuth || '').trim() ||
+        Object.values(f.protocolUrls || {}).some((v) => (v || '').trim())
+      );
+    });
   });
 
   $effect(() => {
@@ -30,12 +61,36 @@
     } else if (!ui.endpointDialogOpen && dialogEl.open) dialogEl.close();
   });
 
+  let nameError = $derived.by(() => {
+    if (ui.endpointEditingName) return '';
+    const value = (ui.endpointForm.name || '').trim();
+    if (!value || !NAME_RE.test(value)) return value ? '只能用字母（大小写均可）、数字、点、下划线和连字符，并以字母或数字开头' : '';
+    if ((ui.state?.providers || []).some((p) => p.name === value)) return '渠道名称「' + value + '」已存在';
+    return '';
+  });
+  let showNameError = $derived(Boolean(nameTouched && nameError));
+  let selectedProtocols = $derived(PROTOCOLS.filter(([proto]) => ui.endpointForm.protocols.includes(proto)));
+
   function toggleProtocol(proto, checked) {
     const current = ui.endpointForm.protocols || [];
     ui.endpointForm.protocols = checked ? [...current, proto] : current.filter((p) => p !== proto);
   }
   function setProtocolUrl(proto, value) {
     ui.endpointForm.protocolUrls = { ...ui.endpointForm.protocolUrls, [proto]: value };
+  }
+  function protocolUrlId(proto) {
+    return 'epUrl' + proto.charAt(0).toUpperCase() + proto.slice(1);
+  }
+  function showEndpointError(message) {
+    ui.endpointError = message;
+    tick().then(() => document.getElementById('epError')?.scrollIntoView({ block: 'nearest' }));
+  }
+  function saveErrorText(e) {
+    const raw = String(e?.message || e || '');
+    const dup = raw.match(/^provider "(.+)" already exists$/);
+    if (dup) return '渠道名称「' + dup[1] + '」已存在';
+    if (raw.startsWith('invalid provider name')) return '渠道名称不合法：只能用字母（大小写均可）、数字、点、下划线和连字符，并以字母或数字开头';
+    return '保存失败: ' + raw;
   }
   function parseQuotaFormat(raw) {
     const text = String(raw || '').trim();
@@ -49,21 +104,31 @@
   }
   async function submit() {
     const f = ui.endpointForm;
-    if (!f.name.trim()) return void (ui.endpointError = '请填写渠道名称');
-    if (!f.protocols.length) return void (ui.endpointError = '至少选择一种支持协议');
-    if (!f.baseUrl.trim()) return void (ui.endpointError = '请填写统一 Base URL');
+    nameTouched = true;
+    if (!f.name.trim()) return showEndpointError('请填写渠道名称');
+    if (nameError) return showEndpointError(nameError);
+    if (!f.protocols.length) return showEndpointError('至少选择一种支持协议');
+    if (!f.baseUrl.trim()) return showEndpointError('请填写统一 Base URL');
     let quotaFormat;
     try { quotaFormat = parseQuotaFormat(f.quotaFormat); }
-    catch (e) { advancedOpen = true; return void (ui.endpointError = e.message); }
+    catch (e) { advancedOpen = true; return showEndpointError(e.message); }
     const input = {
       baseUrl: f.baseUrl.trim(),
       protocols: f.protocols,
       protocolUrls: Object.fromEntries(Object.entries(f.protocolUrls || {}).filter(([, v]) => v && v.trim()).map(([k, v]) => [k, v.trim()])),
       modelsUrl: f.modelsUrl.trim(),
       quotaUrl: f.quotaUrl.trim(),
+      quotaAuth: f.quotaAuth || '',
       quotaFormat
     };
-    if (!ui.endpointEditingName) input.apiKey = f.apiKey.trim();
+    if (!ui.endpointEditingName) {
+      input.apiKey = f.apiKey.trim();
+    } else if (ui.endpointKeyDirty) {
+      // 编辑态：只有用户动过密钥才提交；留空不会静默清掉已保存的密钥。
+      const value = f.apiKey.trim();
+      if (!value) return showEndpointError('新密钥不能为空；如需移除已保存的密钥请点击「清除密钥」');
+      input.apiKey = value;
+    }
     ui.endpointError = '';
     ui.busy.endpointSave = true;
     try {
@@ -71,15 +136,64 @@
       else await window.go.main.App.AddCustomEndpoint(f.name.trim(), input);
       const name = ui.endpointEditingName || f.name.trim();
       ui.endpointDialogOpen = false;
-      selectProvider(name);
       await refresh();
+      // 新渠道要等状态刷新后才存在，先刷新再选中。
+      selectProvider(name);
     } catch (e) {
-      ui.endpointError = '保存失败: ' + (e?.message || e);
+      showEndpointError(saveErrorText(e));
     } finally {
       delete ui.busy.endpointSave;
     }
   }
-  let showEndpointKeyToggle = $derived(Boolean(ui.endpointForm.apiKey));
+  let endpointKeyMode = $derived(ui.endpointForm.apiKeySet && !endpointKeyEditing ? 'masked' : 'edit');
+
+  // 眼睛：隐藏 → 显示（此时才取明文）；显示 → 隐藏。
+  async function toggleEndpointKey() {
+    if (endpointKeyVisible) {
+      endpointKeyVisible = false;
+      // 只读展示态才丢弃明文；输入框里的内容要保留。
+      if (endpointKeyMode === 'masked') ui.endpointForm.apiKey = '';
+      return;
+    }
+    if (!ui.endpointForm.apiKey && ui.endpointEditingName) {
+      try {
+        const value = await window.go.main.App.GetProviderAPIKey(ui.endpointEditingName);
+        ui.endpointForm.apiKey = value || '';
+      } catch (e) { return showEndpointError('读取密钥失败：' + (e?.message || e)); }
+    }
+    endpointKeyVisible = true;
+  }
+
+  // 进入编辑态：预填真实密钥；读取失败时保持未改动状态，保存不会动到原密钥。
+  async function startEndpointKeyEdit() {
+    endpointKeyEditing = true;
+    endpointKeyVisible = false;
+    ui.endpointKeyDirty = false;
+    try {
+      const value = await window.go.main.App.GetProviderAPIKey(ui.endpointEditingName);
+      ui.endpointForm.apiKey = value || '';
+      if (!value) showEndpointError('未读取到密钥，保存时不会改动当前密钥');
+    } catch (e) {
+      ui.endpointForm.apiKey = '';
+      showEndpointError('读取密钥失败，保存时不会改动当前密钥：' + (e?.message || e));
+    }
+  }
+
+  async function clearEndpointKey() {
+    if (!ui.endpointEditingName) return;
+    if (!(await confirmDialog('清除该端点的 API 密钥？清除后该渠道的请求将不再携带鉴权信息。', { title: '清除密钥', confirmLabel: '清除', danger: true }))) return;
+    try {
+      await window.go.main.App.SetProviderAPIKey(ui.endpointEditingName, '');
+      ui.endpointForm.apiKey = '';
+      ui.endpointForm.apiKeySet = false;
+      ui.endpointKeyDirty = false;
+      endpointKeyEditing = false;
+      endpointKeyVisible = false;
+      await refresh();
+      const updated = (ui.state?.providers || []).find((p) => p.name === ui.endpointEditingName);
+      ui.endpointForm.apiKeySet = Boolean(updated?.endpoint?.apiKeySet);
+    } catch (e) { showEndpointError('清除密钥失败：' + (e?.message || e)); }
+  }
 </script>
 
 <dialog id="endpointDialog" class="endpoint-dialog" bind:this={dialogEl} aria-labelledby="endpointDialogTitle"
@@ -101,28 +215,44 @@
       {/if}
       <div class="form-grid">
         <label class="form-field"><span>渠道名称 *</span>
-          <input id="epName" type="text" bind:value={ui.endpointForm.name} disabled={Boolean(ui.endpointEditingName)} spellcheck="false" autocomplete="off" placeholder="例如 acme" maxlength="64" />
-          <small>仅限小写字母、数字、点、下划线和连字符。</small>
+          <input id="epName" type="text" bind:value={ui.endpointForm.name} disabled={Boolean(ui.endpointEditingName)} spellcheck="false" autocomplete="off"
+            placeholder="例如 MiniMax" maxlength="64" aria-invalid={showNameError ? 'true' : undefined} aria-describedby="epNameHint"
+            onblur={() => nameTouched = true} />
+          <small id="epNameHint" class={showNameError ? 'field-error' : undefined}>
+            {#if ui.endpointEditingName}名称创建后不可修改。
+            {:else if showNameError}{nameError}
+            {:else}仅限字母（大小写均可）、数字、点、下划线和连字符，并以字母或数字开头。{/if}
+          </small>
         </label>
-        {#if !ui.endpointEditingName}
-          <div class="form-field" id="epKeyRow">
-            <label for="epKey">API 密钥（可选）</label>
-            <div class={"key-input-wrap" + (showEndpointKeyToggle ? " has-toggle" : "")}>
-              <input id="epKey" type={endpointKeyVisible ? 'text' : 'password'} bind:value={ui.endpointForm.apiKey}
-                autocomplete="off" spellcheck="false" placeholder="留空 = 无鉴权" />
-              {#if showEndpointKeyToggle}
-                <SecretToggle visible={endpointKeyVisible} label="API 密钥" onclick={() => endpointKeyVisible = !endpointKeyVisible} />
-              {/if}
+        <div class="form-field" id="epKeyRow">
+          <label for="epKey">{ui.endpointEditingName ? 'API 密钥' : 'API 密钥（可选）'}</label>
+          <KeyField id="epKey"
+            mode={endpointKeyMode}
+            value={ui.endpointForm.apiKey || ''}
+            set={Boolean(ui.endpointForm.apiKeySet)}
+            visible={endpointKeyVisible}
+            label="API 密钥"
+            placeholder={ui.endpointForm.apiKeySet ? '输入新密钥替换当前密钥' : '留空 = 无鉴权'}
+            oninput={(v) => { ui.endpointForm.apiKey = v; ui.endpointKeyDirty = true; }}
+            ontoggle={toggleEndpointKey} />
+          {#if ui.endpointForm.apiKeySet && !endpointKeyEditing}
+            <div class="ep-key-actions">
+              <button type="button" class="btn btn-small" onclick={startEndpointKeyEdit}>修改密钥</button>
+              <button type="button" class="btn btn-small btn-ghost text-danger" onclick={clearEndpointKey}>清除密钥</button>
             </div>
+            <small>密钥保存在本机。点眼睛可显示明文，「修改密钥」可替换，「清除密钥」会移除。</small>
+          {:else if ui.endpointForm.apiKeySet}
+            <small>留空保存不会改动当前密钥；如需移除请用「清除密钥」。</small>
+          {:else}
             <small>仅保存在本机，添加后可在渠道页修改。</small>
-          </div>
-        {/if}
+          {/if}
+        </div>
       </div>
 
       <div class="form-section" role="group" aria-labelledby="epProtocolTitle">
         <div class="form-section-title" id="epProtocolTitle">支持协议 *（可多选）</div>
         <div class="protocol-options">
-          {#each [['openai', 'OpenAI Chat', 'POST …/chat/completions'], ['anthropic', 'Anthropic Messages', 'POST …/v1/messages'], ['responses', 'OpenAI Responses', 'POST …/responses']] as [proto, label, hint]}
+          {#each PROTOCOLS as [proto, label, hint] (proto)}
             <label class={"protocol-option" + (ui.endpointForm.protocols.includes(proto) ? " is-checked" : "")}>
               <input type="checkbox" name="epProtocol" value={proto} checked={ui.endpointForm.protocols.includes(proto)}
                 onchange={(ev) => toggleProtocol(proto, ev.currentTarget.checked)} />
@@ -142,11 +272,15 @@
         <summary>高级设置（独立协议地址、模型/额度接口与解析格式）</summary>
         <div class="advanced-fields-body">
           <div class="sub-section-title">各协议 Base URL（可选，留空使用统一 Base URL）</div>
-          <div class="form-grid">
-            <label class="form-field"><span>OpenAI Chat Base URL</span><input id="epUrlOpenai" class="mono-input" type="text" value={(ui.endpointForm.protocolUrls || {}).openai || ''} oninput={(ev) => setProtocolUrl('openai', ev.currentTarget.value)} spellcheck="false" autocomplete="off" placeholder="https://api.example.com/v1" /></label>
-            <label class="form-field"><span>Anthropic Messages Base URL</span><input id="epUrlAnthropic" class="mono-input" type="text" value={(ui.endpointForm.protocolUrls || {}).anthropic || ''} oninput={(ev) => setProtocolUrl('anthropic', ev.currentTarget.value)} spellcheck="false" autocomplete="off" placeholder="https://api.example.com/anthropic" /></label>
-            <label class="form-field"><span>OpenAI Responses Base URL</span><input id="epUrlResponses" class="mono-input" type="text" value={(ui.endpointForm.protocolUrls || {}).responses || ''} oninput={(ev) => setProtocolUrl('responses', ev.currentTarget.value)} spellcheck="false" autocomplete="off" placeholder="https://api.example.com/v1" /></label>
-          </div>
+          {#if selectedProtocols.length}
+            <div class="form-grid">
+              {#each selectedProtocols as [proto, label, , urlPlaceholder] (proto)}
+                <label class="form-field"><span>{label} Base URL</span><input id={protocolUrlId(proto)} class="mono-input" type="text" value={(ui.endpointForm.protocolUrls || {})[proto] || ''} oninput={(ev) => setProtocolUrl(proto, ev.currentTarget.value)} spellcheck="false" autocomplete="off" placeholder={urlPlaceholder} /></label>
+              {/each}
+            </div>
+          {:else}
+            <small class="form-hint">先在上方勾选支持协议，再按需覆盖对应协议的地址。</small>
+          {/if}
           <label class="form-field"><span>模型列表 URL（可选）</span>
             <input id="epModelsUrl" class="mono-input" type="text" bind:value={ui.endpointForm.modelsUrl} spellcheck="false" autocomplete="off" placeholder={'留空 = 自动尝试 {Base URL}/models'} />
             <small>服务商模型列表不在默认路径时再填写。</small>
@@ -155,6 +289,18 @@
             <input id="epQuotaUrl" class="mono-input" type="text" bind:value={ui.endpointForm.quotaUrl} spellcheck="false" autocomplete="off" placeholder="填写服务商提供的额度查询地址" />
             <small>没有额度查询接口则留空。</small>
           </label>
+          <div class="form-field">
+            <span>额度接口鉴权（可选）</span>
+            <div class="quota-auth-options" role="radiogroup" aria-label="额度接口鉴权方式">
+              {#each QUOTA_AUTH_OPTIONS as [value, label, hint] (value)}
+                <label class={"protocol-option quota-auth-option" + ((ui.endpointForm.quotaAuth || '') === value ? " is-checked" : "")}>
+                  <input type="radio" name="epQuotaAuth" {value} bind:group={ui.endpointForm.quotaAuth} />
+                  <span><b>{label}</b><small>{hint}</small></span>
+                </label>
+              {/each}
+            </div>
+            <small>少数服务商的额度接口（如智谱开放平台监控接口）要求密钥不带 Bearer 前缀。</small>
+          </div>
           <label class="form-field"><span>额度响应解析格式（可选，JSON）</span>
             <textarea id="epQuotaFormat" class="code-textarea" rows="5" bind:value={ui.endpointForm.quotaFormat} spellcheck="false" autocomplete="off" placeholder={'{ "unit": "USD", "remaining": "data.balance.remaining" }'}></textarea>
             <small>指定如何从额度接口 JSON 中取余额/用量（支持多周期限额窗口）。</small>

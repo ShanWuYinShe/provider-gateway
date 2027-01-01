@@ -20,8 +20,8 @@ export const ui = $state({
   busy: {},
   keyVisible: {},
   providerKeys: {},
-  gatewayKey: '',
-  gatewayKeyVisible: false,
+  keyDirty: {},
+  endpointKeyDirty: false,
   copied: {},
   appFocus: false,
   modelLimit: MODEL_PAGE,
@@ -29,6 +29,9 @@ export const ui = $state({
   exportPaths: {},
   harnessConfigPaths: {},
   exportResults: {},
+  verifyResults: {},
+  previewResults: {},
+  exportFileResults: {},
   endpointEditingName: null,
   endpointError: '',
   endpointDialogOpen: false,
@@ -38,10 +41,14 @@ export const ui = $state({
   aliasEditing: null,
   aliasValue: '',
   aliasError: '',
+  contextDialogOpen: false,
+  contextEditing: null,
+  contextChoice: 0,
+  contextError: '',
   dialog: null,
   endpointForm: {
     name: '', baseUrl: '', protocols: ['openai'], protocolUrls: {},
-    modelsUrl: '', quotaUrl: '', quotaFormat: '', apiKey: ''
+    modelsUrl: '', quotaUrl: '', quotaFormat: '', quotaAuth: '', apiKey: '', apiKeySet: false
   },
   bindingError: ''
 });
@@ -114,7 +121,7 @@ export function openPresetDialog() {
   ui.endpointError = '';
   ui.endpointForm = {
     name: '', baseUrl: '', protocols: ['openai'], protocolUrls: {},
-    modelsUrl: '', quotaUrl: '', quotaFormat: '', apiKey: ''
+    modelsUrl: '', quotaUrl: '', quotaFormat: '', quotaAuth: '', apiKey: '', apiKeySet: false
   };
   ui.presetDialogOpen = true;
 }
@@ -131,7 +138,7 @@ export function openCustomEndpointDialog() {
   ui.endpointError = '';
   ui.endpointForm = {
     name: '', baseUrl: '', protocols: ['openai'], protocolUrls: {},
-    modelsUrl: '', quotaUrl: '', quotaFormat: '', apiKey: ''
+    modelsUrl: '', quotaUrl: '', quotaFormat: '', quotaAuth: '', apiKey: '', apiKeySet: false
   };
   ui.endpointDialogOpen = true;
 }
@@ -163,8 +170,8 @@ export function selectProvider(name) {
   ui.activeProvider = name;
   ui.keyVisible = {};
   ui.providerKeys = {};
-  ui.gatewayKey = '';
-  ui.gatewayKeyVisible = false;
+  ui.keyDirty = {};
+  ui.endpointKeyDirty = false;
   ui.searchText = ui.providerSearchText[name] || '';
   ui.modelLimit = MODEL_PAGE;
   writeLocal('providerGateway.activeProvider', name);

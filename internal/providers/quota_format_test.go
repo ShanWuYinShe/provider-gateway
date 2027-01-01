@@ -121,6 +121,67 @@ func TestCustomQuotaFormatErrors(t *testing.T) {
 	}
 }
 
+// TestCustomQuotaFormatOptionalSkipsMissingFields 验证 optional 模式：
+// 响应里没有的字段按「未提供」跳过，而不是让整条额度解析失败（套餐型厂商必备）。
+func TestCustomQuotaFormatOptionalSkipsMissingFields(t *testing.T) {
+	qf := &config.QuotaFormat{
+		Label: "Step Plan 额度", Unit: "Credit", Optional: true,
+		Total:     "quota.credit_buckets[0].total",
+		Remaining: "quota.credit_buckets[0].remaining",
+		Values:    map[string]string{"套餐名": "quota.plan.name"},
+	}
+	rt := customQuotaRuntime(t, `{"quota":{"credit_buckets":[],"plan":{"name":"pro"}}}`, qf)
+	res := rt.QueryQuota(context.Background())
+	if res.Status != QuotaStatusOK || res.Error != "" {
+		t.Fatalf("optional missing path should not fail: %+v", res)
+	}
+	q := res.Details.(*CustomQuotaDetails).Quota
+	if q == nil {
+		t.Fatalf("quota = %#v", res.Details)
+	}
+	if q.Total != nil || q.Remaining != nil {
+		t.Fatalf("missing numeric fields should stay nil: %+v", q)
+	}
+	if q.Values["套餐名"] != "pro" {
+		t.Fatalf("present values should survive: %+v", q.Values)
+	}
+}
+
+// TestCustomQuotaFormatOptionalSkipsMissingWindow 验证 optional 模式下整条缺失的窗口会被跳过。
+func TestCustomQuotaFormatOptionalSkipsMissingWindow(t *testing.T) {
+	qf := &config.QuotaFormat{
+		Label: "GLM 额度", Optional: true,
+		Windows: []config.QuotaWindowFormat{
+			{Label: "5 小时", Percent: "data.limits[0].percentage", ResetsAt: "data.limits[0].nextResetTime"},
+			{Label: "每周", Percent: "data.limits[1].percentage", ResetsAt: "data.limits[1].nextResetTime"},
+		},
+	}
+	rt := customQuotaRuntime(t, `{"data":{"limits":[{"percentage":12.5,"nextResetTime":1790550000000}]}}`, qf)
+	res := rt.QueryQuota(context.Background())
+	if res.Status != QuotaStatusOK {
+		t.Fatalf("optional missing window should not fail: %+v", res)
+	}
+	if len(res.Metrics) != 1 {
+		t.Fatalf("metrics = %+v", res.Metrics)
+	}
+	m := res.Metrics[0]
+	if m.Label != "5 小时" || m.Percent == nil || *m.Percent != 12.5 || m.ResetsAt != "1790550000000" {
+		t.Fatalf("window metric = %+v", m)
+	}
+}
+
+// TestCustomQuotaFormatStrictStillFailsOnMissingPath 保证用户自定义规则默认仍是严格模式：
+// 路径写错要报错，方便自查，而不是静默显示「无额度」。
+func TestCustomQuotaFormatStrictStillFailsOnMissingPath(t *testing.T) {
+	rt := customQuotaRuntime(t, `{"quota":{}}`, &config.QuotaFormat{
+		Remaining: "quota.credit_buckets[0].remaining",
+	})
+	res := rt.QueryQuota(context.Background())
+	if res.Status != QuotaStatusError || !strings.Contains(res.Error, "not found") {
+		t.Fatalf("strict mode should fail: %+v", res)
+	}
+}
+
 func TestCustomQuotaFormatAbsentKeepsLegacyBodyOnly(t *testing.T) {
 	rt := customQuotaRuntime(t, `{"data":{"remaining":1}}`, nil)
 	res := rt.QueryQuota(context.Background())

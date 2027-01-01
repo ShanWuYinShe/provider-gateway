@@ -159,16 +159,22 @@ func genericEntryModel(providerName, providerBase string, e config.ModelCatalogE
 		input = []string{"text"}
 	}
 	levels := config.NormalizeReasoningLevels(e.ReasoningLevels)
+	// 静态目录条目可以声明多个上下文档位；只声明 contextWindow 时只有一档。
+	ctxLimit, ctxWindows := resolveContextWindows(e.ContextWindow, e.ContextWindows)
 	return registry.Model{
 		Provider:        providerName,
 		ID:              e.ID,
 		Format:          format,
 		BaseURL:         strings.TrimRight(base, "/"),
-		ContextWindow:   e.ContextWindow,
+		ContextWindow:   ctxLimit,
+		ContextWindows:  ctxWindows,
 		MaxTokens:       e.MaxTokens,
 		Input:           input,
 		Reasoning:       e.Reasoning || len(levels) > 0,
 		ReasoningLevels: levels,
+		// 只有显式写了 nonReasoning 才算「明确声明非推理」；
+		// 光是没写推理档位只能说明「没说」，导出时要省略声明。
+		NonReasoning: e.NonReasoning && len(levels) == 0,
 	}
 }
 
@@ -427,6 +433,7 @@ func (p *genericProvider) fetchDiscovery(ctx context.Context) ([]registry.Model,
 			Format:          registry.FormatOpenAI,
 			BaseURL:         p.baseURL,
 			ContextWindow:   ctxWin,
+			ContextWindows:  normalizeContextWindows([]int{ctxWin}, 0),
 			MaxTokens:       maxTok,
 			Input:           input,
 			Reasoning:       reasoning,

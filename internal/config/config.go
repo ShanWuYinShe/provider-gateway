@@ -34,6 +34,9 @@ type ProviderConfig struct {
 	ModelsURL    string            `json:"modelsUrl,omitempty"`    // 模型列表 GET URL；缺省 {baseUrl}/models
 	QuotaURL     string            `json:"quotaUrl,omitempty"`     // 额度查询 GET URL；空=不支持
 	QuotaFormat  *QuotaFormat      `json:"quotaFormat,omitempty"`  // 额度响应字段映射（不配则 details 只带原始 body）
+	// QuotaAuth 控制额度查询的鉴权头写法：bearer（默认，Authorization: Bearer <key>）、
+	// raw（Authorization: <key>，智谱开放平台监控接口这种写法）、auto（先 bearer，鉴权失败再试裸 key）。
+	QuotaAuth string `json:"quotaAuth,omitempty"`
 }
 
 // DefaultDailyCheckinAt 是 WorkBuddy 每日自动签到的默认时间（北京时间 UTC+8）。
@@ -84,17 +87,25 @@ func ValidDailyCheckinAt(raw string) bool {
 // Format 缺省 openai，BaseURL 缺省渠道基址，Input 缺省 ["text"]。
 // ReasoningLevels 非空时自动视为支持推理；合法值见 knownReasoningLevels。
 type ModelCatalogEntry struct {
-	ID              string   `json:"id"`
-	Format          string   `json:"format,omitempty"` // openai / anthropic / responses
-	BaseURL         string   `json:"baseUrl,omitempty"`
-	ContextWindow   int      `json:"contextWindow,omitempty"`
+	ID            string `json:"id"`
+	Format        string `json:"format,omitempty"` // openai / anthropic / responses
+	BaseURL       string `json:"baseUrl,omitempty"`
+	ContextWindow int    `json:"contextWindow,omitempty"`
+	// ContextWindows 声明该模型支持的上下文大小列表（升序）；缺省时只有 ContextWindow 一档。
+	ContextWindows  []int    `json:"contextWindows,omitempty"`
 	MaxTokens       int      `json:"maxTokens,omitempty"`
 	Input           []string `json:"input,omitempty"`
 	Reasoning       bool     `json:"reasoning,omitempty"`
 	ReasoningLevels []string `json:"reasoningLevels,omitempty"`
+	// NonReasoning 显式声明该模型不做推理。
+	// 不写就是「没说」：导出时要省略声明，而不是替渠道下结论。
+	NonReasoning bool `json:"nonReasoning,omitempty"`
 }
 
 var knownReasoningLevels = map[string]bool{
+	// "off" 表示该模型可以关闭思考：DSH 的等级表里有这一档，
+	// 与「上游没报任何档位」是不同的状态，必须区分开。
+	"off":     true,
 	"minimal": true, "low": true, "medium": true, "high": true,
 	"xhigh": true, "max": true, "ultra": true, "persistent": true,
 }
@@ -130,6 +141,10 @@ type QuotaFormat struct {
 	Values    map[string]string   `json:"values,omitempty"`  // 额外原样提取：输出名 -> path
 	Windows   []QuotaWindowFormat `json:"windows,omitempty"` // 多个限额窗口（如 5 小时 / 周 / 月），每个窗口画一条进度条
 	Compact   bool                `json:"compact,omitempty"` // 只展示剩余额度（或限额窗口），不堆叠明细行
+	// Optional：响应里缺少某个字段时按「未提供」跳过，而不是判定整条额度解析失败。
+	// 套餐型厂商（智谱 Coding Plan、阶跃 Step Plan 等）按账号类型返回不同字段，
+	// 内置预设用它在「没有套餐」时优雅降级；用户自定义的额度规则默认仍是严格模式。
+	Optional bool `json:"optional,omitempty"`
 }
 
 // QuotaWindowFormat 描述一个限额窗口的取数路径；percent 为已用百分比（0–100）。
@@ -162,6 +177,13 @@ type Config struct {
 type DesktopConfig struct {
 	HarnessAutoSync map[string]bool               `json:"harnessAutoSync,omitempty"`
 	HarnessApplied  map[string]HarnessApplyConfig `json:"harnessApplied,omitempty"`
+	// HarnessTargets 记录每个 harness 勾选了哪些导出目标文件。
+	// DSH 的一个 profile 对应一份 cordis.patch.yml：用户可以只导给其中几个 profile。
+	// 键不存在表示「还没勾过」，与「显式一个都不选」是两回事。
+	HarnessTargets map[string][]string `json:"harnessTargets,omitempty"`
+	// ModelContextWindows 保存每个模型导出时使用的上下文大小默认值，
+	// 按 provider/model 索引（与 ModelDisplayNames 同一套键）。值为 0 表示用模型自身上限。
+	ModelContextWindows map[string]int `json:"modelContextWindows,omitempty"`
 }
 
 // HarnessApplyConfig 记录用户最近一次应用某个 harness 时写入的实际路径，
@@ -169,6 +191,14 @@ type DesktopConfig struct {
 type HarnessApplyConfig struct {
 	ExportPath string `json:"exportPath,omitempty"`
 	ConfigPath string `json:"configPath,omitempty"`
+	// ConfigPaths 是这次实际写入过的全部配置文件。
+	// DSH 可以一次写多个 profile 的 cordis.patch.yml，这时 ConfigPaths 有多项，
+	// ConfigPath 保留第一项给老代码读。
+	ConfigPaths []string `json:"configPaths,omitempty"`
+	// Sig 是写入当时导出内容的指纹：模型、上下文档位、网关地址或密钥一变它就变。
+	// 界面拿它和当前指纹比对，判断已应用的配置是不是已经过期。
+	// 老版本写下的记录没有这一项：此时无法判断，界面不做提示。
+	Sig string `json:"sig,omitempty"`
 }
 
 func boolp(b bool) *bool { return &b }
@@ -322,6 +352,11 @@ func (c *Config) Validate() error {
 			if at := strings.TrimSpace(pc.DailyCheckin.At); at != "" && !ValidDailyCheckinAt(at) {
 				return fmt.Errorf("provider %q: invalid dailyCheckin.at %q (want HH:MM)", name, pc.DailyCheckin.At)
 			}
+		}
+		switch strings.ToLower(strings.TrimSpace(pc.QuotaAuth)) {
+		case "", "bearer", "raw", "auto":
+		default:
+			return fmt.Errorf("provider %q: invalid quotaAuth %q (want bearer, raw or auto)", name, pc.QuotaAuth)
 		}
 		seenCatalog := map[string]bool{}
 		for _, e := range pc.Catalog {
@@ -491,6 +526,20 @@ func Load(path string) (*Config, error) {
 				cfg.Desktop.HarnessApplied = map[string]HarnessApplyConfig{}
 				for k, v := range overlay.Desktop.HarnessApplied {
 					cfg.Desktop.HarnessApplied[k] = v
+				}
+			}
+			// 勾选了哪些导出目标：空列表也是「显式一个都不选」，要原样带过来。
+			if len(overlay.Desktop.HarnessTargets) > 0 {
+				cfg.Desktop.HarnessTargets = map[string][]string{}
+				for k, v := range overlay.Desktop.HarnessTargets {
+					cfg.Desktop.HarnessTargets[k] = v
+				}
+			}
+			// 每个模型选定的上下文大小也要带出来：漏了这一句，用户选的值每次启动都会退回默认。
+			if len(overlay.Desktop.ModelContextWindows) > 0 {
+				cfg.Desktop.ModelContextWindows = map[string]int{}
+				for k, v := range overlay.Desktop.ModelContextWindows {
+					cfg.Desktop.ModelContextWindows[k] = v
 				}
 			}
 		}

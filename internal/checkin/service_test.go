@@ -269,7 +269,8 @@ func TestServiceRunOnceSkipsTerminalSameDayRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.Status != providers.CheckinStatusAlready || runs != 1 || CanRunToday(rec) {
+	// 用测试时钟判断：CanRunToday 取真实当前日期，写死日期的用例会随运行日失效。
+	if rec.Status != providers.CheckinStatusAlready || runs != 1 || canRunToday(rec, now) {
 		t.Fatalf("first RunOnce = %+v, runs=%d", rec, runs)
 	}
 	rec, err = s.RunOnce(context.Background(), "workbuddy")

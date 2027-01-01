@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { ui, refresh, call, setView, copyText } from './lib/store.svelte.js';
   import { waitBinding } from './lib/utils.js';
+  import { onTitleBarDoubleClick } from './lib/window.js';
   import Sidebar from './lib/Sidebar.svelte';
   import ProvidersView from './lib/ProvidersView.svelte';
   import QuotaView from './lib/QuotaView.svelte';
@@ -12,6 +13,7 @@
   import PresetDialog from './lib/PresetDialog.svelte';
   import MessageDialog from './lib/MessageDialog.svelte';
   import AliasDialog from './lib/AliasDialog.svelte';
+  import ContextWindowDialog from './lib/ContextWindowDialog.svelte';
   import BrandMark from './lib/BrandMark.svelte';
   import Icon from './lib/Icon.svelte';
 
@@ -22,7 +24,7 @@
     }
     await refresh();
     setInterval(() => {
-      if (ui.appFocus || ui.endpointDialogOpen || ui.presetDialogOpen || ui.aliasDialogOpen || ui.dialog) return;
+      if (ui.appFocus || ui.endpointDialogOpen || ui.presetDialogOpen || ui.aliasDialogOpen || ui.contextDialogOpen || ui.dialog) return;
       refresh();
     }, 4000);
   });
@@ -36,7 +38,7 @@
   onfocusout={() => ui.appFocus = false}>
   <Sidebar />
   <div class="main">
-    <header class="topbar">
+    <header class="topbar" ondblclick={onTitleBarDoubleClick}>
       <div class="topbar-left">
         {#if !ui.state}
           <div class="status-pill is-loading" aria-live="polite">
@@ -49,7 +51,8 @@
             <span id="gatewayStatus" role="status">{ui.state.running ? '网关运行中' : '网关未启动'}</span>
           </div>
         {/if}
-        <div class="api-chip" title={ui.state?.apiBase || ''}>
+        <!-- 地址可以选中复制，但它不是拖拽区，双击它也不该缩放窗口。 -->
+        <div class="api-chip" data-no-zoom title={ui.state?.apiBase || ''}>
           <span class="api-label">统一 API</span>
           <code id="apiBaseText">{ui.state?.apiBase || '—'}</code>
           <button id="btnCopyApi" type="button" class="btn btn-ghost btn-icon" aria-label="复制统一 API 地址" title="复制统一 API 地址"
@@ -117,4 +120,5 @@
 <PresetDialog />
 <EndpointDialog />
 <AliasDialog />
+<ContextWindowDialog />
 <MessageDialog />

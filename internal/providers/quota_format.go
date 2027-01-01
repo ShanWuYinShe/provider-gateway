@@ -2,6 +2,7 @@ package providers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -33,13 +34,24 @@ type QuotaWindow struct {
 	ResetsAt string   `json:"resetsAt,omitempty"`
 }
 
+// errQuotaPathMissing 表示 JSON path 在响应里不存在。
+// optional 模式下把它当作「该字段未提供」跳过，而不是判定整条额度解析失败。
+type errQuotaPathMissing struct {
+	field string
+	path  string
+}
+
+func (e *errQuotaPathMissing) Error() string {
+	return fmt.Sprintf("%s: JSON path %q not found", e.field, e.path)
+}
+
 func lookupQuotaValue(root any, field, path string) (any, error) {
 	v, ok, err := jsonpath.Lookup(root, path)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", field, err)
 	}
 	if !ok {
-		return nil, fmt.Errorf("%s: JSON path %q not found", field, path)
+		return nil, &errQuotaPathMissing{field: field, path: path}
 	}
 	return v, nil
 }
@@ -111,55 +123,81 @@ func quotaStringValue(field, path string, raw any) (string, error) {
 // parseCustomQuota applies quotaFormat to a JSON-decoded quota response.
 func parseCustomQuota(root any, qf *config.QuotaFormat) (*CustomQuota, error) {
 	q := &CustomQuota{Label: qf.Label, Unit: qf.Unit, Compact: qf.Compact}
+	// optional 模式：响应里没有该字段就按「未提供」跳过（套餐型厂商按账号类型返回不同字段）。
+	// 严格模式（默认）仍把缺失路径当作解析失败，方便用户自查自己写的额度规则。
+	lookup := func(field, path string) (any, bool, error) {
+		v, err := lookupQuotaValue(root, field, path)
+		if err == nil {
+			return v, true, nil
+		}
+		var missing *errQuotaPathMissing
+		if qf.Optional && errors.As(err, &missing) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
 	if qf.Total != "" {
-		v, err := lookupQuotaValue(root, "total", qf.Total)
+		v, ok, err := lookup("total", qf.Total)
 		if err != nil {
 			return nil, err
 		}
-		if q.Total, err = quotaFloatValue("total", qf.Total, v); err != nil {
-			return nil, err
+		if ok {
+			if q.Total, err = quotaFloatValue("total", qf.Total, v); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if qf.Used != "" {
-		v, err := lookupQuotaValue(root, "used", qf.Used)
+		v, ok, err := lookup("used", qf.Used)
 		if err != nil {
 			return nil, err
 		}
-		if q.Used, err = quotaFloatValue("used", qf.Used, v); err != nil {
-			return nil, err
+		if ok {
+			if q.Used, err = quotaFloatValue("used", qf.Used, v); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if qf.Remaining != "" {
-		v, err := lookupQuotaValue(root, "remaining", qf.Remaining)
+		v, ok, err := lookup("remaining", qf.Remaining)
 		if err != nil {
 			return nil, err
 		}
-		if q.Remaining, err = quotaFloatValue("remaining", qf.Remaining, v); err != nil {
-			return nil, err
+		if ok {
+			if q.Remaining, err = quotaFloatValue("remaining", qf.Remaining, v); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if qf.Unlimited != "" {
-		v, err := lookupQuotaValue(root, "unlimited", qf.Unlimited)
+		v, ok, err := lookup("unlimited", qf.Unlimited)
 		if err != nil {
 			return nil, err
 		}
-		if q.Unlimited, err = quotaBoolValue("unlimited", qf.Unlimited, v); err != nil {
-			return nil, err
+		if ok {
+			if q.Unlimited, err = quotaBoolValue("unlimited", qf.Unlimited, v); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if qf.ResetsAt != "" {
-		v, err := lookupQuotaValue(root, "resetsAt", qf.ResetsAt)
+		v, ok, err := lookup("resetsAt", qf.ResetsAt)
 		if err != nil {
 			return nil, err
 		}
-		if q.ResetsAt, err = quotaStringValue("resetsAt", qf.ResetsAt, v); err != nil {
-			return nil, err
+		if ok {
+			if q.ResetsAt, err = quotaStringValue("resetsAt", qf.ResetsAt, v); err != nil {
+				return nil, err
+			}
 		}
 	}
 	for name, path := range qf.Values {
-		v, err := lookupQuotaValue(root, "values."+name, path)
+		v, ok, err := lookup("values."+name, path)
 		if err != nil {
 			return nil, err
+		}
+		if !ok {
+			continue
 		}
 		if q.Values == nil {
 			q.Values = map[string]any{}
@@ -184,9 +222,13 @@ func parseCustomQuota(root any, qf *config.QuotaFormat) (*CustomQuota, error) {
 	for _, wf := range qf.Windows {
 		label := strings.TrimSpace(wf.Label)
 		w := QuotaWindow{Label: label}
-		v, err := lookupQuotaValue(root, "windows."+label+".percent", wf.Percent)
+		v, ok, err := lookup("windows."+label+".percent", wf.Percent)
 		if err != nil {
 			return nil, err
+		}
+		if !ok {
+			// optional：这一窗口没有数据就不画
+			continue
 		}
 		if w.Percent, err = quotaFloatValue("windows."+label+".percent", wf.Percent, v); err != nil {
 			return nil, err

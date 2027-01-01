@@ -24,8 +24,12 @@ func init() {
 }
 
 func (t *trayController) showWindow() {
+	// 窗口重新打开：Dock 图标要回来（与焦点无关，只看窗口开没打开）。
+	setDockIconVisible(true)
 	ctx := t.app.runtimeContext()
 	if ctx != nil {
+		// 关闭按钮会隐藏整个应用，先解除隐藏再把主窗口置前。
+		wailsruntime.Show(ctx)
 		wailsruntime.WindowShow(ctx)
 		// Show 仅取消隐藏；再取消最小化可确保窗口被恢复并置于前台。
 		wailsruntime.WindowUnminimise(ctx)

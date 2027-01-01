@@ -17,6 +17,9 @@ import (
 	"providergateway/internal/registry"
 )
 
+// keyPtr 让测试能直接构造 CustomEndpointInput.APIKey 指针（nil = 不改动）。
+func keyPtr(s string) *string { return &s }
+
 func customMockServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -67,7 +70,7 @@ func TestCustomEndpointCRUD(t *testing.T) {
 	app, cfgPath := setupApp(t)
 	up := customMockServer(t)
 	in := CustomEndpointInput{
-		APIKey: "sk-custom", BaseURL: up.URL + "/api/v1",
+		APIKey: keyPtr("sk-custom"), BaseURL: up.URL + "/api/v1",
 		Protocols:    []string{"openai", "anthropic"},
 		ProtocolURLs: map[string]string{"anthropic": up.URL + "/anthropic"},
 		ModelsURL:    up.URL + "/custom/models", QuotaURL: up.URL + "/quota",
@@ -135,6 +138,100 @@ func TestCustomEndpointCRUD(t *testing.T) {
 	loaded, _ = config.Load(cfgPath)
 	if _, ok := loaded.Providers["acme"]; ok {
 		t.Fatal("deleted custom endpoint still persisted")
+	}
+}
+
+// TestUpdateCustomEndpointAPIKeySemantics 验证 CustomEndpointInput.APIKey 的指针语义：
+// nil = 保留原密钥；空串 = 清除；非空 = 覆盖。
+func TestUpdateCustomEndpointAPIKeySemantics(t *testing.T) {
+	app, _ := setupApp(t)
+	up := customMockServer(t)
+	in := CustomEndpointInput{
+		APIKey: keyPtr("sk-1"), BaseURL: up.URL + "/api/v1",
+		Protocols: []string{"openai"}, ModelsURL: up.URL + "/custom/models",
+	}
+	if err := app.AddCustomEndpoint("acme", in); err != nil {
+		t.Fatal(err)
+	}
+	base := CustomEndpointInput{
+		BaseURL: up.URL + "/v2", Protocols: []string{"openai"}, ModelsURL: up.URL + "/v2/models",
+	}
+	// nil：只改地址，密钥保持不变。
+	if err := app.UpdateCustomEndpoint("acme", base); err != nil {
+		t.Fatal(err)
+	}
+	if got := app.runtimes["acme"].APIKeyValue(); got != "sk-1" {
+		t.Fatalf("api key after nil update = %q, want sk-1", got)
+	}
+	// 空串：清除密钥。
+	clear := base
+	clear.APIKey = keyPtr("")
+	if err := app.UpdateCustomEndpoint("acme", clear); err != nil {
+		t.Fatal(err)
+	}
+	if got := app.runtimes["acme"].APIKeyValue(); got != "" {
+		t.Fatalf("api key after clear = %q, want empty", got)
+	}
+	// 非空：覆盖密钥。
+	set := base
+	set.APIKey = keyPtr("sk-2")
+	if err := app.UpdateCustomEndpoint("acme", set); err != nil {
+		t.Fatal(err)
+	}
+	if got := app.runtimes["acme"].APIKeyValue(); got != "sk-2" {
+		t.Fatalf("api key after overwrite = %q, want sk-2", got)
+	}
+}
+
+// TestCustomEndpointInheritsPresetQuotaAuth 验证「默认（跟随预设）」保存后运行期立刻生效：
+// 渠道名与内置预设同名、地址一致时，空串要补成预设的额度鉴权写法（智谱监控接口用裸 key）。
+func TestCustomEndpointInheritsPresetQuotaAuth(t *testing.T) {
+	app, cfgPath := setupApp(t)
+	up := customMockServer(t)
+	preset := config.BuiltinPresets["zhipu"]
+	if preset.QuotaAuth != "raw" {
+		t.Fatalf("zhipu preset quotaAuth = %q, want raw", preset.QuotaAuth)
+	}
+	in := CustomEndpointInput{
+		APIKey: keyPtr("zhipu-key"), BaseURL: preset.BaseURL,
+		Protocols: []string{"openai"}, ModelsURL: up.URL + "/custom/models",
+		QuotaURL: up.URL + "/quota", QuotaFormat: preset.QuotaFormat,
+	}
+	if err := app.AddCustomEndpoint("zhipu", in); err != nil {
+		t.Fatal(err)
+	}
+	rt := app.runtimes["zhipu"]
+	if rt == nil || rt.Cfg.QuotaAuth != "raw" {
+		t.Fatalf("runtime quotaAuth = %+v", rt)
+	}
+	st := app.GetState()
+	for _, p := range st.Providers {
+		if p.Name == "zhipu" {
+			if p.Endpoint == nil || p.Endpoint.QuotaAuth != "raw" {
+				t.Fatalf("endpoint quotaAuth = %+v", p.Endpoint)
+			}
+		}
+	}
+	loaded, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded.Providers["zhipu"].QuotaAuth; got != "raw" {
+		t.Fatalf("persisted quotaAuth = %q, want raw", got)
+	}
+	// 再编辑一次（表单里仍留空），运行期不能退回 bearer。
+	if err := app.UpdateCustomEndpoint("zhipu", in); err != nil {
+		t.Fatal(err)
+	}
+	if got := app.runtimes["zhipu"].Cfg.QuotaAuth; got != "raw" {
+		t.Fatalf("quotaAuth after update = %q, want raw", got)
+	}
+	// 用户自建地址时不该继承预设的裸 key（那属于另一台服务器）。
+	if err := app.AddCustomEndpoint("zhipu", CustomEndpointInput{
+		APIKey: keyPtr("k"), BaseURL: up.URL + "/api/v1", Protocols: []string{"openai"},
+		ModelsURL: up.URL + "/custom/models",
+	}); err == nil {
+		t.Fatal("adding a duplicate channel must fail")
 	}
 }
 
@@ -509,6 +606,19 @@ func TestDeleteProviderStopsCheckinRunner(t *testing.T) {
 	}
 }
 
+func TestValidateCustomEndpointName(t *testing.T) {
+	for _, name := range []string{"acme", "Acme", "MiniMax", "a", "0", "a1._-b", strings.Repeat("a", 64)} {
+		if err := validateCustomEndpointName(name); err != nil {
+			t.Fatalf("valid name %q rejected: %v", name, err)
+		}
+	}
+	for _, name := range []string{"", "Bad Name", "a/b", "a\\b", "-bad", ".bad", "_bad", "渠道", "a b", strings.Repeat("a", 65)} {
+		if err := validateCustomEndpointName(name); err == nil {
+			t.Fatalf("invalid name %q accepted", name)
+		}
+	}
+}
+
 func TestCustomEndpointValidation(t *testing.T) {
 	app, _ := setupApp(t)
 	up := customMockServer(t)
@@ -530,6 +640,13 @@ func TestCustomEndpointValidation(t *testing.T) {
 		if err := app.AddCustomEndpoint(name, valid); err == nil {
 			t.Fatalf("invalid name %q accepted", name)
 		}
+	}
+	// 大小写字母都允许，且与已有渠道名按大小写区分。
+	if err := app.AddCustomEndpoint("Acme", valid); err != nil {
+		t.Fatalf("uppercase name rejected: %v", err)
+	}
+	if err := app.AddCustomEndpoint("acme", valid); err != nil {
+		t.Fatalf("lowercase name rejected: %v", err)
 	}
 	if err := app.AddCustomEndpoint("deepseek", valid); err == nil {
 		t.Fatal("existing provider name must be rejected")
