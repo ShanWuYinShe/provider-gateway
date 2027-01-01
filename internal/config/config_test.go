@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -330,5 +331,151 @@ func TestDailyCheckinValidation(t *testing.T) {
 		if _, err := Load(path); err == nil {
 			t.Fatalf("%s: must be rejected", name)
 		}
+	}
+}
+
+func TestUserOwnedEndpointWithPresetNameKeepsOwnURLs(t *testing.T) {
+	clearGatewayEnv(t)
+	// 同名但指向别的地址的渠道（例如用户把 deepseek 指向自己的代理）属于用户自己的服务，
+	// 不能继承内置预设的模型 / 额度 / 协议地址——那是另一台服务器的地址，混用会查错域名。
+	path := writeConfig(t, `{
+		"listen": "127.0.0.1:11435",
+		"providers": {
+			"deepseek": {
+				"type": "custom",
+				"baseUrl": "https://my-proxy.example.com/deepseek",
+				"protocols": ["openai"]
+			}
+		}
+	}`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc, ok := cfg.Providers["deepseek"]
+	if !ok {
+		t.Fatal("provider deepseek disappeared on load")
+	}
+	if pc.BaseURL != "https://my-proxy.example.com/deepseek" {
+		t.Fatalf("baseUrl = %q, want the user value", pc.BaseURL)
+	}
+	if pc.ModelsURL != "" {
+		t.Fatalf("modelsUrl = %q, want empty for a user-owned endpoint", pc.ModelsURL)
+	}
+	if pc.QuotaURL != "" {
+		t.Fatalf("quotaUrl = %q, want empty for a user-owned endpoint", pc.QuotaURL)
+	}
+	if len(pc.ProtocolURLs) != 0 {
+		t.Fatalf("protocolUrls = %v, want empty for a user-owned endpoint", pc.ProtocolURLs)
+	}
+	if pc.QuotaFormat != nil {
+		t.Fatalf("quotaFormat = %+v, want nil for a user-owned endpoint", pc.QuotaFormat)
+	}
+}
+
+func TestCustomProviderNamedLikeBuiltinPresetSurvivesLoadSave(t *testing.T) {
+	clearGatewayEnv(t)
+	// 用户自建的自定义端点可能与内置预设同名（内置 minimax 预设上线后尤其常见）。
+	// 加载 / 保存都不得丢弃它，也不得把预设的地址或协议入口混进用户自己的配置：
+	// 预设的 protocolUrls 里出现未声明的协议会让整份配置校验失败，表现为应用无法启动。
+	path := writeConfig(t, `{
+		"listen": "127.0.0.1:11435",
+		"providers": {
+			"minimax": {
+				"type": "custom",
+				"baseUrl": "https://api.minimax.io/v1",
+				"protocols": ["openai"]
+			}
+		}
+	}`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc, ok := cfg.Providers["minimax"]
+	if !ok {
+		t.Fatal("provider minimax disappeared on load")
+	}
+	if pc.BaseURL != "https://api.minimax.io/v1" {
+		t.Fatalf("baseUrl = %q, want the user value", pc.BaseURL)
+	}
+	if len(pc.ProtocolURLs) != 0 {
+		t.Fatalf("protocolUrls = %v, want none for a user-owned endpoint", pc.ProtocolURLs)
+	}
+	if pc.ModelsURL != "" || pc.QuotaURL != "" {
+		t.Fatalf("modelsUrl/quotaUrl = %q/%q, want the user-owned endpoint untouched", pc.ModelsURL, pc.QuotaURL)
+	}
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg2, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc2, ok := cfg2.Providers["minimax"]
+	if !ok {
+		t.Fatal("provider minimax disappeared after save and reload")
+	}
+	if pc2.BaseURL != "https://api.minimax.io/v1" {
+		t.Fatalf("baseUrl after reload = %q, want the user value", pc2.BaseURL)
+	}
+}
+
+func TestProviderMatchingBuiltinPresetBaseURLGetsPresetProtocols(t *testing.T) {
+	clearGatewayEnv(t)
+	// 指向内置预设同一地址的渠道才补齐预设的协议与协议入口，且协议入口必须是已声明的协议。
+	preset, ok := BuiltinPresets["minimax"]
+	if !ok {
+		t.Fatal("builtin preset minimax is missing")
+	}
+	path := writeConfig(t, `{
+		"listen": "127.0.0.1:11435",
+		"providers": {
+			"minimax": {
+				"type": "custom",
+				"baseUrl": "`+preset.BaseURL+`"
+			}
+		}
+	}`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc, ok := cfg.Providers["minimax"]
+	if !ok {
+		t.Fatal("provider minimax disappeared on load")
+	}
+	if len(pc.Protocols) == 0 {
+		t.Fatal("protocols were not filled from the preset")
+	}
+	for proto := range pc.ProtocolURLs {
+		found := false
+		for _, p := range pc.Protocols {
+			if p == proto {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("protocolUrls contains %q which is not in protocols %v", proto, pc.Protocols)
+		}
+	}
+}
+
+func TestLoadKeepsDesktopModelContextWindows(t *testing.T) {
+	path := writeConfig(t, `{"desktop": {"modelContextWindows": {"workbuddy/glm-5.3": 300000}, "harnessAutoSync": {"codex": true}}}`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Desktop.ModelContextWindows["workbuddy/glm-5.3"]; got != 300000 {
+		t.Fatalf("modelContextWindows = %v, want 300000", cfg.Desktop.ModelContextWindows)
+	}
+	if !cfg.Desktop.HarnessAutoSync["codex"] {
+		t.Fatalf("harnessAutoSync lost: %v", cfg.Desktop.HarnessAutoSync)
 	}
 }

@@ -222,8 +222,13 @@ func TestExportHarnessDSHEnabledOnlyAndFormat(t *testing.T) {
 	if strings.Contains(text, "deepseek/deepseek-flash") {
 		t.Fatalf("disabled model exported to dsh file")
 	}
+	// 网关没设密钥时没有可引用的凭据，这时才退回请求头形式：
+	// pi-ai 既没有密钥、又找不到这个头时会拒绝发请求。
 	if strings.Contains(text, "apiKeyEnv") {
-		t.Fatalf("apiKeyEnv should be omitted when gateway has no key")
+		t.Fatalf("没有网关密钥时不该引用凭据：\n%s", text)
+	}
+	if !strings.Contains(text, "Authorization: \"Bearer unused\"") {
+		t.Fatalf("没有网关密钥时该写占位的 Authorization 头：\n%s", text)
 	}
 	if strings.Contains(text, "\"off\"") {
 		t.Fatalf("off level should not be exported")
@@ -238,11 +243,20 @@ func TestExportHarnessDSHEnabledOnlyAndFormat(t *testing.T) {
 	}
 	raw, _ = os.ReadFile(target2)
 	text = string(raw)
-	if !strings.Contains(text, "apiKeyEnv: \"PROVIDER_GATEWAY_API_KEY\"") {
-		t.Fatalf("dsh export missing apiKeyEnv when gateway key set")
+	// 补丁里只写凭据名，不写网关密钥：
+	// 密钥放在 DSH 自己的凭据文件里，补丁可以随手复制、传阅。
+	if !strings.Contains(text, "apiKeyEnv: \"PROVIDER_GW_API_KEY\"") {
+		t.Fatalf("dsh export missing the credential reference:\n%s", text)
 	}
 	if strings.Contains(text, "sk-secret-test") {
-		t.Fatalf("gateway api key leaked into dsh export")
+		t.Fatalf("导出里不该出现网关密钥：\n%s", text)
+	}
+	info, err := os.Stat(target2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("带网关密钥的导出文件权限 = %o, want 600", info.Mode().Perm())
 	}
 }
 

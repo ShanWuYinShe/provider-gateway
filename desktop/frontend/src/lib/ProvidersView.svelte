@@ -4,9 +4,10 @@
   import Icon from './Icon.svelte';
   import BrandMark from './BrandMark.svelte';
   import PageHeader from './PageHeader.svelte';
-  import SecretToggle from './SecretToggle.svelte';
+  import KeyField from './KeyField.svelte';
 
   let editingKeyFor = $state('');
+  let lastKeyProvider = $state('');
 
   let activeIndex = $derived((ui.state?.providers || []).findIndex((p) => p.name === ui.activeProvider));
   let p = $derived((ui.state?.providers || [])[activeIndex] || null);
@@ -21,13 +22,14 @@
   let keyVisibleNow = $derived(Boolean(p && ui.keyVisible[p.name]));
   let hasKeyDraft = $derived(Boolean(p && Object.prototype.hasOwnProperty.call(ui.providerKeys, p.name)));
   let isKeyEditing = $derived(Boolean(p && editingKeyFor === p.name));
+  let keyDraftText = $derived(p ? (ui.providerKeys[p.name] || '').trim() : '');
+  let keyMode = $derived(p && p.apiKeySet && !isKeyEditing ? 'masked' : 'edit');
   let infos = $derived(p ? endpointInfo(p) : null);
   let query = $derived(p ? (ui.providerSearchText[p.name] || '').trim() : '');
   let models = $derived(p ? providerVisibleModels(p).slice(0, ui.modelLimit) : []);
   let remaining = $derived(p ? providerVisibleModels(p).length - models.length : 0);
   let matchesCount = $derived(p ? providerSearchMatches(p).length : 0);
   let visibleCount = $derived(p ? providerVisibleModels(p).length : 0);
-  let keyToggleAllowed = $derived(Boolean(p && (keyVisibleNow || hasKeyDraft || (ui.providerKeys[p.name] || '') || (p.apiKeySet && !hasKeyDraft))));
 
   let toolbarStats = $derived.by(() => {
     if (!p) return null;
@@ -38,9 +40,18 @@
     };
   });
 
+  // 切换渠道时丢弃上一个渠道的密钥草稿；同一渠道的状态刷新不打断正在进行的编辑。
   $effect(() => {
     const name = p?.name || '';
+    if (name === lastKeyProvider) return;
+    const prev = lastKeyProvider;
+    lastKeyProvider = name;
     editingKeyFor = '';
+    if (prev) {
+      delete ui.providerKeys[prev];
+      delete ui.keyVisible[prev];
+      delete ui.keyDirty[prev];
+    }
   });
 
   let recommendedPresets = $derived.by(() => {
@@ -52,15 +63,27 @@
     }).slice(0, 3);
   });
 
+  // 眼睛：隐藏 → 显示（此时才去后端取明文）；显示 → 隐藏（明文不留存）。
   async function toggleProviderKey(p) {
-    if (ui.keyVisible[p.name] || !p.apiKeySet || hasProviderKeyDraft(p)) {
-      ui.keyVisible[p.name] = !ui.keyVisible[p.name];
+    if (ui.keyVisible[p.name]) {
+      ui.keyVisible[p.name] = false;
+      // 只读展示态才丢弃明文；内联输入框（未配置/编辑态）要保留用户刚输入的内容。
+      if (keyMode === 'masked') delete ui.providerKeys[p.name];
+      return;
+    }
+    if (hasProviderKeyDraft(p)) {
+      ui.keyVisible[p.name] = true;
       return;
     }
     const key = p.name + ':loadKey';
     ui.busy[key] = true;
     try {
-      ui.providerKeys[p.name] = await window.go.main.App.GetProviderAPIKey(p.name);
+      const value = await window.go.main.App.GetProviderAPIKey(p.name);
+      if (!value) {
+        ui.credText[p.name] = '该渠道没有可显示的密钥';
+        return;
+      }
+      ui.providerKeys[p.name] = value;
       ui.keyVisible[p.name] = true;
     } catch (e) { ui.credText[p.name] = '读取上游密钥失败: ' + (e?.message || e); }
     finally { delete ui.busy[key]; }
@@ -68,32 +91,71 @@
   function hasProviderKeyDraft(provider) {
     return Object.prototype.hasOwnProperty.call(ui.providerKeys, provider.name);
   }
-  function startEditKey(provider) {
+  // 进入编辑态：预填真实密钥。读取失败时保持「未改动」状态，保存不会动到原密钥。
+  async function startEditKey(provider) {
     editingKeyFor = provider.name;
-    if (!Object.prototype.hasOwnProperty.call(ui.providerKeys, provider.name)) {
-      ui.providerKeys[provider.name] = '';
+    ui.keyDirty[provider.name] = false;
+    ui.keyVisible[provider.name] = false;
+    if (!provider.apiKeySet) {
+      delete ui.providerKeys[provider.name];
+      return;
+    }
+    try {
+      const value = await window.go.main.App.GetProviderAPIKey(provider.name);
+      ui.providerKeys[provider.name] = value || '';
+      if (!value) ui.credText[provider.name] = '未读取到上游密钥，保存时不会改动原密钥';
+    } catch (e) {
+      delete ui.providerKeys[provider.name];
+      ui.credText[provider.name] = '读取上游密钥失败，保存时不会改动原密钥：' + (e?.message || e);
     }
   }
   function cancelEditKey(provider) {
     delete ui.providerKeys[provider.name];
     delete ui.keyVisible[provider.name];
+    delete ui.keyDirty[provider.name];
     editingKeyFor = '';
   }
   async function saveProviderKey(p) {
     const key = p.name + ':saveKey';
+    const value = (ui.providerKeys[p.name] || '').trim();
+    const dirty = Boolean(ui.keyDirty[p.name]);
+    const wasFromEnv = Boolean(p.apiKeyFromEnv);
     ui.busy[key] = true;
     try {
-      const value = (ui.providerKeys[p.name] || '').trim();
-      await window.go.main.App.SetProviderAPIKey(p.name, value);
+      if (dirty) {
+        if (!value) {
+          ui.credText[p.name] = '新密钥不能为空；如需移除已保存的密钥请点击「清除密钥」';
+          return;
+        }
+        await window.go.main.App.SetProviderAPIKey(p.name, value);
+      }
       delete ui.providerKeys[p.name];
       delete ui.keyVisible[p.name];
+      delete ui.keyDirty[p.name];
+      editingKeyFor = '';
+      await refresh();
+      ui.credText[p.name] = dirty
+        ? (wasFromEnv ? '上游密钥已保存（配置中的密钥优先于环境变量）' : '上游密钥已保存')
+        : '密钥未改动';
+    } catch (e) { ui.credText[p.name] = '保存密钥失败: ' + (e?.message || e); }
+    finally { delete ui.busy[key]; }
+  }
+  async function clearProviderKey(p) {
+    if (!(await confirmDialog('清除 ' + p.name + ' 的上游 API 密钥？清除后该渠道的请求将不再携带鉴权信息。', { title: '清除密钥', confirmLabel: '清除', danger: true }))) return;
+    const key = p.name + ':clearKey';
+    ui.busy[key] = true;
+    try {
+      await window.go.main.App.SetProviderAPIKey(p.name, '');
+      delete ui.providerKeys[p.name];
+      delete ui.keyVisible[p.name];
+      delete ui.keyDirty[p.name];
+      editingKeyFor = '';
       await refresh();
       const updated = (ui.state?.providers || []).find((x) => x.name === p.name);
-      ui.credText[p.name] = value ? '上游密钥已保存'
-        : updated?.apiKeyFromEnv ? '已清除配置中的上游密钥，当前仍使用环境变量 ' + updated.apiKeyFromEnv
-        : updated?.apiKeySet ? '上游密钥已保存' : '上游密钥已清除';
-      editingKeyFor = '';
-    } catch (e) { ui.credText[p.name] = '保存密钥失败: ' + (e?.message || e); }
+      ui.credText[p.name] = updated?.apiKeySet
+        ? '已清除配置中的上游密钥，当前仍使用环境变量 ' + updated.apiKeyFromEnv
+        : '上游密钥已清除';
+    } catch (e) { ui.credText[p.name] = '清除密钥失败: ' + (e?.message || e); }
     finally { delete ui.busy[key]; }
   }
   async function refreshCatalog(p) {
@@ -114,7 +176,14 @@
     finally { delete ui.busy[key]; }
   }
   async function deleteEndpoint(p) {
-    if (!(await confirmDialog('删除渠道 ' + p.name + '？其模型与配置一并移除，可在「添加渠道」重新添加。', { title: '删除渠道', confirmLabel: '删除', danger: true }))) return;
+    // 已下线的内置预设不会再出现在「添加渠道」，自定义端点也删了就没了，别承诺能一键恢复。
+    const offered = (ui.state?.presets || []).some((x) => x.name === p.name);
+    const tail = offered
+      ? '，可在「添加渠道」重新添加'
+      : p.isBuiltin
+        ? '；该内置预设已下线，删除后无法再添加'
+        : '；自定义端点删除后需要重新手动添加';
+    if (!(await confirmDialog('删除渠道 ' + p.name + '？其模型与配置一并移除' + tail + '。', { title: '删除渠道', confirmLabel: '删除', danger: true }))) return;
     try { await window.go.main.App.DeleteCustomEndpoint(p.name); }
     catch (e) { await showError('删除失败', e); return; }
     if (ui.activeProvider === p.name) ui.activeProvider = '';
@@ -149,7 +218,8 @@
     ui.endpointForm = {
       name: p.name, baseUrl: ep.baseUrl || '', protocols: ep.protocols || ['openai'],
       protocolUrls: ep.protocolUrls || {}, modelsUrl: ep.modelsUrl || '',
-      quotaUrl: ep.quotaUrl || '', quotaFormat: ep.quotaFormat ? JSON.stringify(ep.quotaFormat, null, 2) : '', apiKey: ''
+      quotaUrl: ep.quotaUrl || '', quotaFormat: ep.quotaFormat ? JSON.stringify(ep.quotaFormat, null, 2) : '',
+      quotaAuth: ep.quotaAuth || '', apiKey: '', apiKeySet: Boolean(ep.apiKeySet)
     };
     ui.endpointDialogOpen = true;
   }
@@ -167,6 +237,29 @@
     ui.aliasError = '';
     ui.aliasDialogOpen = true;
   }
+  // 该模型支持的上下文大小列表（渠道没声明额外档位时只有模型上限一档）。
+  function contextOptionsOf(m) {
+    const list = (m.contextWindows || []).map((v) => Number(v)).filter((v) => v > 0);
+    if (list.length) return list;
+    return m.contextWindow > 0 ? [m.contextWindow] : [];
+  }
+  // 导出时实际使用的上下文大小：用户选定的档位，未设置或已失效时用模型上限。
+  function effectiveContext(m) {
+    const options = contextOptionsOf(m);
+    const limit = options.length ? options[options.length - 1] : (m.contextWindow || 0);
+    const chosen = Number(m.selectedContextWindow || 0);
+    return options.includes(chosen) ? chosen : limit;
+  }
+  function openContextDialog(p, m) {
+    const options = contextOptionsOf(m);
+    ui.contextEditing = {
+      provider: p.name, publicId: m.publicId, id: m.id, options,
+      limit: options.length ? options[options.length - 1] : (m.contextWindow || 0)
+    };
+    ui.contextChoice = Number(m.selectedContextWindow || 0);
+    ui.contextError = '';
+    ui.contextDialogOpen = true;
+  }
   function formatLabels(formats) {
     const labels = { openai: 'OpenAI', anthropic: 'Anthropic', responses: 'Responses' };
     return (formats || []).map((f) => labels[f] || f);
@@ -182,7 +275,7 @@
 </script>
 
 {#if p}
-  <PageHeader title={p.label || p.name} subtitle={`${p.name} · 已启用 ${enabled} / ${all.length} 个模型`}>
+  <PageHeader title={p.label || p.name} subtitle={p.label ? p.name : typeLabel}>
     <label class="switch" title="启用或停用整个渠道">
       <input type="checkbox" checked={p.enabled} aria-label={'启用渠道 ' + p.name}
         onchange={(ev) => call(() => window.go.main.App.SetProviderEnabled(p.name, ev.currentTarget.checked))} />
@@ -215,9 +308,6 @@
           {:else if showKeyRow}
             <span class={"chip " + (p.apiKeySet ? 'chip-success' : 'chip-muted')}>{keyText}</span>
             {#each (p.keyEnvs || []).slice(0, 1) as env}<code class="env-hint">{env}</code>{/each}
-            {#if !isKeyEditing}
-              <button type="button" class="btn btn-small" onclick={() => startEditKey(p)}>{p.apiKeySet ? '修改密钥' : '设置密钥'}</button>
-            {/if}
           {:else}
             <span class="chip chip-muted">无需密钥</span>
           {/if}
@@ -236,21 +326,36 @@
         {/if}
       </div>
 
-      {#if isKeyEditing && !p.isWorkBuddy}
+      {#if showKeyRow && !p.isWorkBuddy}
         <div class="key-edit-row">
-          <div class={"key-input-wrap" + (keyToggleAllowed ? " has-toggle" : "")}>
-            <input aria-label={'上游 API 密钥 ' + p.name} type={keyVisibleNow ? 'text' : 'password'}
-              value={ui.providerKeys[p.name] || ''}
-              oninput={(ev) => ui.providerKeys[p.name] = ev.currentTarget.value}
-              placeholder={p.apiKeySet ? '输入新 Key 替换（留空保存可清除配置密钥）' : '输入 API Key（无鉴权端点可留空）'}
-              autocomplete="off" spellcheck="false" />
-            {#if keyToggleAllowed}
-              <SecretToggle visible={keyVisibleNow} label={p.name + ' 的上游 API 密钥'}
-                disabled={Boolean(ui.busy[p.name + ':loadKey'])} onclick={() => toggleProviderKey(p)} />
+          <KeyField mode={keyMode}
+            value={ui.providerKeys[p.name] || ''}
+            set={Boolean(p.apiKeySet)}
+            visible={keyVisibleNow}
+            busy={Boolean(ui.busy[p.name + ':loadKey'])}
+            label={p.name + ' 的上游 API 密钥'}
+            placeholder={p.apiKeySet ? '输入新 Key 替换当前密钥' : '输入 API Key（无鉴权端点可留空）'}
+            oninput={(v) => { ui.providerKeys[p.name] = v; ui.keyDirty[p.name] = true; }}
+            ontoggle={() => toggleProviderKey(p)} />
+          {#if p.apiKeySet && !isKeyEditing}
+            <button type="button" class="btn btn-small" onclick={() => startEditKey(p)}>修改密钥</button>
+            <button type="button" class="btn btn-small btn-ghost text-danger" onclick={() => clearProviderKey(p)}>清除密钥</button>
+          {:else}
+            <button type="button" class="btn btn-primary" disabled={Boolean(ui.busy[p.name + ':saveKey']) || !keyDraftText} onclick={() => saveProviderKey(p)}>{ui.busy[p.name + ':saveKey'] ? '保存中…' : '保存'}</button>
+            {#if isKeyEditing}
+              <button type="button" class="btn btn-ghost" onclick={() => cancelEditKey(p)}>取消</button>
             {/if}
-          </div>
-          <button type="button" class="btn btn-primary" disabled={Boolean(ui.busy[p.name + ':saveKey'])} onclick={() => saveProviderKey(p)}>{ui.busy[p.name + ':saveKey'] ? '保存中…' : '保存'}</button>
-          <button type="button" class="btn btn-ghost" onclick={() => cancelEditKey(p)}>取消</button>
+          {/if}
+          <p class="key-hint">
+            {#if p.apiKeySet && !isKeyEditing}
+              密钥已配置：点眼睛显示明文，「修改密钥」可替换，「清除密钥」会移除。
+            {:else if isKeyEditing}
+              留空保存不会改动当前密钥；如需移除请用「清除密钥」。
+            {:else}
+              该渠道尚未配置密钥，输入后点「保存」写入本机配置。
+            {/if}
+            {#if p.apiKeyFromEnv}当前密钥来自环境变量 {p.apiKeyFromEnv}，「清除密钥」只会移除配置里的值。{/if}
+          </p>
         </div>
       {/if}
 
@@ -319,8 +424,19 @@
                   {#if m.displayAlias}<span class="m-alias-text">{m.displayAlias}</span>{/if}
                 </div>
                 <div class="m-meta">
-                  <span>上下文 {fmtCtx(m.contextWindow)}</span>
-                  <span>输出 {fmtCtx(m.maxTokens)}</span>
+                  {#if contextOptionsOf(m).length}
+                    <button type="button" class="m-ctx-btn"
+                      aria-label={'设置 ' + m.publicId + ' 的上下文大小'}
+                      title={'该模型支持的上下文大小：' + contextOptionsOf(m).map((v) => fmtCtx(v)).join(' / ') + '（点击选择导出时使用的默认值）'}
+                      onclick={() => openContextDialog(p, m)}>上下文 {fmtCtx(effectiveContext(m))}{#if contextOptionsOf(m).length > 1}<span class="m-ctx-caret" aria-hidden="true">▾</span>{/if}</button>
+                  {:else}
+                    <span class="m-ctx-unknown" title="上游没报这个模型的上下文大小：导出时不写这个字段，由客户端用自己的默认值">上下文 未提供</span>
+                  {/if}
+                  {#if m.maxTokens}
+                    <span>输出 {fmtCtx(m.maxTokens)}</span>
+                  {:else}
+                    <span class="m-ctx-unknown" title="上游没报这个模型的输出上限：导出时不写这个字段，由客户端用自己的默认值">输出 未提供</span>
+                  {/if}
                   {#if (m.input || []).includes('image')}<span>图像输入</span>{/if}
                   {#if m.reasoning}<span>推理</span>{/if}
                   {#if (m.formats || []).length}

@@ -21,10 +21,15 @@ type BuiltinPreset struct {
 	ModelsURL    string
 	QuotaURL     string
 	QuotaFormat  *QuotaFormat
+	QuotaAuth    string // 额度查询鉴权写法：bearer（默认）/ raw / auto
 	QuotaKind    string // balance / usage / credits / custom; docs + UI hint
+	Region       string // 展示分组：cn=国内、global=海外、local=本机；留空按 global 处理
 	Catalog      []ModelCatalogEntry
 	CatalogFn    func() []ModelCatalogEntry // 大体积内置静态目录按需生成
 	Enabled      bool                       // default enabled state when first added to a config
+	// Retired：预设已下线。不再出现在「添加渠道」，也不能新建成渠道；
+	// 但老配置里同名的渠道仍按这份预设补齐地址与协议，不会因为下线而启动失败。
+	Retired bool
 }
 
 // BuiltinPresets are ready-to-use provider definitions. The quotaFormat paths
@@ -40,15 +45,10 @@ var BuiltinPresets = map[string]BuiltinPreset{
 		BaseURL:     "https://api.openai.com/v1",
 		Protocols:   []string{"responses"},
 		ModelsURL:   "https://api.openai.com/v1/models",
-		QuotaURL:    "https://api.openai.com/v1/dashboard/billing/subscription",
-		QuotaFormat: &QuotaFormat{
-			Label: "OpenAI 订阅额度", Unit: "USD",
-			Total:    "hard_limit_usd",
-			ResetsAt: "access_until",
-			Compact:  true,
-		},
-		QuotaKind: "balance",
-		Enabled:   false,
+		// OpenAI 官方的 dashboard/billing 额度端点已废弃（普通 sk- key 只会 403/404），
+		// 现行查询方式是 Admin API（/v1/organization/costs、/v1/organization/usage/*），
+		// 需要独立的 Admin API key，因此不内置进预设。
+		Enabled: false,
 		Catalog: []ModelCatalogEntry{
 			{
 				ID: "gpt-6.3-astra", Format: "responses",
@@ -82,7 +82,7 @@ var BuiltinPresets = map[string]BuiltinPreset{
 		Name:        "anthropic",
 		Type:        "custom",
 		Label:       "Anthropic",
-		Description: "Anthropic Messages API，带原生额度与限流窗口",
+		Description: "Anthropic Messages API",
 		APIKeyEnv:   "ANTHROPIC_API_KEY",
 		BaseURL:     "https://api.anthropic.com",
 		Protocols:   []string{"anthropic"},
@@ -90,63 +90,102 @@ var BuiltinPresets = map[string]BuiltinPreset{
 			"anthropic": "https://api.anthropic.com",
 		},
 		ModelsURL: "https://api.anthropic.com/v1/models",
-		QuotaURL:  "https://api.anthropic.com/v1/usage",
-		QuotaFormat: &QuotaFormat{
-			Label:     "Anthropic 用量",
-			Total:     "data.limit",
-			Used:      "data.usage",
-			ResetsAt:  "data.reset_at",
-			Unlimited: "data.unlimited",
-			Compact:   true,
-		},
-		QuotaKind: "usage",
-		Enabled:   false,
+		// Anthropic 现行的用量/限流查询都在 Admin API 与 Analytics API 上
+		// （/v1/organizations/usage_report/*、/v1/organizations/analytics/*、rate limits），
+		// 需要 Admin API key 或 Analytics API key，普通推理 key 查不到，因此不内置进预设。
+		Enabled: false,
 	},
 	"gemini": {
 		Name:        "gemini",
 		Type:        "custom",
 		Label:       "Google Gemini",
-		Description: "Gemini OpenAI 兼容端点 / 模型列表 / 配额信息",
+		Description: "Gemini OpenAI 兼容端点 / 模型列表",
 		APIKeyEnv:   "GEMINI_API_KEY",
 		BaseURL:     "https://generativelanguage.googleapis.com/v1beta/openai",
 		Protocols:   []string{"openai"},
 		ModelsURL:   "https://generativelanguage.googleapis.com/v1beta/openai/models",
-		QuotaURL:    "https://generativelanguage.googleapis.com/v1beta/models",
-		QuotaKind:   "custom",
-		Enabled:     false,
+		// Google AI Studio 没有余额 / 额度接口，模型列表接口要 x-goog-api-key 头
+		// （网关额度查询只发 Bearer），配了只会一直 401，故不配置额度查询。
+		Enabled: false,
 	},
 	"moonshot": {
 		Name:        "moonshot",
 		Type:        "custom",
 		Label:       "Moonshot / Kimi",
-		Description: "月之暗面 Kimi 官方 API（OpenAI 兼容）",
+		Description: "月之暗面 Kimi 官方 API（OpenAI 兼容 + Anthropic 兼容）",
 		APIKeyEnv:   "MOONSHOT_API_KEY",
 		BaseURL:     "https://api.moonshot.cn/v1",
-		Protocols:   []string{"openai"},
-		ModelsURL:   "https://api.moonshot.cn/v1/models",
-		Enabled:     false,
+		Protocols:   []string{"openai", "anthropic"},
+		ProtocolURLs: map[string]string{
+			"anthropic": "https://api.moonshot.cn/anthropic",
+		},
+		ModelsURL: "https://api.moonshot.cn/v1/models",
+		// Moonshot 官方「查询余额」接口：Bearer API Key 即可，
+		// 返回可用余额与充值 / 赠送余额（人民币）。
+		QuotaURL: "https://api.moonshot.cn/v1/users/me/balance",
+		QuotaFormat: &QuotaFormat{
+			Label: "Kimi 余额", Unit: "CNY",
+			Remaining: "data.available_balance",
+			Values: map[string]string{
+				"充值余额": "data.cash_balance",
+				"赠送余额": "data.voucher_balance",
+			},
+		},
+		QuotaKind: "balance",
+		Region:    "cn",
+		Enabled:   false,
 	},
 	"zhipu": {
 		Name:        "zhipu",
 		Type:        "custom",
 		Label:       "智谱 GLM",
-		Description: "智谱 BigModel 官方 API（OpenAI 兼容）",
+		Description: "智谱 BigModel 官方 API（OpenAI 兼容 + Anthropic 兼容）",
 		APIKeyEnv:   "ZHIPU_API_KEY",
 		BaseURL:     "https://open.bigmodel.cn/api/paas/v4",
-		Protocols:   []string{"openai"},
-		ModelsURL:   "https://open.bigmodel.cn/api/paas/v4/models",
-		Enabled:     false,
+		Protocols:   []string{"openai", "anthropic"},
+		ProtocolURLs: map[string]string{
+			"anthropic": "https://open.bigmodel.cn/api/anthropic",
+		},
+		ModelsURL: "https://open.bigmodel.cn/api/paas/v4/models",
+		// 智谱控制台同款额度接口（开放平台自用）：Bearer API Key 即可。
+		// limits 的顺序固定为 5 小时滚动窗口、每周窗口、内置工具 30 天次数；
+		// 非 Coding Plan 账号返回字段更少，optional 模式下按「未提供」跳过。
+		QuotaURL: "https://open.bigmodel.cn/api/monitor/usage/quota/limit",
+		QuotaFormat: &QuotaFormat{
+			Label: "GLM Coding Plan 额度",
+			Windows: []QuotaWindowFormat{
+				{Label: "5 小时", Percent: "data.limits[0].percentage", ResetsAt: "data.limits[0].nextResetTime"},
+				{Label: "每周", Percent: "data.limits[1].percentage", ResetsAt: "data.limits[1].nextResetTime"},
+			},
+			Values: map[string]string{
+				"5 小时剩余积分": "data.limits[0].remaining",
+				"每周剩余积分":   "data.limits[1].remaining",
+			},
+			Optional: true,
+			Compact:  true,
+		},
+		// 智谱开放平台监控接口用裸 key（不带 Bearer 前缀），与推理接口的写法不同。
+		QuotaAuth: "raw",
+		QuotaKind: "usage",
+		Region:    "cn",
+		Enabled:   false,
 	},
+	// 已下线：阿里系不再内置。老配置里的同名渠道仍按这份预设补齐地址。
 	"dashscope": {
 		Name:        "dashscope",
 		Type:        "custom",
 		Label:       "阿里云百炼",
-		Description: "通义千问 / 百炼 OpenAI 兼容端点",
+		Description: "通义千问 / 百炼 OpenAI 兼容端点（Anthropic 走 Claude Code 入口）",
 		APIKeyEnv:   "DASHSCOPE_API_KEY",
 		BaseURL:     "https://dashscope.aliyuncs.com/compatible-mode/v1",
-		Protocols:   []string{"openai"},
-		ModelsURL:   "https://dashscope.aliyuncs.com/compatible-mode/v1/models",
-		Enabled:     false,
+		Protocols:   []string{"openai", "anthropic"},
+		ProtocolURLs: map[string]string{
+			"anthropic": "https://dashscope.aliyuncs.com/api/v2/apps/claude-code-proxy",
+		},
+		ModelsURL: "https://dashscope.aliyuncs.com/compatible-mode/v1/models",
+		Region:    "cn",
+		Enabled:   false,
+		Retired:   true,
 	},
 	"siliconflow": {
 		Name:        "siliconflow",
@@ -157,6 +196,125 @@ var BuiltinPresets = map[string]BuiltinPreset{
 		BaseURL:     "https://api.siliconflow.cn/v1",
 		Protocols:   []string{"openai"},
 		ModelsURL:   "https://api.siliconflow.cn/v1/models",
+		QuotaURL:    "https://api.siliconflow.cn/v1/user/info",
+		QuotaFormat: &QuotaFormat{
+			Label:     "硅基流动余额",
+			Unit:      "CNY",
+			Total:     "data.totalBalance",
+			Remaining: "data.balance",
+			Compact:   true,
+		},
+		QuotaKind: "balance",
+		Region:    "cn",
+		Enabled:   false,
+	},
+	"minimax": {
+		Name:        "minimax",
+		Type:        "custom",
+		Label:       "MiniMax 海螺",
+		Description: "MiniMax 官方 API（OpenAI / Responses / Anthropic 三协议）",
+		APIKeyEnv:   "MINIMAX_API_KEY",
+		BaseURL:     "https://api.minimax.cn/v1",
+		Protocols:   []string{"openai", "responses", "anthropic"},
+		ProtocolURLs: map[string]string{
+			"anthropic": "https://api.minimax.chat/anthropic",
+		},
+		ModelsURL: "https://api.minimax.cn/v1/models",
+		Region:    "cn",
+		Enabled:   false,
+	},
+	"ark": {
+		Name:        "ark",
+		Type:        "custom",
+		Label:       "火山方舟（豆包）",
+		Description: "火山引擎方舟大模型（OpenAI 兼容 + Anthropic 兼容）",
+		APIKeyEnv:   "ARK_API_KEY",
+		BaseURL:     "https://ark.cn-beijing.volces.com/api/v3",
+		Protocols:   []string{"openai", "anthropic"},
+		ProtocolURLs: map[string]string{
+			"anthropic": "https://ark.cn-beijing.volces.com/api/v3/anthropic",
+		},
+		ModelsURL: "https://ark.cn-beijing.volces.com/api/v3/models",
+		Region:    "cn",
+		Enabled:   false,
+	},
+	"hunyuan": {
+		Name:        "hunyuan",
+		Type:        "custom",
+		Label:       "腾讯混元",
+		Description: "腾讯混元大模型（OpenAI 兼容 + Anthropic 兼容）",
+		APIKeyEnv:   "HUNYUAN_API_KEY",
+		BaseURL:     "https://api.hunyuan.cloud.tencent.com/v1",
+		Protocols:   []string{"openai", "anthropic"},
+		ProtocolURLs: map[string]string{
+			"anthropic": "https://api.hunyuan.cloud.tencent.com/anthropic",
+		},
+		ModelsURL: "https://api.hunyuan.cloud.tencent.com/v1/models",
+		Region:    "cn",
+		Enabled:   false,
+	},
+	// 已下线：百度系不再内置。老配置里的同名渠道仍按这份预设补齐地址。
+	"qianfan": {
+		Name:        "qianfan",
+		Type:        "custom",
+		Label:       "百度千帆",
+		Description: "百度智能云千帆 ModelBuilder v2（OpenAI 兼容）",
+		APIKeyEnv:   "QIANFAN_API_KEY",
+		BaseURL:     "https://qianfan.baidubce.com/v2",
+		Protocols:   []string{"openai"},
+		ModelsURL:   "https://qianfan.baidubce.com/v2/models",
+		Region:      "cn",
+		Enabled:     false,
+		Retired:     true,
+	},
+	"baichuan": {
+		Name:        "baichuan",
+		Type:        "custom",
+		Label:       "百川智能",
+		Description: "百川智能 Baichuan 官方 API（OpenAI 兼容）",
+		APIKeyEnv:   "BAICHUAN_API_KEY",
+		BaseURL:     "https://api.baichuan-ai.com/v1",
+		Protocols:   []string{"openai"},
+		ModelsURL:   "https://api.baichuan-ai.com/v1/models",
+		Region:      "cn",
+		Enabled:     false,
+	},
+	"stepfun": {
+		Name:        "stepfun",
+		Type:        "custom",
+		Label:       "阶跃星辰",
+		Description: "阶跃星辰 StepFun 官方 API（OpenAI 兼容 + Anthropic 兼容）",
+		APIKeyEnv:   "STEPFUN_API_KEY",
+		BaseURL:     "https://api.stepfun.com/v1",
+		Protocols:   []string{"openai", "anthropic"},
+		ProtocolURLs: map[string]string{
+			"anthropic": "https://api.stepfun.com",
+		},
+		ModelsURL: "https://api.stepfun.com/v1/models",
+		// 阶跃官方「查询套餐用量」接口：只给总额度与剩余额度（Credit 单位）。
+		// 非 Step Plan 账号没有额度包，optional 模式下按「未提供」跳过。
+		QuotaURL: "https://api.stepfun.com/step_plan/v1/usage",
+		QuotaFormat: &QuotaFormat{
+			Label: "Step Plan 额度", Unit: "Credit",
+			Total:     "quota.credit_buckets[0].total",
+			Remaining: "quota.credit_buckets[0].remaining",
+			Optional:  true,
+			Compact:   true,
+		},
+		QuotaKind: "balance",
+		Region:    "cn",
+		Enabled:   false,
+	},
+	"spark": {
+		Name:        "spark",
+		Type:        "custom",
+		Label:       "讯飞星火",
+		Description: "讯飞星火开放平台（OpenAI 兼容）",
+		APIKeyEnv:   "SPARK_API_KEY",
+		BaseURL:     "https://spark-api-open.xf-yun.com/v1",
+		Protocols:   []string{"openai"},
+		ModelsURL:   "https://spark-api-open.xf-yun.com/v1/models",
+		Region:      "cn",
 		Enabled:     false,
 	},
 	"xai": {
@@ -233,6 +391,7 @@ var BuiltinPresets = map[string]BuiltinPreset{
 		BaseURL:     "http://localhost:11434/v1",
 		Protocols:   []string{"openai"},
 		ModelsURL:   "http://localhost:11434/v1/models",
+		Region:      "local",
 		Enabled:     false,
 	},
 	"lmstudio": {
@@ -243,6 +402,7 @@ var BuiltinPresets = map[string]BuiltinPreset{
 		BaseURL:     "http://localhost:1234/v1",
 		Protocols:   []string{"openai"},
 		ModelsURL:   "http://localhost:1234/v1/models",
+		Region:      "local",
 		Enabled:     false,
 	},
 	"deepseek": {
@@ -270,6 +430,7 @@ var BuiltinPresets = map[string]BuiltinPreset{
 			Compact:   true,
 		},
 		QuotaKind: "balance",
+		Region:    "cn",
 		Enabled:   true,
 	},
 	"opencode-go": {
@@ -310,6 +471,7 @@ var BuiltinPresets = map[string]BuiltinPreset{
 			Compact: true,
 		},
 		QuotaKind: "credits",
+		Region:    "cn",
 		Enabled:   true,
 	},
 	"workbuddy-ai": {
@@ -322,6 +484,7 @@ var BuiltinPresets = map[string]BuiltinPreset{
 			Compact: true,
 		},
 		QuotaKind: "credits",
+		Region:    "global",
 		Enabled:   true,
 	},
 }
@@ -329,7 +492,10 @@ var BuiltinPresets = map[string]BuiltinPreset{
 // BuiltinPresetNames returns preset names in deterministic display order.
 func BuiltinPresetNames() []string {
 	names := make([]string, 0, len(BuiltinPresets))
-	for n := range BuiltinPresets {
+	for n, preset := range BuiltinPresets {
+		if preset.Retired {
+			continue // 已下线的预设不再出现在「添加渠道」
+		}
 		names = append(names, n)
 	}
 	sort.Slice(names, func(i, j int) bool {
@@ -346,12 +512,15 @@ func BuiltinPresetNames() []string {
 	return names
 }
 
+// builtinOrder 决定「添加渠道」里的预设展示顺序：国内厂商在前，其次海外，最后本机服务。
 var builtinOrder = map[string]int{
-	"deepseek": 0, "opencode-go": 1, "workbuddy": 2, "workbuddy-ai": 3,
-	"openai": 4, "openrouter": 5, "anthropic": 6, "gemini": 7,
-	"moonshot": 8, "zhipu": 9, "dashscope": 10, "siliconflow": 11,
-	"xai": 12, "groq": 13, "mistral": 14, "together": 15,
-	"cerebras": 16, "nvidia": 17, "ollama": 18, "lmstudio": 19,
+	"deepseek": 0, "minimax": 1, "ark": 2, "hunyuan": 3, "qianfan": 4,
+	"baichuan": 5, "stepfun": 6, "spark": 7, "moonshot": 8, "zhipu": 9,
+	"dashscope": 10, "siliconflow": 11,
+	"opencode-go": 12, "workbuddy": 13, "workbuddy-ai": 14,
+	"openai": 15, "openrouter": 16, "anthropic": 17, "gemini": 18,
+	"xai": 19, "groq": 20, "mistral": 21, "together": 22,
+	"cerebras": 23, "nvidia": 24, "ollama": 25, "lmstudio": 26,
 }
 
 // PresetForConfig 返回匹配的内置预设，并保留用户显式设置（URL / quotaFormat 等）的优先级。
@@ -390,25 +559,43 @@ func ApplyPreset(name string, pc ProviderConfig) ProviderConfig {
 	if pc.APIKeyEnv == "" {
 		pc.APIKeyEnv = preset.APIKeyEnv
 	}
+	// 用户自建的同名渠道指向别的地址时（例：用户自己的 minimax 指向 api.minimax.io，
+	// 而内置 minimax 预设指向 api.minimax.cn），两者其实是不同的服务：预设里的绝对地址
+	// （模型 / 额度 / 协议入口）属于另一台服务器，混用会查错域名。这种情况只补齐与地址
+	// 无关的字段（类型、密钥环境变量），其余保持用户自己的配置。
+	userOwnEndpoint := pc.BaseURL != "" && pc.BaseURL != preset.BaseURL
 	if pc.BaseURL == "" {
 		pc.BaseURL = preset.BaseURL
 	}
 	if pc.Protocols == nil && len(preset.Protocols) > 0 {
 		pc.Protocols = append([]string(nil), preset.Protocols...)
 	}
-	if pc.ProtocolURLs == nil && len(preset.ProtocolURLs) > 0 {
-		pc.ProtocolURLs = make(map[string]string, len(preset.ProtocolURLs))
+	// 协议地址只对已声明的协议生效：protocolUrls 里出现未声明的协议会让整份配置校验失败，
+	// 表现为应用无法启动，绝不能把预设的协议入口硬塞给用户自定义的渠道。
+	if pc.ProtocolURLs == nil && len(preset.ProtocolURLs) > 0 && !userOwnEndpoint {
+		merged := make(map[string]string, len(preset.ProtocolURLs))
 		for k, v := range preset.ProtocolURLs {
-			pc.ProtocolURLs[k] = v
+			for _, proto := range pc.Protocols {
+				if proto == k {
+					merged[k] = v
+					break
+				}
+			}
+		}
+		if len(merged) > 0 {
+			pc.ProtocolURLs = merged
 		}
 	}
-	if pc.ModelsURL == "" {
+	if pc.ModelsURL == "" && !userOwnEndpoint {
 		pc.ModelsURL = preset.ModelsURL
 	}
-	if pc.QuotaURL == "" {
+	if pc.QuotaURL == "" && !userOwnEndpoint {
 		pc.QuotaURL = preset.QuotaURL
 	}
-	if preset.QuotaFormat != nil && (pc.QuotaURL != "" || preset.QuotaURL != "") {
+	if pc.QuotaAuth == "" && !userOwnEndpoint {
+		pc.QuotaAuth = preset.QuotaAuth
+	}
+	if !userOwnEndpoint && preset.QuotaFormat != nil && (pc.QuotaURL != "" || preset.QuotaURL != "") {
 		if pc.QuotaFormat == nil {
 			pc.QuotaFormat = cloneQuotaFormat(preset.QuotaFormat)
 		} else if isLegacyOpenCodeGoQuotaFormat(pc.QuotaFormat) {
@@ -418,11 +605,30 @@ func ApplyPreset(name string, pc ProviderConfig) ProviderConfig {
 	return pc
 }
 
+// PresetQuotaAuth 返回内置预设给该渠道的额度鉴权写法。
+// 桌面端保存端点时用它补齐「默认（跟随预设）」：ApplyPreset 只在加载配置时跑，
+// 不补的话运行期会按 bearer 发请求，和磁盘上的预设值不一致（智谱需要裸 key）。
+// 用户自建地址（baseUrl 与预设不同）时返回空串，保持默认 bearer。
+func PresetQuotaAuth(name string, pc ProviderConfig) string {
+	preset, ok := BuiltinPresets[name]
+	if !ok {
+		return ""
+	}
+	if pc.BaseURL != "" && pc.BaseURL != preset.BaseURL {
+		return ""
+	}
+	return preset.QuotaAuth
+}
+
 // PresetProviderConfig builds a ProviderConfig for a built-in preset.
+// Retired presets cannot be materialized into a new channel.
 func PresetProviderConfig(name string) (ProviderConfig, error) {
 	preset, ok := BuiltinPresets[name]
 	if !ok {
 		return ProviderConfig{}, fmt.Errorf("unknown built-in preset %q", name)
+	}
+	if preset.Retired {
+		return ProviderConfig{}, fmt.Errorf("built-in preset %q is retired", name)
 	}
 	pc := ProviderConfig{
 		Type:         preset.Type,
@@ -433,6 +639,7 @@ func PresetProviderConfig(name string) (ProviderConfig, error) {
 		ModelsURL:    preset.ModelsURL,
 		QuotaURL:     preset.QuotaURL,
 		QuotaFormat:  preset.QuotaFormat,
+		QuotaAuth:    preset.QuotaAuth,
 	}
 	enabled := preset.Enabled
 	pc.Enabled = &enabled

@@ -11,34 +11,38 @@ import (
 	"providergateway/internal/config"
 )
 
+// 内置预设的 quotaFormat 要能被直接用起来：这里用 deepseek 预设验证
+// 「只写协议与地址，其余取数规则来自预设」这条路径。
 func TestPresetQuotaUsesBuiltinFormat(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/dashboard/billing/subscription" {
+		if r.URL.Path != "/user/balance" {
 			t.Errorf("unexpected path %q", r.URL.Path)
 		}
-		io.WriteString(w, `{"hard_limit_usd":120.5,"access_until":1798761600}`)
+		io.WriteString(w, `{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"120.50"}]}`)
 	}))
 	defer up.Close()
-	t.Setenv("OPENAI_API_KEY", "openai-test")
+	t.Setenv("DEEPSEEK_API_KEY", "deepseek-test")
+	preset := config.BuiltinPresets["deepseek"]
 	pc := config.ProviderConfig{
-		Type: "custom", BaseURL: up.URL, Protocols: []string{"responses"},
-		QuotaURL: up.URL + "/v1/dashboard/billing/subscription",
-		QuotaFormat: &config.QuotaFormat{
-			Label: "OpenAI 订阅额度", Unit: "USD",
-			Total: "hard_limit_usd", ResetsAt: "access_until",
-		},
+		Type: "custom", BaseURL: up.URL, Protocols: []string{"openai"},
+		QuotaURL: up.URL + "/user/balance",
+		// 直接用预设内置的取数规则，验证「预设的 quotaFormat 能被直接用起来」。
+		QuotaFormat: preset.QuotaFormat,
 	}
-	pc = config.ApplyPreset("openai", pc)
-	rt := &Runtime{Name: "openai", Type: "custom", BaseURL: up.URL, Cfg: pc, KeyEnvs: pc.KeyEnvs("openai")}
+	pc = config.ApplyPreset("deepseek", pc)
+	if pc.QuotaFormat == nil {
+		t.Fatalf("deepseek preset must carry a quotaFormat: %+v", pc)
+	}
+	rt := &Runtime{Name: "deepseek", Type: "custom", BaseURL: up.URL, Cfg: pc, KeyEnvs: pc.KeyEnvs("deepseek")}
 	res := rt.QueryQuota(context.Background())
 	if res.Status != QuotaStatusOK || res.Kind != "balance" {
 		t.Fatalf("quota status = %+v", res)
 	}
-	if len(res.Metrics) != 1 || res.Metrics[0].Text != "120.5 USD" {
+	if len(res.Metrics) != 1 || res.Metrics[0].Text != "剩余 120.5 CNY" {
 		t.Fatalf("metrics = %+v", res.Metrics)
 	}
 	d, ok := res.Details.(*CustomQuotaDetails)
-	if !ok || d.Quota == nil || d.Quota.Total == nil || *d.Quota.Total != 120.5 {
+	if !ok || d.Quota == nil || d.Quota.Remaining == nil || *d.Quota.Remaining != 120.5 {
 		t.Fatalf("details = %#v", res.Details)
 	}
 }

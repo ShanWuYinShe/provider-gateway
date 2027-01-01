@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"providergateway/internal/config"
+	"providergateway/internal/providers"
 	"providergateway/internal/registry"
 )
 
@@ -48,6 +49,21 @@ func setupApp(t *testing.T) (*App, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 收尾时停掉后台目录刷新并等回写结束：否则后台 goroutine 可能在临时目录
+	// 被删除之后仍写配置文件，t.TempDir 清理会报 "directory not empty"。
+	t.Cleanup(func() {
+		app.mu.Lock()
+		runtimes := make([]*providers.Runtime, 0, len(app.runtimes))
+		for _, rt := range app.runtimes {
+			runtimes = append(runtimes, rt)
+		}
+		app.mu.Unlock()
+		for _, rt := range runtimes {
+			rt.Stop()
+		}
+		app.StopBackgroundWrites()
+		_ = app.StopGateway()
+	})
 	return app, cfgPath
 }
 
@@ -624,7 +640,7 @@ func TestModelDisplayNameAliasKeepsIDRoutingAndPrice(t *testing.T) {
 	if loaded.ModelDisplayNames["workbuddy/glm-5.3"] != "主力模型" {
 		t.Fatalf("alias not persisted: %v", loaded.ModelDisplayNames)
 	}
-	catalog, err := renderCodexCatalog(app.reg.Models(), "")
+	catalog, err := renderCodexCatalog(app.reg.Models(), "", app.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -685,7 +701,7 @@ func TestModelDisplayNameRestoredOnNew(t *testing.T) {
 	if len(ds.Models) != 1 || ds.Models[0].DisplayName != "deepseek/v4-flash (x0.03)" {
 		t.Fatalf("restored display name = %+v", ds.Models)
 	}
-	catalog, err := renderCodexCatalog(app.reg.Models(), "")
+	catalog, err := renderCodexCatalog(app.reg.Models(), "", app.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

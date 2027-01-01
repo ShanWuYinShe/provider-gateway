@@ -1,6 +1,6 @@
 <script>
-  import { ui, refresh, copyText, showError } from './store.svelte.js';
-  import SecretToggle from './SecretToggle.svelte';
+  import { ui, refresh, copyText, showError, confirmDialog } from './store.svelte.js';
+  import KeyField from './KeyField.svelte';
   import PageHeader from './PageHeader.svelte';
 
   let listenInput = $state('');
@@ -10,6 +10,8 @@
   let gatewayKey = $state('');
   let gatewayKeyVisible = $state(false);
   let gatewayKeyLoaded = $state(false);
+  let gatewayKeyEditing = $state(false);
+  let gatewayKeyDirty = $state(false);
 
   $effect(() => {
     const st = ui.state;
@@ -18,27 +20,60 @@
     if (!proxyDirty) proxyInput = st.proxy || '';
   });
 
+  // 取真实密钥（只在需要显示/编辑时才读一次）。
+  async function loadGatewayKey() {
+    if (gatewayKeyLoaded) return true;
+    try {
+      gatewayKey = await window.go.main.App.GetGatewayAPIKey() || '';
+      gatewayKeyLoaded = true;
+      return true;
+    } catch (e) { await showError('读取网关密钥失败', e); return false; }
+  }
+
+  // 眼睛：隐藏 → 显示；显示 → 隐藏（非编辑态不留明文）。
   async function toggleGatewayKey() {
-    const show = !gatewayKeyVisible;
-    if (show && ui.state?.gatewayKeySet && !gatewayKeyLoaded) {
-      try {
-        gatewayKey = await window.go.main.App.GetGatewayAPIKey();
-        gatewayKeyLoaded = true;
-      }
-      catch (e) { await showError('读取网关密钥失败', e); return; }
+    if (gatewayKeyVisible) {
+      gatewayKeyVisible = false;
+      // 只读展示态才丢弃明文；输入框里的内容要保留。
+      if (gatewayKeyMode === 'masked') { gatewayKey = ''; gatewayKeyLoaded = false; }
+      return;
     }
-    gatewayKeyVisible = show;
+    if (!await loadGatewayKey()) return;
+    gatewayKeyVisible = true;
+  }
+
+  async function startEditGatewayKey() {
+    gatewayKeyEditing = true;
+    gatewayKeyDirty = false;
+    gatewayKeyVisible = false;
+    await loadGatewayKey();
+  }
+
+  function cancelEditGatewayKey() {
+    gatewayKeyEditing = false;
+    gatewayKeyDirty = false;
+    gatewayKeyVisible = false;
+    gatewayKey = '';
+    gatewayKeyLoaded = false;
   }
 
   async function saveGatewayKey() {
     const value = gatewayKey.trim();
+    if (!value) { await showError('无法保存网关密钥', '新密钥不能为空；如需移除已保存的密钥请点击「清除」'); return; }
     try {
       await window.go.main.App.SetGatewayAPIKey(value);
-      gatewayKey = '';
-      gatewayKeyVisible = false;
-      gatewayKeyLoaded = false;
+      cancelEditGatewayKey();
       await refresh();
     } catch (e) { await showError('设置网关密钥失败', e); }
+  }
+
+  async function clearGatewayKey() {
+    if (!(await confirmDialog('清除网关密钥？清除后调用网关的客户端将不再需要鉴权信息。', { title: '清除网关密钥', confirmLabel: '清除', danger: true }))) return;
+    try {
+      await window.go.main.App.SetGatewayAPIKey('');
+      cancelEditGatewayKey();
+      await refresh();
+    } catch (e) { await showError('清除网关密钥失败', e); }
   }
 
   async function saveListen() {
@@ -62,22 +97,21 @@
   }
 
   let proxyEnabled = $derived(Boolean((ui.state?.proxy || '').trim()));
-  let showGatewayKeyToggle = $derived(Boolean(ui.state?.gatewayKeySet || gatewayKey));
   let proxyUnchanged = $derived(proxyInput.trim() === (ui.state?.proxy || '').trim());
   let listenUnchanged = $derived(listenInput.trim() === (ui.state?.listen || '').trim());
-  let keySaveDisabled = $derived(gatewayKey.trim() === '' && !ui.state?.gatewayKeySet);
-  let keyButtonText = $derived(gatewayKey.trim() ? '保存' : (ui.state?.gatewayKeySet ? '清除' : '保存'));
+  let gatewayKeyMode = $derived(ui.state?.gatewayKeySet && !gatewayKeyEditing ? 'masked' : 'edit');
+  let gatewayKeyDraft = $derived(gatewayKey.trim());
 </script>
 
 <section class="settings-view" aria-labelledby="settingsTitle">
-  <PageHeader id="settingsTitle" title="设置" subtitle="统一管理网关监听、访问密钥与所有上游请求的网络出口；修改后点击对应保存按钮生效。" />
+  <PageHeader id="settingsTitle" title="设置" subtitle="统一管理网关监听、访问密钥与所有请求的网络出口；修改后点击对应保存按钮生效。" />
 
   <div class="settings-layout">
     <article class="card settings-card" aria-labelledby="settingsNetworkTitle">
       <div class="settings-card-head">
         <div>
           <h2 id="settingsNetworkTitle">上游代理</h2>
-          <p>网关发出的所有上游请求（模型调用、模型目录、额度查询、WorkBuddy 签到）统一走此代理。</p>
+          <p>网关发出的所有请求（模型调用、额度查询、WorkBuddy 签到）统一走此代理。</p>
         </div>
         <span class={"chip " + (proxyEnabled ? "chip-success" : "chip-muted")}>
           {proxyEnabled ? '自定义代理' : '跟随系统环境'}
@@ -93,7 +127,7 @@
             bind:value={proxyInput} oninput={() => { proxyDirty = true; }} />
           <button id="btnProxy" type="button" class="btn btn-primary" aria-label="保存上游代理" disabled={proxyUnchanged} onclick={saveProxy}>保存</button>
         </div>
-        <p class="settings-hint">留空并保存即恢复系统环境变量代理（HTTP_PROXY / HTTPS_PROXY）；支持带账号密码的地址。代理热更新无需重启网关或桌面 App。</p>
+        <p class="settings-hint">留空并保存即恢复系统环境变量代理（HTTP_PROXY / HTTPS_PROXY）；支持带账号密码的地址。改完立刻生效，不用重启网关或桌面 App。</p>
       </div>
     </article>
 
@@ -107,7 +141,7 @@
       <div class="settings-card-body">
         <div class="settings-field-row">
           <label class="settings-field" for="listenInput">监听地址</label>
-          <span class="field-side-meta">当前生效：{ui.state?.listen || '—'}</span>
+          {#if !listenUnchanged}<span class="field-side-meta">当前生效：{ui.state?.listen || '—'}</span>{/if}
         </div>
         <div class="input-group">
           <input id="listenInput" type="text" spellcheck="false" autocomplete="off"
@@ -121,17 +155,27 @@
           <span class={"chip " + (ui.state?.gatewayKeySet ? "chip-success" : "chip-muted")}>{ui.state?.gatewayKeySet ? '已配置' : '未配置'}</span>
         </div>
         <div class="input-group">
-          <div class={"key-input-wrap" + (showGatewayKeyToggle ? " has-toggle" : "")}>
-            <input id="keyInput" type={gatewayKeyVisible ? 'text' : 'password'} autocomplete="off" spellcheck="false" data-gateway-key
-              placeholder={ui.state?.gatewayKeySet ? '••••••••••••' : '输入新的网关密钥'}
-              bind:value={gatewayKey} />
-            {#if showGatewayKeyToggle}
-              <SecretToggle visible={gatewayKeyVisible} label="网关密钥" onclick={toggleGatewayKey} />
+          <KeyField id="keyInput"
+            mode={gatewayKeyMode}
+            value={gatewayKey}
+            set={Boolean(ui.state?.gatewayKeySet)}
+            visible={gatewayKeyVisible}
+            busy={Boolean(ui.busy.gatewayKey)}
+            label="网关密钥"
+            placeholder="输入新的网关密钥"
+            oninput={(v) => { gatewayKey = v; gatewayKeyDirty = true; }}
+            ontoggle={toggleGatewayKey} />
+          {#if ui.state?.gatewayKeySet && !gatewayKeyEditing}
+            <button id="btnKeyEdit" type="button" class="btn" onclick={startEditGatewayKey}>修改</button>
+            <button id="btnKeyClear" type="button" class="btn btn-ghost text-danger" onclick={clearGatewayKey}>清除</button>
+          {:else}
+            <button id="btnKey" type="button" class="btn btn-primary" aria-label="保存网关密钥" disabled={!gatewayKeyDraft || !gatewayKeyDirty} onclick={saveGatewayKey}>保存</button>
+            {#if gatewayKeyEditing}
+              <button type="button" class="btn btn-ghost" onclick={cancelEditGatewayKey}>取消</button>
             {/if}
-          </div>
-          <button id="btnKey" type="button" class={"btn " + (gatewayKey.trim() ? 'btn-primary' : '')} aria-label={keyButtonText + '网关密钥'} disabled={keySaveDisabled} onclick={saveGatewayKey}>{keyButtonText}</button>
+          {/if}
         </div>
-        <p class="settings-hint">已配置密钥时，留空点击「清除」可移除密钥；客户端使用 <code>Authorization: Bearer &lt;key&gt;</code> 或 <code>x-api-key</code> 调用。</p>
+        <p class="settings-hint">已配置密钥时点眼睛可显示明文，「修改」可替换、「清除」会移除；客户端使用 <code>Authorization: Bearer &lt;key&gt;</code> 或 <code>x-api-key</code> 调用。</p>
       </div>
     </article>
 

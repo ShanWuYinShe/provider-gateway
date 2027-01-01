@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -18,10 +19,14 @@ type App struct {
 }
 
 func (a *App) startup(ctx context.Context) {
-	hideDockIconOnDarwin()
 	windowVisible.mu.Lock()
 	windowVisible.ok = true
 	windowVisible.mu.Unlock()
+	// macOS：系统交通灯在透明标题栏窗口失焦时根本不绘制，改为界面自绘窗口按钮，
+	// 这里把原生按钮藏起来，避免聚焦时两套并存。
+	hideNativeWindowButtons()
+	// Dock 图标跟随窗口开合：应用隐藏（收进托盘）时不占 Dock，窗口打开时回到 Dock。
+	installDockObserver()
 	go a.core.RunQuotaAutoRefresh(ctx)
 	go a.core.RunDailyCheckins(ctx)
 	a.ctxMu.Lock()
@@ -39,6 +44,8 @@ func (a *App) shutdown(ctx context.Context) {
 	windowVisible.mu.Lock()
 	windowVisible.ok = false
 	windowVisible.mu.Unlock()
+	// 退出前拦下后台目录回写，避免进程收尾时还在改配置文件。
+	a.core.StopBackgroundWrites()
 	_ = a.core.StopGateway()
 	if a.tray != nil {
 		a.tray.shutdown()
@@ -55,8 +62,24 @@ func (a *App) ApplyHarness(id, exportPath, configPath string) (desktopapp.Harnes
 	return a.core.ApplyHarness(id, exportPath, configPath)
 }
 
+// ExportFileContent 读出导出文件在磁盘上的真实内容。
+func (a *App) ExportFileContent(id string) (desktopapp.HarnessExportFileView, error) {
+	return a.core.ExportFileContent(id)
+}
+
+// PreviewHarness 预览这次导出/应用会写哪些文件、改动在哪。只算不写。
+// 算的是和应用完全同一份逻辑，所以预览到的就是会写下的。
+func (a *App) PreviewHarness(id, exportPath, configPath string) (desktopapp.HarnessPreview, error) {
+	return a.core.PreviewHarness(id, exportPath, configPath)
+}
+
 func (a *App) RestoreHarnessBackup(id, backupID string) (desktopapp.HarnessExportResult, error) {
 	return a.core.RestoreHarnessBackup(id, backupID)
+}
+
+// VerifyHarness 用真实客户端（Codex CLI）校验已应用的导出文件。
+func (a *App) VerifyHarness(id string) (desktopapp.HarnessVerifyResult, error) {
+	return a.core.VerifyHarness(id)
 }
 
 func (a *App) SetListen(addr string) error { return a.core.SetListen(addr) }
@@ -151,6 +174,11 @@ func (a *App) RefreshProviderQuota(name string) (desktopapp.QuotaView, error) {
 	return a.core.RefreshProviderQuota(name)
 }
 
+// SetModelContextWindow 设置某个模型导出时使用的上下文大小（0=恢复模型自身上限）。
+func (a *App) SetModelContextWindow(publicID string, value int) error {
+	return a.core.SetModelContextWindow(publicID, value)
+}
+
 func (a *App) SetHarnessAutoSync(id string, enabled bool) error {
 	return a.core.SetHarnessAutoSync(id, enabled)
 }
@@ -159,10 +187,42 @@ func (a *App) SetAllHarnessAutoSync(enabled bool) error {
 	return a.core.SetAllHarnessAutoSync(enabled)
 }
 
+// SetHarnessTargets 保存某个 harness 勾选了哪些导出目标（DSH：各 profile 的补丁文件）。
+func (a *App) SetHarnessTargets(id string, targets []string) error {
+	return a.core.SetHarnessTargets(id, targets)
+}
+
 func (a *App) AddBuiltinProvider(name string) error {
 	return a.core.AddBuiltinProvider(name)
 }
 
 func (a *App) CopyText(s string) error {
 	return runtime.ClipboardSetText(a.runtimeContext(), s)
+}
+
+// ToggleWindowZoom 切换窗口缩放：双击标题栏或点击缩放按钮时调用。
+// macOS 下 Wails 的 ToggleMaximise 即系统的 zoom 动作，与双击原生标题栏、绿灯按钮同语义。
+func (a *App) ToggleWindowZoom() error {
+	ctx := a.runtimeContext()
+	if ctx == nil {
+		return errors.New("桌面运行时未就绪")
+	}
+	runtime.WindowToggleMaximise(ctx)
+	return nil
+}
+
+// MinimiseWindow 最小化窗口。
+func (a *App) MinimiseWindow() error {
+	ctx := a.runtimeContext()
+	if ctx == nil {
+		return errors.New("桌面运行时未就绪")
+	}
+	runtime.WindowMinimise(ctx)
+	return nil
+}
+
+// HideWindowToTray 关闭按钮：隐藏窗口并收进托盘，网关继续在后台运行。
+func (a *App) HideWindowToTray() error {
+	hideWindowToTray(a.runtimeContext())
+	return nil
 }

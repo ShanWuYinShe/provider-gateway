@@ -4,15 +4,17 @@ import {desktopapp} from '../models';
 
 export function AddBuiltinProvider(arg1:string):Promise<void>;
 
-export function ApplyHarness(arg1:string,arg2:string,arg3:string):Promise<desktopapp.HarnessExportResult>;
-
 export function AddCustomEndpoint(arg1:string,arg2:desktopapp.CustomEndpointInput):Promise<void>;
+
+export function ApplyHarness(arg1:string,arg2:string,arg3:string):Promise<desktopapp.HarnessExportResult>;
 
 export function CheckCredential(arg1:string):Promise<string>;
 
 export function CopyText(arg1:string):Promise<void>;
 
 export function DeleteCustomEndpoint(arg1:string):Promise<void>;
+
+export function ExportFileContent(arg1:string):Promise<desktopapp.HarnessExportFileView>;
 
 export function ExportHarness(arg1:string,arg2:string):Promise<desktopapp.HarnessExportResult>;
 
@@ -22,7 +24,13 @@ export function GetProviderAPIKey(arg1:string):Promise<string>;
 
 export function GetState():Promise<desktopapp.State>;
 
+export function HideWindowToTray():Promise<void>;
+
 export function IsRunning():Promise<boolean>;
+
+export function MinimiseWindow():Promise<void>;
+
+export function PreviewHarness(arg1:string,arg2:string,arg3:string):Promise<desktopapp.HarnessPreview>;
 
 export function RefreshCatalog(arg1:string):Promise<number>;
 
@@ -44,7 +52,11 @@ export function SetGatewayAPIKey(arg1:string):Promise<void>;
 
 export function SetHarnessAutoSync(arg1:string,arg2:boolean):Promise<void>;
 
+export function SetHarnessTargets(arg1:string,arg2:Array<string>):Promise<void>;
+
 export function SetListen(arg1:string):Promise<void>;
+
+export function SetModelContextWindow(arg1:string,arg2:number):Promise<void>;
 
 export function SetModelDisplayName(arg1:string,arg2:string):Promise<void>;
 
@@ -62,4 +74,8 @@ export function StartGateway():Promise<void>;
 
 export function StopGateway():Promise<void>;
 
+export function ToggleWindowZoom():Promise<void>;
+
 export function UpdateCustomEndpoint(arg1:string,arg2:desktopapp.CustomEndpointInput):Promise<void>;
+
+export function VerifyHarness(arg1:string):Promise<desktopapp.HarnessVerifyResult>;

@@ -44,16 +44,34 @@ export function fmtBytes(n) {
   if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
   return n + ' B';
 }
+// quotaDate 解析额度里的重置时间：支持 ISO 字符串与 epoch 时间戳。
+// 厂商接口常给毫秒时间戳（如智谱 nextResetTime），new Date('1790550000000') 会得到 Invalid Date，
+// 所以纯数字串要按位数区分秒 / 毫秒再转成 Date。
+function quotaDate(value) {
+  if (value == null) return null;
+  const s = String(value).trim();
+  if (!s) return null;
+  if (/^-?\d+$/.test(s)) {
+    const digits = s.replace('-', '').length;
+    if (digits <= 4) return null;
+    const n = Number(s);
+    const ms = digits === 10 ? n * 1000 : n;
+    const d = new Date(ms);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? null : d;
+}
 export function fmtQuotaTime(s) {
   if (!s) return '尚未刷新';
-  const d = new Date(s);
-  if (isNaN(d.getTime())) return s;
+  const d = quotaDate(s);
+  if (!d) return String(s);
   return d.toLocaleTimeString();
 }
 export function fmtQuotaReset(s) {
   if (!s) return '';
-  const d = new Date(s);
-  if (isNaN(d.getTime())) return s;
+  const d = quotaDate(s);
+  if (!d) return String(s);
   const now = new Date();
   const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
   if (d.toDateString() === now.toDateString()) return '今天 ' + hm;

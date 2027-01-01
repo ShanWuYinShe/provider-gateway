@@ -86,7 +86,7 @@
 </script>
 
 <section class="monitor-view" aria-labelledby="monitorViewTitle">
-  <PageHeader id="monitorViewTitle" title="调用监控" subtitle="当前进程内的请求统计、Token 用量与缓存命中率（重启应用后清空）">
+  <PageHeader id="monitorViewTitle" title="调用监控" subtitle="本次运行的请求统计、Token 用量与缓存命中率（重启应用后清空）">
     <span class="meta-inline"><span class="mini-dot is-on"></span>每 4 秒自动刷新</span>
   </PageHeader>
 
@@ -116,7 +116,7 @@
   <section class="card monitor-section" aria-labelledby="providerMetricsTitle">
     <div class="monitor-section-head">
       <div>
-        <h2 id="providerMetricsTitle">Provider 状态</h2>
+        <h2 id="providerMetricsTitle">渠道状态</h2>
         <p>本次运行期间按渠道累计的请求状态与用量。</p>
       </div>
     </div>
@@ -124,14 +124,14 @@
       <table class="monitor-table monitor-table-providers">
         <thead>
           <tr>
-            <th>Provider</th>
+            <th>渠道</th>
             <th>状态</th>
             <th class="num">请求</th>
             <th class="num">成功率</th>
             <th class="num">耗时</th>
             <th class="num">输入 / 输出</th>
             <th class="num">缓存</th>
-            <th>最近请求</th>
+            <th class="num">最近请求</th>
           </tr>
         </thead>
         <tbody>
@@ -172,7 +172,7 @@
               <th class="num">成功率</th>
               <th class="num">Token</th>
               <th class="num">缓存</th>
-              <th>最近使用</th>
+              <th class="num">最近使用</th>
             </tr>
           </thead>
           <tbody>

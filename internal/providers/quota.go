@@ -302,17 +302,40 @@ func quotaNum(v float64) string {
 	return strconv.FormatFloat(v, 'f', -1, 64)
 }
 
-// queryCustomQuota GET 用户配置的 quotaUrl，并按 quotaFormat 归一化展示。
-// 未配 quotaFormat 时只给 httpStatus/body/raw，不推断余额数值。
-func (rt *Runtime) queryCustomQuota(ctx context.Context, r QuotaResult) QuotaResult {
-	cfg := rt.currentConfig()
+// quotaAuthStyle 归一化额度查询的鉴权头写法：
+// bearer（默认，Authorization: Bearer <key>）、raw（Authorization: <key>）、auto（bearer 失败再试 raw）。
+func quotaAuthStyle(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "raw":
+		return "raw"
+	case "auto":
+		return "auto"
+	default:
+		return "bearer"
+	}
+}
+
+// quotaAuthStyles 返回实际要尝试的鉴权写法顺序。
+func quotaAuthStyles(style string) []string {
+	if style == "auto" {
+		return []string{"bearer", "raw"}
+	}
+	return []string{style}
+}
+
+// quotaRequest 发起一次额度查询请求；style 决定 Authorization 头的写法。
+func (rt *Runtime) quotaRequest(ctx context.Context, cfg config.ProviderConfig, style string) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSpace(cfg.QuotaURL), nil)
 	if err != nil {
-		return quotaFailed(r, fmt.Errorf("build quota request: %w", err))
+		return 0, nil, fmt.Errorf("build quota request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
 	if key := rt.APIKeyValue(); key != "" {
-		req.Header.Set("Authorization", "Bearer "+key)
+		if style == "raw" {
+			req.Header.Set("Authorization", key)
+		} else {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
 		for _, f := range customProtocolFormats(cfg.Protocols) {
 			if f == registry.FormatAnthropic {
 				req.Header.Set("x-api-key", key)
@@ -323,17 +346,107 @@ func (rt *Runtime) queryCustomQuota(ctx context.Context, r QuotaResult) QuotaRes
 	}
 	resp, err := upstream.Client.Do(req)
 	if err != nil {
-		return quotaFailed(r, fmt.Errorf("quota request: %w", err))
+		return 0, nil, fmt.Errorf("quota request: %w", err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return quotaFailed(r, fmt.Errorf("read quota response: %w", err))
+		return resp.StatusCode, nil, fmt.Errorf("read quota response: %w", err)
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return quotaFailed(r, fmt.Errorf("quota HTTP %d: %s", resp.StatusCode, quotaBodyMessage(raw)))
+	return resp.StatusCode, raw, nil
+}
+
+// quotaAttemptFailed 判断这次请求是不是真的失败了：
+// 非 2xx，或响应体带 success:false 的业务错误。auto 模式只有在这里成立时才换写法重试，
+// 否则一次正常的 2xx 响应（正文里偶然出现 token 等字样）会被误判成失败并丢掉结果。
+func quotaAttemptFailed(status int, raw []byte) bool {
+	if status < 200 || status >= 300 {
+		return true
 	}
-	details := &CustomQuotaDetails{HTTPStatus: resp.StatusCode}
+	var body any
+	if json.Unmarshal(raw, &body) != nil {
+		return false
+	}
+	return quotaBusinessError(body) != ""
+}
+
+// quotaLooksLikeAuthFailure 判断这次失败是不是鉴权问题（auto 模式据此换一种写法重试）。
+func quotaLooksLikeAuthFailure(status int, raw []byte) bool {
+	if status == 401 || status == 403 {
+		return true
+	}
+	var body map[string]any
+	if json.Unmarshal(raw, &body) != nil {
+		return false
+	}
+	switch fmt.Sprint(body["code"]) {
+	case "1000", "1001", "1002", "401", "403", "40101":
+		return true
+	}
+	msg := strings.ToLower(fmt.Sprint(body["msg"]) + " " + fmt.Sprint(body["message"]) + " " + fmt.Sprint(body["error"]))
+	for _, k := range []string{"身份验证", "鉴权", "认证", "未授权", "api key", "apikey", "token", "unauthorized"} {
+		if strings.Contains(msg, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// quotaBusinessError 识别 HTTP 200 里的业务错误标记：
+// 有些厂商（如智谱开放平台监控接口）鉴权失败也返回 200 + {"code":1000,"success":false}。
+func quotaBusinessError(body any) string {
+	m, ok := body.(map[string]any)
+	if !ok {
+		return ""
+	}
+	success, ok := m["success"].(bool)
+	if !ok || success {
+		return ""
+	}
+	msg := ""
+	if v, ok := m["msg"].(string); ok && strings.TrimSpace(v) != "" {
+		msg = strings.TrimSpace(v)
+	} else if v, ok := m["message"].(string); ok && strings.TrimSpace(v) != "" {
+		msg = strings.TrimSpace(v)
+	}
+	code := ""
+	if v, ok := m["code"]; ok {
+		code = strings.TrimSpace(fmt.Sprint(v))
+	}
+	switch {
+	case msg != "" && code != "":
+		return msg + " (code " + code + ")"
+	case msg != "":
+		return msg
+	case code != "":
+		return "code " + code
+	}
+	return "success=false"
+}
+
+// queryCustomQuota GET 用户配置的 quotaUrl，并按 quotaFormat 归一化展示。
+// 未配 quotaFormat 时只给 httpStatus/body/raw，不推断余额数值。
+func (rt *Runtime) queryCustomQuota(ctx context.Context, r QuotaResult) QuotaResult {
+	cfg := rt.currentConfig()
+	styles := quotaAuthStyles(quotaAuthStyle(cfg.QuotaAuth))
+	status := 0
+	var raw []byte
+	for i, style := range styles {
+		st, body, err := rt.quotaRequest(ctx, cfg, style)
+		if err != nil {
+			return quotaFailed(r, err)
+		}
+		status, raw = st, body
+		// auto 模式：这次真的失败、且像是鉴权问题，才换一种写法再试一次。
+		if i < len(styles)-1 && quotaAttemptFailed(status, raw) && quotaLooksLikeAuthFailure(status, raw) {
+			continue
+		}
+		break
+	}
+	if status < 200 || status >= 300 {
+		return quotaFailed(r, fmt.Errorf("quota HTTP %d: %s", status, quotaBodyMessage(raw)))
+	}
+	details := &CustomQuotaDetails{HTTPStatus: status}
 	text := strings.TrimSpace(string(raw))
 	if text != "" {
 		var body any
@@ -342,6 +455,13 @@ func (rt *Runtime) queryCustomQuota(ctx context.Context, r QuotaResult) QuotaRes
 		} else {
 			details.Raw = truncateStr(text, 4000)
 		}
+	}
+	// 业务错误：HTTP 200 但响应体带失败标记（如智谱 {"code":1000,"success":false}）。
+	if msg := quotaBusinessError(details.Body); msg != "" {
+		r.Status = QuotaStatusError
+		r.Error = "quota endpoint error: " + msg
+		r.Details = details
+		return r
 	}
 	r.Status = QuotaStatusOK
 	r.Kind = "custom"
@@ -376,13 +496,13 @@ func (rt *Runtime) queryCustomQuota(ctx context.Context, r QuotaResult) QuotaRes
 			r.Summary = "剩余额度未设置"
 		}
 		if r.Summary == "" {
-			r.Summary = fmt.Sprintf("额度端点返回 HTTP %d（已按 quotaFormat 解析）", resp.StatusCode)
+			r.Summary = fmt.Sprintf("额度端点返回 HTTP %d（已按 quotaFormat 解析）", status)
 		}
 		return r
 	}
-	r.Summary = fmt.Sprintf("额度端点返回 HTTP %d（详见 details.body）", resp.StatusCode)
+	r.Summary = fmt.Sprintf("额度端点返回 HTTP %d（详见 details.body）", status)
 	if details.Body == nil && details.Raw == "" {
-		r.Summary = fmt.Sprintf("额度端点返回 HTTP %d（空响应）", resp.StatusCode)
+		r.Summary = fmt.Sprintf("额度端点返回 HTTP %d（空响应）", status)
 	}
 	r.Metrics = quotaMetrics(r)
 	return r

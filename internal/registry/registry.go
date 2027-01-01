@@ -26,12 +26,19 @@ type Model struct {
 	BaseURL       string            // Format 对应的上游 base（已含版本段，如 .../openai/v1 或 https://api.deepseek.com）
 	AltBase       map[Format]string // 额外被真实上游支持的格式 -> 该格式的 base（不含路径后缀）；支持则同协议直转
 	ContextWindow int
-	MaxTokens     int
-	Input         []string // text / image
-	Reasoning     bool
+	// ContextWindows 是该模型支持的上下文大小列表（升序、去重）。
+	// 渠道只声明单一上限时长度为 1；为空表示渠道没有声明额外档位。
+	ContextWindows []int
+	MaxTokens      int
+	Input          []string // text / image
+	Reasoning      bool
 	// ReasoningLevels 是模型支持的思考等级（low/medium/high/xhigh/max/minimal 等），
 	// 按上游目录声明顺序输出；Reasoning 为 false 时为空。
 	ReasoningLevels []string
+	// NonReasoning 表示渠道明确声明该模型不做推理。
+	// 只有上游给出结论时才为 true；「上游没报推理档位」不等于非推理模型，
+	// 导出时必须省略声明而不是写死非推理。
+	NonReasoning bool
 	// Price 是可选的按量计费倍率标签（WorkBuddy 等按模型不同费率的渠道提供）。
 	// 仅作展示：上游请求仍使用原始 ID，配置中的激活列表也按原始 ID 匹配。
 	Price PriceTag
@@ -41,6 +48,26 @@ type Model struct {
 }
 
 func (m *Model) PublicID() string { return m.Provider + "/" + m.ID }
+
+// SupportedContextWindows 返回该模型支持的上下文大小列表（升序、去重）。
+// 渠道没有声明额外档位时退化为模型自身的上限。
+func (m *Model) SupportedContextWindows() []int {
+	out := make([]int, 0, len(m.ContextWindows)+1)
+	seen := make(map[int]bool, len(m.ContextWindows)+1)
+	for _, v := range m.ContextWindows {
+		if v <= 0 || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	if m.ContextWindow > 0 && !seen[m.ContextWindow] {
+		seen[m.ContextWindow] = true
+		out = append(out, m.ContextWindow)
+	}
+	sort.Ints(out)
+	return out
+}
 
 // Supports 判断真实上游是否支持以该格式直接接入。
 func (m *Model) Supports(f Format) bool {
@@ -183,9 +210,11 @@ func (r *Registry) ReplaceProvider(provider string, models []Model) bool {
 func modelEqual(a, b Model) bool {
 	return a.Provider == b.Provider && a.ID == b.ID && a.Format == b.Format &&
 		a.BaseURL == b.BaseURL && maps.Equal(a.AltBase, b.AltBase) &&
-		a.ContextWindow == b.ContextWindow && a.MaxTokens == b.MaxTokens &&
+		a.ContextWindow == b.ContextWindow && slices.Equal(a.ContextWindows, b.ContextWindows) &&
+		a.MaxTokens == b.MaxTokens &&
 		slices.Equal(a.Input, b.Input) && a.Reasoning == b.Reasoning &&
-		slices.Equal(a.ReasoningLevels, b.ReasoningLevels) && a.Price == b.Price &&
+		slices.Equal(a.ReasoningLevels, b.ReasoningLevels) && a.NonReasoning == b.NonReasoning &&
+		a.Price == b.Price &&
 		a.DisplayAlias == b.DisplayAlias
 }
 

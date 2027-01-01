@@ -105,9 +105,8 @@ curl -H 'Authorization: Bearer <网关key>' 'http://127.0.0.1:11435/v1/quota?pro
 | `openrouter`（`openai-compatible`，名字为 `openrouter` 或 baseUrl 为 openrouter.ai） | `credits` | `isFreeTier`、`limit`、`limitRemaining`、`limitReset`、`usage`、`usageDaily`、`usageWeekly`、`usageMonthly`、`expiresAt`、`freeModelDailyRequests`、`credits{totalCredits,totalUsage,remaining}`；`/key` 成功而 `/credits` 失败时仍 `ok` 并带 `creditsError` |
 | `workbuddy` / `workbuddy-ai` | `credits` | `total`、`accounts[{packageName,remain,size}]`（按当前登录态聚合积分包）；来自 billing `get-user-resource` |
 | 其它 `openai-compatible` | — | `status: unsupported`，不伪造数据 |
-| 内置预设 `openai` | `balance` | `details.quota.total` 来自 `https://api.openai.com/v1/dashboard/billing/subscription` 的 `hard_limit_usd`，`resetsAt` 来自 `access_until`（内置 `quotaFormat`，无需配置） |
-| 内置预设 `anthropic` | `usage` | `https://api.anthropic.com/v1/usage` 的 `data.limit` / `data.usage` / `data.unlimited` / `data.reset_at`（内置 `quotaFormat`） |
-| 内置预设 `gemini` | `custom` | `https://generativelanguage.googleapis.com/v1beta/models` 的模型清单原样放 `details.body` |
+| 内置预设 `openai` | — | 现行 OpenAPI 规范里已没有任何计费 / 余额查询端点（旧 `dashboard/billing` 路由仍在但不在文档里，社区实测普通 `sk-` key 会 403/404）；现行查询走 Admin API（`/v1/organization/costs`、`/v1/organization/usage/*`）并需要独立的 Admin API key，故不内置 |
+| 内置预设 `anthropic` | — | 现行用量 / 限流查询在 Admin API 与 Analytics API 上（`/v1/organizations/usage_report/*`、`/v1/organizations/analytics/*`、rate limits），需要 Admin / Analytics API key，故不内置 |
 | `custom` 配了 `quotaUrl` | `custom` | `details: {httpStatus, body}`（2xx JSON 原文）或 `{httpStatus, raw}`（非 JSON 原文，截断到 4KB）。配了 `quotaFormat` 且解析成功时额外有 `quota`（见「自定义额度 JSON 解析」）并填 `summary`；未配 `quotaUrl` 为 `unsupported`；未配 `quotaFormat` 时不猜字段 |
 
 `workbuddy` 的积分计算沿用 WorkBuddy 额度包规则：可用量 = 当前周期剩余 + 未开始周期整包；`size` 包含未开始的周期。额度查询只读，不消耗推理额度。
@@ -156,16 +155,21 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 | 名称 | 类型 | Base URL | 用途 | 内置额度能力 |
 | --- | --- | --- | --- | --- |
 | `deepseek` | `custom` | `https://api.deepseek.com` | 官方三协议直转 | `GET /user/balance` 余额 |
-| `opencode-go` | `custom` | `https://opencode.ai/inference/go` | 三协议网关静态模型目录 | `GET /v1/usage` 5 小时/周/月用量窗口 |
+| `opencode-go` | `custom` | `https://opencode.ai/inference/go` | 三协议网关静态模型目录 | `GET https://opencode.ai/inference/go/v1/usage` 5 小时/周/月用量窗口 |
 | `workbuddy` / `workbuddy-ai` | `workbuddy` | — | 桌面登录态 | billing 积分包 |
-| `openai` | `custom` | `https://api.openai.com/v1` | Responses 协议，`gpt-6.3-astra` 含 `persistent` 思考等级 | `GET /v1/dashboard/billing/subscription` 订阅额度 |
+| `minimax` | `custom` | `https://api.minimax.cn/v1` | MiniMax 海螺（OpenAI / Responses / Anthropic 三协议） | — |
+| `ark` | `custom` | `https://ark.cn-beijing.volces.com/api/v3` | 火山方舟豆包（OpenAI / Anthropic 兼容） | — |
+| `hunyuan` | `custom` | `https://api.hunyuan.cloud.tencent.com/v1` | 腾讯混元（OpenAI / Anthropic 兼容） | — |
+| `baichuan` | `custom` | `https://api.baichuan-ai.com/v1` | 百川智能（OpenAI 兼容） | — |
+| `stepfun` | `custom` | `https://api.stepfun.com/v1` | 阶跃星辰（OpenAI / Anthropic 兼容） | `GET /step_plan/v1/usage` 套餐额度（`quotaFormat`） |
+| `spark` | `custom` | `https://spark-api-open.xf-yun.com/v1` | 讯飞星火（OpenAI 兼容） | — |
+| `openai` | `custom` | `https://api.openai.com/v1` | Responses 协议，`gpt-6.3-astra` 含 `persistent` 思考等级 | — |
 | `openrouter` | `custom` | `https://openrouter.ai/api/v1` | OpenRouter 模型与免费层 | `GET /key` 额度（`quotaFormat`） |
-| `anthropic` | `custom` | `https://api.anthropic.com` | Anthropic Messages | `GET /v1/usage` 用量（内置 `quotaFormat`） |
-| `gemini` | `custom` | `https://generativelanguage.googleapis.com/v1beta/openai` | Gemini OpenAI 兼容端点 | `GET /v1beta/models` 模型清单 |
-| `moonshot` | `custom` | `https://api.moonshot.cn/v1` | 月之暗面 Kimi | — |
-| `zhipu` | `custom` | `https://open.bigmodel.cn/api/paas/v4` | 智谱 GLM | — |
-| `dashscope` | `custom` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 阿里云百炼 / 通义千问 | — |
-| `siliconflow` | `custom` | `https://api.siliconflow.cn/v1` | 硅基流动 | — |
+| `anthropic` | `custom` | `https://api.anthropic.com` | Anthropic Messages | — |
+| `gemini` | `custom` | `https://generativelanguage.googleapis.com/v1beta/openai` | Gemini OpenAI 兼容端点 | — |
+| `moonshot` | `custom` | `https://api.moonshot.cn/v1` | 月之暗面 Kimi（另含 Anthropic 兼容入口） | `GET /v1/users/me/balance` 余额（`quotaFormat`） |
+| `zhipu` | `custom` | `https://open.bigmodel.cn/api/paas/v4` | 智谱 GLM（另含 Anthropic 兼容入口） | `GET /api/monitor/usage/quota/limit` 用量窗口（`quotaFormat`，裸 key 鉴权） |
+| `siliconflow` | `custom` | `https://api.siliconflow.cn/v1` | 硅基流动 | `GET /v1/user/info` 余额（`quotaFormat`） |
 | `xai` | `custom` | `https://api.x.ai/v1` | xAI Grok | — |
 | `groq` | `custom` | `https://api.groq.com/openai/v1` | Groq 低延迟推理 | — |
 | `mistral` | `custom` | `https://api.mistral.ai/v1` | Mistral AI | — |
@@ -176,6 +180,16 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 | `lmstudio` | `custom` | `http://localhost:1234/v1` | 本机 LM Studio，无需 API Key | — |
 
 新增预设都同时内置了对应的 `/models` 地址；保存 API Key（本机 Ollama / LM Studio 除外）并启用渠道后即可刷新模型目录。未内置额度接口的服务商不会伪造额度数据，仍可通过自定义额度 URL 与 `quotaFormat` 补充。
+
+内置额度地址只覆盖「拿普通推理 API Key 就能查」的服务商：Kimi、智谱、阶跃、DeepSeek、OpenRouter、SiliconFlow、OpenCode Go。混元 / 讯飞 / 百川只有控制台余额或需要 AK/SK、HMAC 签名，Mistral / xAI 的用量接口需要管理密钥，Gemini 的模型清单也不是额度接口——这些渠道不内置额度地址，查询时明确返回「该渠道未配置额度查询接口」，不会拿模型列表冒充余额。
+
+阿里云百炼与百度千帆已从内置预设里下线：不再出现在「添加渠道」，也不能一键新建渠道。已有配置里的同名渠道不受影响，仍按原地址与协议正常工作；确实要用的话，仍可手动添加自定义端点。
+
+OpenAI 与 Anthropic 也不内置：OpenAI 现行 OpenAPI 规范里已没有计费 / 余额查询端点（旧 `dashboard/billing` 路由仍在但不在文档里，社区实测普通 `sk-` key 会 403/404），Anthropic 的用量 / 限流查询都在 Admin API、Analytics API 上。两者现行端点都需要另一类密钥（OpenAI Admin API key、Anthropic Admin / Analytics API key），拿到这类密钥后可以在「编辑端点」里手填额度 URL 与 `quotaFormat` 补上。
+
+智谱的额度按 `data.limits[]` 的固定下标取「5 小时」「每周」两个窗口（服务端当前按该顺序返回）；如果厂商调整顺序，对应窗口会显示为未提供，其余字段不受影响。
+
+桌面版「添加渠道」把内置预设按 **国内厂商 / 海外厂商 / 本机服务** 分组展示，国内厂商排在最前；搜索框可跨分组按名称、说明或地址过滤。标注了 Anthropic 兼容入口的预设额外提供 `protocolUrls.anthropic`，Anthropic 协议的客户端（如 Claude Code）可以直接调用对应厂商的模型。
 
 桌面版中所有渠道都可删除：渠道是否存在只看配置文件中是否声明，出厂自带渠道、内置预设与手动添加的渠道没有区别；内置预设只是添加时自动填好协议、目录与额度配置的模板。删除会直接从配置中移除该渠道，并同步移除模型路由与相关运行态，但保留 `aliases` 与 `modelDisplayNames` 映射；内置预设删除后可在「添加渠道」重新添加，自定义端点可再次手动填写，WorkBuddy 渠道的每日签到状态也会一并清除。配置中的 `{"enabled": false}` 表示渠道存在但停用，不等于删除。
 
@@ -201,6 +215,7 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 | `providers.<name>.modelsUrl` | 仅 `custom`：模型列表 GET URL；缺省 `{baseUrl}/models`。响应解析 `{data:[{id,...}]}`（OpenAI / Anthropic 模型列表同形） |
 | `providers.<name>.quotaUrl` | 仅 `custom`：额度查询 GET URL；空 = `/v1/quota` 返回 `unsupported`。2xx JSON 原文放 `details.body`，非 JSON 原文放 `details.raw` |
 | `providers.<name>.quotaFormat` | 仅 `custom` 且需 `quotaUrl`：额度响应解析格式（JSON 对象，路径映射见「自定义额度 JSON 解析」）。`total` / `used` / `remaining` / `unlimited` / `windows` / `values` 至少配一项；配了才生成 `details.quota` 与 `summary` |
+| `providers.<name>.quotaAuth` | 仅 `custom` 且需 `quotaUrl`：额度查询的鉴权头写法。`bearer`（默认，`Authorization: Bearer <key>`）、`raw`（`Authorization: <key>`，智谱开放平台监控接口这种写法）、`auto`（先 Bearer，鉴权失败再试裸 key）；留空 = 跟随内置预设。桌面端在「编辑端点」的「额度接口鉴权」里选 |
 | `providers.workbuddy*.authFile` | 显式指定 WorkBuddy 桌面凭据文件。默认优先探测 WorkBuddy 5.13.1+ 的新数据目录 `~/.workbuddy/auth/`（国际版 `~/.workbuddy-ai/auth/`）下的对应文件，未找到时回退旧路径（macOS `~/Library/Application Support/CodeBuddyExtension/Data/Public/auth/`，Windows `%LOCALAPPDATA%\\CodeBuddyExtension\\Data\\Public\\auth\\`，Linux `~/.config/CodeBuddyExtension/Data/Public/auth/`）；环境变量 `WORKBUDDY_AUTH_FILE` / `WORKBUDDY_AI_AUTH_FILE` 亦可 |
 | `providers.workbuddy*.electronBin` | Electron 解密助手路径。默认自动定位桌面 App：macOS 为 App 包内 `Contents/MacOS/Electron`；Windows 会跳过根目录启动器 `WorkBuddy.exe`，在 `versions\\<version>\\` 下寻找带 `version` 与 `resources\\app.asar` 的 `WorkBuddy-app.exe`（取最高版本）并兼容旧版根目录布局；环境变量 `WORKBUDDY_ELECTRON_BIN` / `WORKBUDDY_AI_ELECTRON_BIN` 亦可显式指定 |
 | `aliases` | 请求路由别名映射（指向 `provider/model` 或裸 id）。删除渠道时保留；成功刷新该渠道目录后，指向该渠道且目标模型已不存在的完整 `provider/model` 映射会被删除 |
@@ -263,6 +278,7 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 }
 ```
 
+- **渠道名**：大小写字母、数字、点、下划线与连字符，首字符为字母或数字，最长 64 个字符（`MiniMax`、`minimax` 都可以）。名称同时是模型 ID 的前缀（`名称/模型`），因此不允许空格与 `/`；名称区分大小写。
 - **协议**：只支持 `openai`（`POST {base}/chat/completions`）、`anthropic`（`POST {base}/v1/messages`）、`responses`（`POST {base}/responses`）三种上游格式。选择多个时每个模型都直通这些格式；客户端用未声明协议时，网关翻译到主协议（固定优先顺序 OpenAI → Anthropic → Responses 中第一个已选协议）。
 - **URL**：`baseUrl` 是统一 base（必填），`protocolUrls.<协议>` 可选按协议覆盖 base；网关在 base 后拼上面列出的协议路径，别填完整端点。模型列表默认 `{baseUrl}/models`，只有 `modelsUrl` 可换完整 GET URL（如不同路径/主机）；单次请求超时 30s，之后每 30 分钟刷新。
 - **模型发现**：`modelsUrl` 按 OpenAI / Anthropic 的同形 JSON `{data:[{id,...}]}` 解析，尊重 `context_length`/`context_window`/`max_tokens`/`supported_parameters` 等常见字段；也可在 `catalog` 里放静态条目兜底。
@@ -282,8 +298,9 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 | `windows` | 多周期限额窗口（5 小时/周/月等） | 与金额四选一 | `[{"label":"5 小时","percent":"路径","status":"路径","resetsAt":"路径"}]`；`label` 与 `percent` 必填，`percent` 为**已用**百分比 0–100，`status` / `resetsAt` 可选且缺失路径不报错 | 不显示多窗口进度条 |
 | `values` | 额外字段 | 可选 | `{显示名: 路径}`，最多 32 个，原样提取到 `details.quota.values` | 不提取额外字段 |
 | `compact` | 只显示剩余额度或窗口列表 | 可选 | 直接写 `true` / `false` | 默认逐项显示金额明细 |
+| `optional` | 缺字段时按「未提供」跳过 | 可选 | 直接写 `true` / `false` | 默认严格：路径不存在直接报错 |
 
-`quotaFormat` 就是「统一字段 → Provider 响应路径」的映射：从响应的整个 JSON 根开始，用 `.` 逐层往下，数组用 `[0]`，也支持 `data["a.b"]`、`$.data.balance`。例如 Provider 返回 `{"data":{"balance":{"remaining":12.5}}}`，填 `{"unit":"USD","remaining":"data.balance.remaining"}` 即可让网关输出 `details.quota.remaining = 12.5` 并显示在额度总览。路径不存在、值类型不对或响应不是 JSON 会报错；路径值为 `null` 视为未设；留空则不映射，只展示原始响应。
+`quotaFormat` 就是「统一字段 → Provider 响应路径」的映射：从响应的整个 JSON 根开始，用 `.` 逐层往下，数组用 `[0]`，也支持 `data["a.b"]`、`$.data.balance`。例如 Provider 返回 `{"data":{"balance":{"remaining":12.5}}}`，填 `{"unit":"USD","remaining":"data.balance.remaining"}` 即可让网关输出 `details.quota.remaining = 12.5` 并显示在额度总览。路径不存在、值类型不对或响应不是 JSON 会报错；路径值为 `null` 视为未设；留空则不映射，只展示原始响应。（`optional: true` 时路径不存在按「未提供」跳过，见下。）
 
 添加或编辑端点时，对话框里有同名文本框和 3 组「Provider 响应 → 格式 → 网关输出」对照示例。
 
@@ -306,7 +323,9 @@ curl http://127.0.0.1:11435/v1/chat/completions -H 'Content-Type: application/js
 - 路径支持 `data.balance`、`data.balance_infos[0].total_balance`、`data["a.b"]`，可带 `$` 前缀（`$.data...`），数组也可写 `.0`；不支持通配/过滤表达式。路径不存在会报错，值为 `null` 视为未设；金额接受 JSON number 或数字字符串（如 `"12.50"`）。
 - `total` / `used` / `remaining` 缺一个时可由另两个推导（`remaining = total - used`；`total = used + remaining`；`used = total - remaining`）。`unlimited: true` 时 `summary` 为「无限」，不做金额推导。
 - 解析失败（路径不存在、类型不对、响应不是 JSON）→ 该 provider `status: "error"`，`error` 以 `quotaFormat:` 开头并带上字段/路径；`details` 仍保留 `httpStatus` 与 `body`（或 `raw`）方便排查，此时没有 `quota`。
+- 业务错误也算失败：有些厂商鉴权失败仍返回 HTTP 200（如智谱 `{"code":1000,"success":false}`），这类响应会被判为 `status: "error"`，`error` 以 `quota endpoint error:` 开头并带上厂商的原始提示，`details.body` 保留原文。
 - 不配置 `quotaFormat` 时完全保持旧行为：只有 `details.httpStatus` / `body` / `raw`，不猜字段。
+- `optional: true` 时，响应里缺少的字段按「未提供」跳过：金额项置空、`values` 里少一条就不显示、整个限额窗口缺失就不画这条进度条，其余字段照常解析。内置的智谱（`data.limits[]` 按 5 小时 / 每周 / 内置工具 30 天固定顺序返回）与阶跃（无套餐时没有额度包）预设用它做优雅降级；用户自定义规则默认仍是严格模式，路径写错会报错，便于自查。
 
 **示例 1 · 嵌套余额；只写 total + used，自动算 remaining**
 
@@ -437,7 +456,7 @@ Codex 自定义 provider 的模型目录来自 `model_catalog_json` 指向的原
 
 桌面端会在后台每 5 分钟自动刷新一次全部渠道额度（首次启动时立即刷新，「额度总览」页支持手动刷新全部或单个渠道）。「调用监控」页展示当前进程内的 Provider 调用状态：请求数、成功率、平均耗时、输入/输出 Token、缓存命中率和最近请求；客户端使用情况根据 `User-Agent` 归类，也可以通过 `X-Client-Name` 或 `X-Provider-Gateway-Client` 显式指定。为控制内存，最近请求只保留最多 100 条的固定环形缓冲，Provider 累计指标仅按已配置渠道聚合，客户端统计从最近请求窗口实时派生；不保存请求正文或提示词，重启后内存指标清空。
 
-关闭主窗口时应用只隐藏到系统托盘（Windows 通知区域、macOS 菜单栏、Linux StatusNotifierItem / AppIndicator 区域），网关继续在后台运行；左键单击托盘图标显示主窗口，右键打开托盘菜单（「显示主窗口」「启动网关」「停止网关」「退出」），只有「退出」（或系统应用菜单的退出）会真正停止网关并结束进程。macOS 使用 accessory 激活策略，Dock 与 Cmd-Tab 不保留常驻图标；Windows 的可执行文件、任务栏窗口与托盘共用 `desktop/build/windows/icon.ico`，Linux 窗口与托盘共用 `desktop/build/appicon.png`。Linux 托盘通过 D-Bus StatusNotifierItem 实现（`fyne.io/systray`，无需编译期安装 `libayatana-appindicator`），桌面环境需提供 StatusNotifierItem 宿主（KDE Plasma 自带；Ubuntu/GNOME 需启用 AppIndicator 扩展等）。
+关闭主窗口时应用只隐藏到系统托盘（Windows 通知区域、macOS 菜单栏、Linux StatusNotifierItem / AppIndicator 区域），网关继续在后台运行；左键单击托盘图标显示主窗口，右键打开托盘菜单（「显示主窗口」「启动网关」「停止网关」「退出」），只有「退出」（或系统应用菜单的退出）会真正停止网关并结束进程。macOS 应用始终保持 Regular 激活策略：Dock 与 Cmd-Tab 常驻显示图标，关闭窗口只隐藏窗口（网关继续在后台运行），托盘图标或再次启动应用都能唤回主窗口；原生交通灯与透明标题栏融入侧栏，侧栏标题行与主区顶栏空白带都是拖拽区（按下即由系统原生窗口拖拽接管）。Windows 的可执行文件、任务栏窗口与托盘共用 `desktop/build/windows/icon.ico`，Linux 窗口与托盘共用 `desktop/build/appicon.png`。Linux 托盘通过 D-Bus StatusNotifierItem 实现（`fyne.io/systray`，无需编译期安装 `libayatana-appindicator`），桌面环境需提供 StatusNotifierItem 宿主（KDE Plasma 自带；Ubuntu/GNOME 需启用 AppIndicator 扩展等）。
 
 配置保存优先写同目录唯一临时文件后原子替换；若目标 `config.json` 被编辑器以共享写方式占用（Windows 上常见 `Access is denied`）导致替换失败，会回退为保留原文件权限的原地覆盖写入。
 
@@ -471,13 +490,104 @@ python3 scripts/refresh-opencode-go-models.py --source <opencode-go.json 路径>
 go test ./internal/providers/...
 ```
 
-## GitHub Actions：CI 与发布
+## 设计稿与 UI 的对齐流程（Figma → App）
+
+**Figma 是设计稿的上游**：设计的值先在 Figma 上定，改完再同步进代码，App 的 UI 按设计稿渲染。
+
+插件**不会覆盖** Figma 上已有的变量值——那是设计稿的地盘，插件只做两件事：把新令牌补进 Figma、把 Figma 上的当前值导出出来供同步与校验。
+
+### 一次性准备
+
+1. 在 Figma 里新建一个空文件（REST API 不能建文件），把文件 key 填进 `design/figma.json` 的 `fileKey`。
+2. 在 Figma Desktop：Plugins → Development → Import plugin from manifest… → 选 `design/figma-plugin/manifest.json`。
+3. 打开刚才那个文件，Plugins → Development → Provider Gateway 设计系统同步 → Run。
+4. 跑一次 `make figma-sync` 把 Figma 上的值同步进 `style.css`，再跑 `make figma-verify` 确认读回一致。
+
+插件会写入：
+
+| 产物 | 说明 |
+| --- | --- |
+| 变量集合 | 颜色 / 字号 / 间距 / 圆角 / 字体 / 度量，令牌逐项对应，命名 `group/token`（如 `color/brand`、`space/sp-4`） |
+| `Provider Gateway 设计系统` 页 | 令牌总表（色卡 + 原始 CSS 值）；阴影等 Figma 变量装不下的内容只写文字，不建 effect style |
+| `界面` 页 | **App 的真实渲染图**（渠道页 / 额度总览 / 设置，1120×780，由 `make ui-baseline` 产出并内嵌进插件），另附三张结构参考稿 |
+| `Provider Gateway 同步清单` 页 | 一个 `Sync Manifest` 文本节点，记录 Figma 上变量的**真实值**；单独成页，人工标注不会污染它 |
+
+插件只动自己生成的节点（`setPluginData('pg:generated','1')`）：页面里存在人工标注时**跳过该页并在通知里报告，绝不删除**。已有变量的值一律保留，缺的新建。
+
+### 日常流程：先改设计稿，再改 UI
+
+```bash
+# 1. 在 Figma 里改设计稿（改变量值、调整画板）
+# 2. 在 Figma 里跑一次插件（把 Figma 上的新值导出到清单）
+# 3. 把设计稿的值同步进代码
+make figma-sync       # 读 Figma 清单 → 写回 style.css 的 :root 令牌（--dry-run 可先看差异）
+make design-tokens    # 重新解析 → design/tokens.json
+make figma-plugin     # 把新令牌注入插件包 → design/figma-plugin/code.js
+# 4. 确认 App 渲染与设计稿一致
+make ui-check         # 视觉回归：当前渲染 vs 已签收基线
+make figma-verify     # 读回 Figma 清单，与 style.css 逐项比对
+make design-check     # 本地自查；CI 也会跑
+make design-lint      # 令牌覆盖门禁：颜色必须走 :root 令牌
+make contrast-check   # 对比度门禁：WCAG AA
+
+# 设计稿改过之后视觉基线一定会变（那是预期的），重新签收，diff 会进 PR 评审：
+make ui-baseline
+```
+
+`make figma-sync` 会把 Figma 上每个变量的当前值写回 `style.css` 对应的 `:root` 令牌；没有差异时什么都不做，有差异时逐条打印 `旧值 → 新值`。
+
+### 三道门禁各管什么
+
+- **`make design-check`**（进 `make check`，CI 每次 PR 跑）：比 **Figma 上的真实值 ↔ style.css 的值**，记录在 `design/figma-state.json`。不一致直接失败并打印逐项差异——设计师改了设计稿但没同步代码，CI 会红。
+- **`make design-lint`**（进 `make check`）：颜色必须来自 `:root` 令牌，组件里不得写死颜色，不得引用不存在的令牌。
+- **`make contrast-check`**（进 `make check`）：从令牌纯计算 WCAG 对比度，改主题色时不会悄悄破坏可读性。
+- **`make ui-check`**（独立 macOS job）：像素级视觉回归，拦住界面样式的无意改动。
+- `make figma-selftest` 用桩 `figma` API 跑一遍插件逻辑（不需要 Figma 账号），验证"不覆盖已有变量值""清单导出的是真实值""渲染图是图片填充""重跑幂等""人工内容不会被删"。
+
+**边界（说清楚免得误判）**：这条链路同步的是**令牌**（颜色、字号、间距、圆角、字体）。Figma 画板里放的是 App 的真实渲染图（位图），用来对照当前长什么样——**布局结构的改动仍在代码里做**，改完重新 `make ui-baseline` 让设计稿里的图更新。阴影等无法存进 Figma 变量的内容只作文档记录。
+
+### 视觉回归（App ↔ App 基线）
+
+令牌同步管的是"设计变量"，但界面真正的样子由 CSS 规则决定。视觉回归把当前界面渲染成图，和已签收的基线逐像素比对，拦住**无意中**的样式改动。
+
+```bash
+make ui-check        # 比对当前渲染 vs 已签收基线；有差异则打印包围盒并写 diff 图
+make ui-baseline     # 重新签收基线（改动是预期的时候才用）
+```
+
+- 渲染的是**真实组件 + 真实样式**：桌面端 `desktop/frontend/preview/` 用 mock 的 `window.go.main.App` 喂固定数据，配冻结时钟，页面尺寸与真实窗口一致（1120×780）。
+- 基线图在 `design/screenshots/`，签收信息（渲染器版本、视口、令牌哈希）记在同目录的 `baseline.json`。令牌或渲染环境变了会明确提示，不会让你对着一堆神秘像素差异猜。
+- 差异会输出 diff 图到 `.verify/ui-diff/`：**变化处标红、上下文保留**，一眼看出改了什么，而不是只给一个百分比让人 `--accept` 了事。
+- 渲染器用固定版本的 Chrome for Testing（`scripts/lib/chrome-for-testing.mjs`），保证本地与 CI 用同一个渲染器；`CHROME_BIN` 可覆盖。
+- 阈值不是拍脑袋定的：`design/ui-check.json` 记录了实测的噪声底与信号量。实测噪声底为 **0 像素**（渲染完全可复现），而 1px 间距改动、0.5px 字号改动都能检出；单通道差 ≤ 8/255 的纯色偏移按"肉眼不可辨"处理，刻意不报警。
+- 单页变化超过 20% 属于重做级别，`make ui-baseline` 会要求显式 `--force` 确认，避免手滑覆盖基线。
+- CI 里是**独立的 macOS job**（`visual regression (macos)`），失败时上传 diff 图。像素基线与字体渲染强相关，跨平台不可比，所以非 macOS 上明确不跑，而不是让门禁因字体差异变红。
+
+**边界（说清楚免得误判）**：视觉回归比的是 **App ↔ App 基线**，**不是** Figma ↔ App。它保证"代码不会无意间变样"，不保证"设计稿和代码一致"——后者由 `design-check`（令牌读回）负责。两者互补，缺一不可。另外它只覆盖渠道页 / 额度总览 / 设置三个界面，不是全应用截图。
+
+## 界面一致性的四道门禁
+
+想要"后续能有一个稳定一致的 UI"，靠的不是某一次改版，而是这几道互相独立的门禁：
+
+> **注意「令牌同步」这一道目前还没有真正生效**：`design/figma.json` 的 `fileKey` 还是空的、`design/figma-state.json` 还没生成，所以 `make design-check` 当前只打印警告并放行。要让它真正拦住"设计稿改了但代码没跟上"，需要先完成上面「一次性准备」的 4 步（建 Figma 文件 → 填 fileKey → 跑插件 → 跑一次 `make figma-sync` + `make figma-verify`）。另外三道门禁（令牌覆盖、对比度、视觉回归）现在就是生效的。
+
+| 门禁 | 命令 | 拦住什么 | 进 CI |
+| --- | --- | --- | --- |
+| 令牌覆盖 | `make design-lint` | 颜色写死在 `:root` 之外、组件里写死颜色、引用不存在的令牌 | ✅ 每次 PR |
+| 对比度 | `make contrast-check` | 改主题色时文字对比度悄悄跌破 WCAG AA | ✅ 每次 PR |
+| 令牌同步 | `make design-check` | Figma 设计稿改了但代码没跟上 | ⚠️ 每次 PR（**需先配 `fileKey` 并跑过一次 `make figma-verify`**，否则当前只警告不拦截） |
+| 视觉回归 | `make ui-check` | 无意中改动了界面的样子 | ✅ 独立 macOS job |
+
+前两道是纯计算、无需浏览器和 Figma 账号，因此放进 `make check`（CI 的 `core` job 每次 PR 都跑）。视觉回归依赖 Chrome 与前端构建，单独成 job。
+
+其中**令牌覆盖**是最便宜也最关键的一道：`style.css` 里每一处颜色都必须来自 `:root` 令牌。颜色一旦写死，它就不会出现在 Figma 的变量里，两边会悄悄分叉——这正是"设计稿和代码对不上"最常见的成因。门禁会列出具体行号与内容。## GitHub Actions：CI 与发布
 
 ### CI（`.github/workflows/ci.yml`）
 
 - 触发：`push` 到 `main`、`pull_request`、手动 `workflow_dispatch`；也被 Release 通过 `workflow_call` 复用。PR 分支不再额外触发重复的 push run。
-- `core (ubuntu)`：`make check`（gofmt 零输出 + 根模块与 desktop 模块的 vet / test）。
+- `core (ubuntu)`：`make check`（gofmt 零输出 + 根模块与 desktop 模块的 vet / test + 令牌覆盖 / 对比度 / 令牌同步门禁）。
 - `desktop (macos / windows / linux)`：三平台 matrix。`desktop/` 模块的 `go vet ./...` / `go test ./...`，然后通过 `make mac` / `make windows` / `make linux` 验证桌面构建与打包；Linux 先安装 `libgtk-3-dev libwebkit2gtk-4.0-dev build-essential pkg-config`。
+- `visual regression (macos)`：视觉回归（详见上文「视觉回归」）。用固定版本 Chrome for Testing 渲染并与已签收基线比对，失败时上传 diff 图。
 - 同 workflow/ref 的旧 run 会被 `concurrency` 取消；手动重跑可从 Actions 页面或 `gh workflow run CI`。
 
 ### Release（`.github/workflows/release.yml`）

@@ -9,14 +9,15 @@ import (
 	"providergateway/internal/providers"
 )
 
-var customEndpointNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+// 渠道名同时是模型 ID 的前缀（名称/模型），因此禁止空格与斜杠；大小写字母都允许。
+var customEndpointNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 func validateCustomEndpointName(name string) error {
 	if name == "" {
 		return fmt.Errorf("provider name is empty")
 	}
 	if !customEndpointNameRE.MatchString(name) {
-		return fmt.Errorf("invalid provider name %q: use lowercase letters, digits, dot, underscore or hyphen (max 64, start with letter/digit)", name)
+		return fmt.Errorf("invalid provider name %q: use letters (upper or lower case), digits, dot, underscore or hyphen (max 64, start with letter/digit)", name)
 	}
 	return nil
 }
@@ -29,6 +30,10 @@ func customEndpointConfigFromInput(in CustomEndpointInput) config.ProviderConfig
 		ModelsURL:   strings.TrimSpace(in.ModelsURL),
 		QuotaURL:    strings.TrimSpace(in.QuotaURL),
 		QuotaFormat: in.QuotaFormat,
+		QuotaAuth:   strings.TrimSpace(in.QuotaAuth),
+	}
+	if in.APIKey != nil {
+		pc.APIKey = strings.TrimSpace(*in.APIKey)
 	}
 	for _, proto := range pc.Protocols {
 		if raw := strings.TrimSpace(in.ProtocolURLs[proto]); raw != "" {
@@ -64,7 +69,10 @@ func (a *App) AddCustomEndpoint(name string, in CustomEndpointInput) error {
 		return fmt.Errorf("provider %q already exists", name)
 	}
 	pc := customEndpointConfigFromInput(in)
-	pc.APIKey = strings.TrimSpace(in.APIKey)
+	// 额度鉴权留空 = 跟随内置预设，这里立刻补上，免得运行期与磁盘不一致。
+	if pc.QuotaAuth == "" {
+		pc.QuotaAuth = config.PresetQuotaAuth(name, pc)
+	}
 	if err := a.validateCustomEndpointLocked(name, pc); err != nil {
 		return err
 	}
@@ -116,11 +124,17 @@ func (a *App) UpdateCustomEndpoint(name string, in CustomEndpointInput) error {
 		return fmt.Errorf("provider %q is not a custom endpoint", name)
 	}
 	newPC := customEndpointConfigFromInput(in)
-	newPC.APIKey = oldPC.APIKey
+	if in.APIKey == nil {
+		newPC.APIKey = oldPC.APIKey // 表单没带密钥 = 保持原样
+	}
 	newPC.APIKeyEnv = oldPC.APIKeyEnv
 	newPC.Enabled = oldPC.Enabled
 	newPC.Models = oldPC.Models
 	newPC.Catalog = oldPC.Catalog
+	// 额度鉴权留空 = 跟随内置预设，这里立刻补上，免得运行期与磁盘不一致。
+	if newPC.QuotaAuth == "" {
+		newPC.QuotaAuth = config.PresetQuotaAuth(name, newPC)
+	}
 	if err := a.validateCustomEndpointLocked(name, newPC); err != nil {
 		return err
 	}

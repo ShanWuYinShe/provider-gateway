@@ -535,7 +535,7 @@ func TestCodexCatalogModelInfoIncludesPersistent(t *testing.T) {
 		Input: []string{"text"}, Reasoning: true,
 		ReasoningLevels: []string{"low", "medium", "high", "xhigh", "max", "ultra", "persistent"},
 	}
-	info := buildCodexModelInfo(m, 1, nil)
+	info := buildCodexModelInfo(m, 1, nil, nil)
 	levels, ok := info["supported_reasoning_levels"].([]map[string]string)
 	if !ok || len(levels) != 7 || levels[6]["effort"] != "persistent" ||
 		levels[6]["description"] != "Keep working on long-running tasks" {
@@ -550,7 +550,7 @@ func TestCodexCatalogIncludesPriceInDisplayName(t *testing.T) {
 		{Provider: "workbuddy", ID: "hy4flash-free", Format: registry.FormatOpenAI,
 			Price: registry.ParsePriceTag(map[string]any{"credits": "x0.00", "free": true})},
 	}
-	doc := buildCodexCatalog(models, nil)
+	doc := buildCodexCatalog(models, nil, nil)
 	raw, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)
@@ -579,7 +579,7 @@ func TestCodexCatalogUsesDisplayAliasInDisplayName(t *testing.T) {
 			Price:        registry.ParsePriceTag(map[string]any{"credits": "x0.03", "free": false}),
 			DisplayAlias: "主力快闪"},
 	}
-	doc := buildCodexCatalog(models, nil)
+	doc := buildCodexCatalog(models, nil, nil)
 	raw, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)

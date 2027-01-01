@@ -169,13 +169,18 @@ func (p *workBuddyProvider) catalogCachePath() string {
 }
 
 type wbCatalogCacheEntry struct {
-	ID            string      `json:"id"`
-	ContextWindow int         `json:"contextWindow"`
-	MaxTokens     int         `json:"maxTokens"`
-	Input         []string    `json:"input"`
-	Reasoning     bool        `json:"reasoning"`
-	BaseURL       string      `json:"baseUrl"`
-	Meta          wbModelMeta `json:"meta"`
+	ID            string `json:"id"`
+	ContextWindow int    `json:"contextWindow"`
+	// ContextWindows 是该模型支持的上下文档位列表（升序）。
+	ContextWindows []int    `json:"contextWindows,omitempty"`
+	MaxTokens      int      `json:"maxTokens"`
+	Input          []string `json:"input"`
+	Reasoning      bool     `json:"reasoning"`
+	// ReasoningDeclared 表示上游目录明确表过态（支持或不支持推理）。
+	// 旧缓存没有这个字段，缺省即「未知」，导出时省略声明。
+	ReasoningDeclared bool        `json:"reasoningDeclared,omitempty"`
+	BaseURL           string      `json:"baseUrl"`
+	Meta              wbModelMeta `json:"meta"`
 }
 
 func (p *workBuddyProvider) loadOwnCatalogCache() []registry.Model {
@@ -200,7 +205,7 @@ func (p *workBuddyProvider) loadOwnCatalogCache() []registry.Model {
 		if base == "" {
 			base = p.variantBase() + "/v2"
 		}
-		out = append(out, registry.Model{Provider: p.name, ID: e.ID, Format: registry.FormatOpenAI, BaseURL: base, ContextWindow: e.ContextWindow, MaxTokens: e.MaxTokens, Input: e.Input, Reasoning: e.Reasoning, ReasoningLevels: wbReasoningLevels(e.Reasoning, e.Meta), Price: e.Meta.Billing})
+		out = append(out, registry.Model{Provider: p.name, ID: e.ID, Format: registry.FormatOpenAI, BaseURL: base, ContextWindow: e.ContextWindow, ContextWindows: e.ContextWindows, MaxTokens: e.MaxTokens, Input: e.Input, Reasoning: e.Reasoning, ReasoningLevels: wbReasoningLevels(e.Reasoning, e.Meta), NonReasoning: e.ReasoningDeclared && !e.Reasoning, Price: e.Meta.Billing})
 		p.meta[e.ID] = e.Meta
 	}
 	return out
@@ -252,8 +257,16 @@ func (p *workBuddyProvider) loadPluginCatalogCache() []registry.Model {
 			input = []string{"text", "image"}
 		}
 		reasoning := false
+		// reasoningDeclared：上游有没有对「支不支持推理」表态。
+		// 只有 reasoning.supports 这个键出现才算表态；
+		// 光有一个 reasoning map（只带档位元数据）说明不了什么，
+		// 没表态只能说不知道，导出时必须省略声明而不是写死非推理。
+		reasoningDeclared := false
 		meta := wbModelMeta{}
 		if rm := asStringMap(row["reasoning"]); rm != nil {
+			if _, ok := rm["supports"]; ok {
+				reasoningDeclared = true
+			}
 			reasoning = rm["supports"] == true
 			meta.OnlyReasoning = rm["onlyReasoning"] == true
 			meta.DefaultEffort = strField(rm, "defaultEffort")
@@ -267,7 +280,7 @@ func (p *workBuddyProvider) loadPluginCatalogCache() []registry.Model {
 			}
 		}
 		meta.Billing = registry.ParsePriceTag(asStringMap(row["billing"]))
-		out = append(out, registry.Model{Provider: p.name, ID: id, Format: registry.FormatOpenAI, BaseURL: p.variantBase() + "/v2", ContextWindow: int(ctxW), MaxTokens: int(maxT), Input: input, Reasoning: reasoning, ReasoningLevels: wbReasoningLevels(reasoning, meta), Price: meta.Billing})
+		out = append(out, registry.Model{Provider: p.name, ID: id, Format: registry.FormatOpenAI, BaseURL: p.variantBase() + "/v2", ContextWindow: int(ctxW), MaxTokens: int(maxT), Input: input, Reasoning: reasoning, ReasoningLevels: wbReasoningLevels(reasoning, meta), NonReasoning: reasoningDeclared && !reasoning, Price: meta.Billing})
 		p.meta[id] = meta
 	}
 	return out
@@ -285,7 +298,7 @@ func (p *workBuddyProvider) saveOwnCatalogCache(models []registry.Model) {
 		if meta.Billing == (registry.PriceTag{}) {
 			meta.Billing = m.Price
 		}
-		entries = append(entries, wbCatalogCacheEntry{ID: m.ID, ContextWindow: m.ContextWindow, MaxTokens: m.MaxTokens, Input: m.Input, Reasoning: m.Reasoning, BaseURL: m.BaseURL, Meta: meta})
+		entries = append(entries, wbCatalogCacheEntry{ID: m.ID, ContextWindow: m.ContextWindow, ContextWindows: m.ContextWindows, MaxTokens: m.MaxTokens, Input: m.Input, Reasoning: m.Reasoning, ReasoningDeclared: m.Reasoning || m.NonReasoning, BaseURL: m.BaseURL, Meta: meta})
 	}
 	p.catalogMu.RUnlock()
 	doc := map[string]any{"fetchedAtMs": time.Now().UnixMilli(), "models": entries}
@@ -519,6 +532,9 @@ func parseWbModelRow(provider, baseURL string, row map[string]any, appDocument b
 		return registry.Model{}, wbModelMeta{}, false
 	}
 	ctxW := int(inputTok)
+	// 渠道会声明该模型支持的所有上下文大小（supportedLengths），
+	// 这里既取最大档作为模型上限，也保留完整列表供界面逐模型选择。
+	var ctxOptions []int
 	if appDocument {
 		preferred := 0.0
 		if cm := asStringMap(row["contextWindow"]); cm != nil {
@@ -527,10 +543,15 @@ func parseWbModelRow(provider, baseURL string, row map[string]any, appDocument b
 			}
 			if arr, ok := cm["supportedLengths"].([]any); ok {
 				for _, item := range arr {
-					if f, ok := numField(map[string]any{"v": item}, "v"); ok && f > preferred {
-						preferred = f
+					if f, ok := numField(map[string]any{"v": item}, "v"); ok && f > 0 {
+						ctxOptions = append(ctxOptions, int(f))
 					}
 				}
+			}
+		}
+		for _, v := range ctxOptions {
+			if float64(v) > preferred {
+				preferred = float64(v)
 			}
 		}
 		if preferred > 0 {
@@ -540,6 +561,7 @@ func parseWbModelRow(provider, baseURL string, row map[string]any, appDocument b
 			}
 		}
 	}
+	ctxW, ctxWindows := resolveContextWindows(ctxW, ctxOptions)
 	input := []string{"text"}
 	if row["supportsImages"] == true && row["disabledMultimodal"] != true {
 		input = []string{"text", "image"}
@@ -547,6 +569,9 @@ func parseWbModelRow(provider, baseURL string, row map[string]any, appDocument b
 	meta := wbModelMeta{}
 	meta.OnlyReasoning = row["onlyReasoning"] == true
 	reasoning := row["supportsReasoning"] == true
+	// supportsReasoning 才是这个格式里「支不支持推理」的表态；
+	// reasoning 那个 map 只带档位元数据，它存在不等于表态。
+	reasoningDeclared := row["supportsReasoning"] != nil
 	if rm := asStringMap(row["reasoning"]); rm != nil {
 		if arr, ok := rm["supportedEfforts"].([]any); ok {
 			for _, v := range arr {
@@ -582,7 +607,7 @@ func parseWbModelRow(provider, baseURL string, row map[string]any, appDocument b
 		}
 	}
 	meta.Billing = registry.ParsePriceTag(billing)
-	m := registry.Model{Provider: provider, ID: id, Format: registry.FormatOpenAI, BaseURL: baseURL, ContextWindow: ctxW, MaxTokens: int(outputTok), Input: input, Reasoning: reasoning, ReasoningLevels: wbReasoningLevels(reasoning, meta), Price: meta.Billing}
+	m := registry.Model{Provider: provider, ID: id, Format: registry.FormatOpenAI, BaseURL: baseURL, ContextWindow: ctxW, ContextWindows: ctxWindows, MaxTokens: int(outputTok), Input: input, Reasoning: reasoning, ReasoningLevels: wbReasoningLevels(reasoning, meta), NonReasoning: reasoningDeclared && !reasoning, Price: meta.Billing}
 	return m, meta, true
 }
 

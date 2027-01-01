@@ -178,6 +178,16 @@ func modelDefaultReasoningLevel(levels []string) string {
 	return ""
 }
 
+// modelMetadata 是 /v1/models 里每个模型的字段。
+//
+// 这里的形状刻意保持 OpenAI 兼容（{"object":"list","data":[...]}，条目用 id）：
+// 其它 OpenAI 兼容客户端要的就是这个。
+//
+// 与 Codex 的关系：Codex 拉远程模型目录要的是它自己的原生形状
+// （{"models":[...]}，每条还要有 base_instructions），解析不了我们这份 →
+// 它刷新远程目录失败后继续用磁盘上那份（由应用导出）。
+// 因此这里别改成 Codex 原生形状：那样 Codex 会优先用远程目录，
+// 应用为每个模型选定的上下文窗口就白导出了。
 func modelMetadata(m *registry.Model) map[string]any {
 	levels := config.NormalizeReasoningLevels(m.ReasoningLevels)
 	inputModalities := modelInputModalities(m.Input)
@@ -206,6 +216,10 @@ func modelMetadata(m *registry.Model) map[string]any {
 	if m.ContextWindow > 0 {
 		out["context_window"] = m.ContextWindow
 		out["context_length"] = m.ContextWindow
+	}
+	// context_windows 是该模型支持的全部上下文大小（升序）：渠道只声明单一上限时只有一项。
+	if windows := m.SupportedContextWindows(); len(windows) > 0 {
+		out["context_windows"] = windows
 	}
 	if m.MaxTokens > 0 {
 		out["max_output_tokens"] = m.MaxTokens

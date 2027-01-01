@@ -50,11 +50,17 @@ func TestAddBuiltinProviderAndQuotaState(t *testing.T) {
 		t.Fatalf("openai provider view = %+v", pv)
 	}
 
-	if pv.Endpoint.QuotaURL != "https://api.openai.com/v1/dashboard/billing/subscription" || pv.Endpoint.QuotaFormat == nil {
-		t.Fatalf("built-in quota config missing: %+v", pv.Endpoint)
+	// OpenAI 旧的 dashboard/billing 计费端点已废弃，预设里不再带额度地址。
+	if pv.Endpoint.QuotaURL != "" || pv.Endpoint.QuotaFormat != nil {
+		t.Fatalf("openai preset must not carry a deprecated quota endpoint: %+v", pv.Endpoint)
 	}
 	if len(pv.Models) != 1 || pv.Models[0].ID != "gpt-6.3-astra" {
 		t.Fatalf("built-in catalog missing: %+v", pv.Models)
+	}
+	// deepseek 走预设内置的额度地址与取数规则。
+	ds := findProvider(t, app.GetState(), "deepseek")
+	if ds.Endpoint == nil || ds.Endpoint.QuotaURL != "https://api.deepseek.com/user/balance" || ds.Endpoint.QuotaFormat == nil {
+		t.Fatalf("deepseek built-in quota config missing: %+v", ds.Endpoint)
 	}
 	// Ensure built-in provider persisted to config with all quota fields.
 	raw, err := os.ReadFile(cfgPath)
@@ -66,9 +72,9 @@ func TestAddBuiltinProviderAndQuotaState(t *testing.T) {
 		t.Fatal(err)
 	}
 	providers := doc["providers"].(map[string]any)
-	oa := providers["openai"].(map[string]any)
-	if oa["quotaUrl"] == nil || oa["quotaFormat"] == nil {
-		t.Fatalf("persisted openai config incomplete: %+v", oa)
+	dsDoc := providers["deepseek"].(map[string]any)
+	if dsDoc["quotaUrl"] == nil || dsDoc["quotaFormat"] == nil {
+		t.Fatalf("persisted deepseek config incomplete: %+v", dsDoc)
 	}
 	if err := app.AddBuiltinProvider("openai"); err != nil {
 		t.Fatalf("idempotent add failed: %v", err)

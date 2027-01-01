@@ -29,6 +29,7 @@ export namespace config {
 	    values?: Record<string, string>;
 	    windows?: QuotaWindowFormat[];
 	    compact?: boolean;
+	    optional?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new QuotaFormat(source);
@@ -46,6 +47,7 @@ export namespace config {
 	        this.values = source["values"];
 	        this.windows = this.convertValues(source["windows"], QuotaWindowFormat);
 	        this.compact = source["compact"];
+	        this.optional = source["optional"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -79,6 +81,7 @@ export namespace desktopapp {
 	    modelsUrl?: string;
 	    quotaUrl?: string;
 	    quotaFormat?: config.QuotaFormat;
+	    quotaAuth?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new CustomEndpointInput(source);
@@ -93,6 +96,7 @@ export namespace desktopapp {
 	        this.modelsUrl = source["modelsUrl"];
 	        this.quotaUrl = source["quotaUrl"];
 	        this.quotaFormat = this.convertValues(source["quotaFormat"], config.QuotaFormat);
+	        this.quotaAuth = source["quotaAuth"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -154,6 +158,7 @@ export namespace desktopapp {
 	    modelsUrl?: string;
 	    quotaUrl?: string;
 	    quotaFormat?: config.QuotaFormat;
+	    quotaAuth?: string;
 	    apiKeySet: boolean;
 	
 	    static createFrom(source: any = {}) {
@@ -168,6 +173,7 @@ export namespace desktopapp {
 	        this.modelsUrl = source["modelsUrl"];
 	        this.quotaUrl = source["quotaUrl"];
 	        this.quotaFormat = this.convertValues(source["quotaFormat"], config.QuotaFormat);
+	        this.quotaAuth = source["quotaAuth"];
 	        this.apiKeySet = source["apiKeySet"];
 	    }
 	
@@ -193,11 +199,11 @@ export namespace desktopapp {
 	    path: string;
 	    existed: boolean;
 	    size?: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new HarnessBackupFileView(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.path = source["path"];
@@ -210,11 +216,11 @@ export namespace desktopapp {
 	    label: string;
 	    createdAt: string;
 	    files: HarnessBackupFileView[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new HarnessBackupView(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -222,7 +228,7 @@ export namespace desktopapp {
 	        this.createdAt = source["createdAt"];
 	        this.files = this.convertValues(source["files"], HarnessBackupFileView);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -240,6 +246,40 @@ export namespace desktopapp {
 		    }
 		    return a;
 		}
+	}
+	export class HarnessExportFileView {
+	    id: string;
+	    name: string;
+	    path: string;
+	    pathSource?: string;
+	    exists: boolean;
+	    content?: string;
+	    bytes: number;
+	    truncated?: boolean;
+	    masked?: boolean;
+	    stale?: boolean;
+	    expectedBytes?: number;
+	    modifiedAt?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new HarnessExportFileView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.path = source["path"];
+	        this.pathSource = source["pathSource"];
+	        this.exists = source["exists"];
+	        this.content = source["content"];
+	        this.bytes = source["bytes"];
+	        this.truncated = source["truncated"];
+	        this.masked = source["masked"];
+	        this.stale = source["stale"];
+	        this.expectedBytes = source["expectedBytes"];
+	        this.modifiedAt = source["modifiedAt"];
+	    }
 	}
 	export class HarnessExportResult {
 	    id: string;
@@ -269,6 +309,60 @@ export namespace desktopapp {
 	        this.message = source["message"];
 	    }
 	}
+	export class HarnessTargetView {
+	    path: string;
+	    label: string;
+	    kind: string;
+	    profile?: string;
+	    displayName?: string;
+	    exists: boolean;
+	    selected: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new HarnessTargetView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.label = source["label"];
+	        this.kind = source["kind"];
+	        this.profile = source["profile"];
+	        this.displayName = source["displayName"];
+	        this.exists = source["exists"];
+	        this.selected = source["selected"];
+	    }
+	}
+	export class HarnessModelRow {
+	    slug: string;
+	    displayName: string;
+	    contextWindow: number;
+	    maxContextWindow?: number;
+	    reasoningLevels?: string[];
+	    nonReasoning?: boolean;
+	    inheritsCatalog?: boolean;
+	    reasoningEmpty?: boolean;
+	    maxTokens?: number;
+	    input?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new HarnessModelRow(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.slug = source["slug"];
+	        this.displayName = source["displayName"];
+	        this.contextWindow = source["contextWindow"];
+	        this.maxContextWindow = source["maxContextWindow"];
+	        this.reasoningLevels = source["reasoningLevels"];
+	        this.nonReasoning = source["nonReasoning"];
+	        this.inheritsCatalog = source["inheritsCatalog"];
+	        this.reasoningEmpty = source["reasoningEmpty"];
+	        this.maxTokens = source["maxTokens"];
+	        this.input = source["input"];
+	    }
+	}
 	export class HarnessExportView {
 	    id: string;
 	    name: string;
@@ -278,10 +372,18 @@ export namespace desktopapp {
 	    defaultPath: string;
 	    hint: string;
 	    modelCount: number;
+	    models?: HarnessModelRow[];
+	    backupDir?: string;
 	    configPath?: string;
 	    autoSyncEnabled: boolean;
-	    applied?: boolean;
+	    applied: boolean;
 	    backups?: HarnessBackupView[];
+	    sig: string;
+	    appliedSig?: string;
+	    verifyLabel?: string;
+	    verifyHint?: string;
+	    appliedStale?: boolean;
+	    targets?: HarnessTargetView[];
 	
 	    static createFrom(source: any = {}) {
 	        return new HarnessExportView(source);
@@ -297,12 +399,159 @@ export namespace desktopapp {
 	        this.defaultPath = source["defaultPath"];
 	        this.hint = source["hint"];
 	        this.modelCount = source["modelCount"];
+	        this.models = this.convertValues(source["models"], HarnessModelRow);
+	        this.backupDir = source["backupDir"];
 	        this.configPath = source["configPath"];
 	        this.autoSyncEnabled = source["autoSyncEnabled"];
 	        this.applied = source["applied"];
 	        this.backups = this.convertValues(source["backups"], HarnessBackupView);
+	        this.sig = source["sig"];
+	        this.appliedSig = source["appliedSig"];
+	        this.verifyLabel = source["verifyLabel"];
+	        this.verifyHint = source["verifyHint"];
+	        this.appliedStale = source["appliedStale"];
+	        this.targets = this.convertValues(source["targets"], HarnessTargetView);
 	    }
-
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	export class HarnessPreviewFile {
+	    path: string;
+	    role: string;
+	    existed: boolean;
+	    changed: boolean;
+	    bytes: number;
+	    blockRemoved?: string;
+	    blockAdded?: string;
+	    added?: string[];
+	    removed?: string[];
+	    truncated?: boolean;
+	    note?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new HarnessPreviewFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.role = source["role"];
+	        this.existed = source["existed"];
+	        this.changed = source["changed"];
+	        this.bytes = source["bytes"];
+	        this.blockRemoved = source["blockRemoved"];
+	        this.blockAdded = source["blockAdded"];
+	        this.added = source["added"];
+	        this.removed = source["removed"];
+	        this.truncated = source["truncated"];
+	        this.note = source["note"];
+	    }
+	}
+	export class HarnessPreview {
+	    id: string;
+	    name: string;
+	    sig: string;
+	    files: HarnessPreviewFile[];
+	
+	    static createFrom(source: any = {}) {
+	        return new HarnessPreview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.sig = source["sig"];
+	        this.files = this.convertValues(source["files"], HarnessPreviewFile);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	export class HarnessProfileVerify {
+	    profile: string;
+	    label: string;
+	    status: string;
+	    summary: string;
+	    checked?: number;
+	    issues?: string[];
+	    wiring?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new HarnessProfileVerify(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.profile = source["profile"];
+	        this.label = source["label"];
+	        this.status = source["status"];
+	        this.summary = source["summary"];
+	        this.checked = source["checked"];
+	        this.issues = source["issues"];
+	        this.wiring = source["wiring"];
+	    }
+	}
+	
+	export class HarnessVerifyResult {
+	    id: string;
+	    name: string;
+	    status: string;
+	    summary: string;
+	    checked: number;
+	    issues?: string[];
+	    wiring?: string[];
+	    profiles?: HarnessProfileVerify[];
+	
+	    static createFrom(source: any = {}) {
+	        return new HarnessVerifyResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.status = source["status"];
+	        this.summary = source["summary"];
+	        this.checked = source["checked"];
+	        this.issues = source["issues"];
+	        this.wiring = source["wiring"];
+	        this.profiles = this.convertValues(source["profiles"], HarnessProfileVerify);
+	    }
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -328,6 +577,8 @@ export namespace desktopapp {
 	    displayAlias?: string;
 	    price?: string;
 	    contextWindow: number;
+	    contextWindows?: number[];
+	    selectedContextWindow?: number;
 	    maxTokens: number;
 	    input: string[];
 	    reasoning: boolean;
@@ -346,6 +597,8 @@ export namespace desktopapp {
 	        this.displayAlias = source["displayAlias"];
 	        this.price = source["price"];
 	        this.contextWindow = source["contextWindow"];
+	        this.contextWindows = source["contextWindows"];
+	        this.selectedContextWindow = source["selectedContextWindow"];
 	        this.maxTokens = source["maxTokens"];
 	        this.input = source["input"];
 	        this.reasoning = source["reasoning"];
@@ -361,6 +614,7 @@ export namespace desktopapp {
 	    apiKeyEnv?: string;
 	    baseUrl?: string;
 	    quotaKind?: string;
+	    region?: string;
 	    added: boolean;
 	    enabled: boolean;
 	
@@ -377,6 +631,7 @@ export namespace desktopapp {
 	        this.apiKeyEnv = source["apiKeyEnv"];
 	        this.baseUrl = source["baseUrl"];
 	        this.quotaKind = source["quotaKind"];
+	        this.region = source["region"];
 	        this.added = source["added"];
 	        this.enabled = source["enabled"];
 	    }
@@ -495,6 +750,8 @@ export namespace desktopapp {
 	    totalCount: number;
 	    codexCatalogCount: number;
 	    codexCatalogErr?: string;
+	    exportRewriteErr?: string;
+	    exportSyncErr?: string;
 	    harnesses: HarnessExportView[];
 	    providers: ProviderView[];
 	    presets: PresetView[];
@@ -520,6 +777,8 @@ export namespace desktopapp {
 	        this.totalCount = source["totalCount"];
 	        this.codexCatalogCount = source["codexCatalogCount"];
 	        this.codexCatalogErr = source["codexCatalogErr"];
+	        this.exportRewriteErr = source["exportRewriteErr"];
+	        this.exportSyncErr = source["exportSyncErr"];
 	        this.harnesses = this.convertValues(source["harnesses"], HarnessExportView);
 	        this.providers = this.convertValues(source["providers"], ProviderView);
 	        this.presets = this.convertValues(source["presets"], PresetView);
