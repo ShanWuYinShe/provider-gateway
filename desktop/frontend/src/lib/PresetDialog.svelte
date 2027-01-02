@@ -57,7 +57,7 @@
       </button>
     </div>
     <div class="preset-search-bar">
-      <label class="search-field preset-search-field">
+      <div class="search-field preset-search-field">
         <span class="search-icon" aria-hidden="true"><Icon name="search" size={15} /></span>
         <input bind:this={searchEl} type="text" placeholder="搜索内置预设名称、说明或地址…" aria-label="搜索内置预设"
           bind:value={presetQuery} spellcheck="false" autocomplete="off" />
@@ -66,7 +66,7 @@
             <Icon name="x" size={13} />
           </button>
         {/if}
-      </label>
+      </div>
     </div>
     <div class="dialog-body preset-scroll-body">
       {#if unadded.length}

@@ -10,7 +10,11 @@
     if (!panelEl) return;
     if (ui.checkOpen && !panelEl.open) {
       panelEl.showModal();
-      tick().then(() => panelEl?.focus());
+      tick().then(() => {
+        // <dialog> 自带 tabindex="-1" 才能接收焦点：焦点放在面板自身，
+        // 读屏会先念标题，Tab 再进入内容。
+        panelEl?.focus();
+      });
     }
   });
 
@@ -24,7 +28,7 @@
     if (action === 'start_gateway') return '启动网关';
     if (action === 'open_settings') return '去设置';
     if (action === 'open_providers') return '去渠道页';
-    if (action === 'open_exports') return '去导出页';
+    if (action === 'open_exports') return '去 Harness 导出页';
     return '';
   }
 
@@ -38,7 +42,7 @@
 </script>
 
 {#if ui.checkOpen}
-  <dialog id="checkPanel" class="check-panel" bind:this={panelEl}
+  <dialog id="checkPanel" class="check-panel" bind:this={panelEl} tabindex="-1"
     aria-labelledby="checkPanelTitle"
     onclose={() => closeCheck()}
     oncancel={(ev) => { ev.preventDefault(); closeCheck(); }}

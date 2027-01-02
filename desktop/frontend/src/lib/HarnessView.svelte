@@ -4,7 +4,6 @@
   import Icon from './Icon.svelte';
   import PageHeader from './PageHeader.svelte';
 
-  function busyKey(h) { return 'harness:' + h.id; }
   function applyKey(h) { return 'harness-apply:' + h.id; }
   function verifyKey(h) { return 'harness-verify:' + h.id; }
   function previewKey(h) { return 'harness-preview:' + h.id; }
@@ -44,7 +43,7 @@
     if (!h) return;
     const next = new Set(selectedTargets(h).map((x) => x.path));
     if (checked) next.add(t.path); else next.delete(t.path);
-    // 勾选只是草稿：真正写盘要再点「应用并备份」。
+    // 勾选只是草稿：真正写盘要再点「应用」。
     // 目标变了，之前那份预览与校验结果就不再作数。
     delete ui.previewResults[h.id];
     delete ui.verifyResults[h.id];
@@ -54,31 +53,6 @@
     if (res?.message) return res.message;
     return fallback;
   }
-  async function exportHarness(h) {
-    if (!h) return;
-    const key = busyKey(h);
-    if (ui.busy[key]) return;
-    const path = exportPathOf(h).trim();
-    ui.busy[key] = true;
-    try {
-      const res = await window.go.main.App.ExportHarness(h.id, path);
-      ui.exportPaths[h.id] = res.path || path;
-      // 导出后磁盘现状变了，预览与校验结果都是针对旧内容的，不再作数。
-      delete ui.previewResults[h.id];
-      delete ui.verifyResults[h.id];
-      delete ui.exportFileResults[h.id];
-      ui.exportResults[h.id] = {
-        ok: true,
-        msg: resultMessage(res, '已导出 ' + res.modelCount + ' 个模型（' + fmtBytes(res.bytes) + '）→ ' + res.path)
-      };
-    } catch (e) {
-      ui.exportResults[h.id] = { ok: false, msg: '导出失败: ' + (e?.message || e) };
-    } finally {
-      delete ui.busy[key];
-    }
-    await refresh();
-  }
-
   async function applyHarness(h) {
     if (!h) return;
     const key = applyKey(h);
@@ -95,7 +69,7 @@
       : '2. ' + configPath;
     const ok = await confirmDialog(
       '将直接修改以下文件（修改前自动备份，可随时一键还原）：\n\n1. ' + exportPath + '\n' + targetLines + '\n\n继续应用到 ' + (h.name || h.id) + '？',
-      { title: '应用并备份', hint: '在目标配置中保留其它已有设置与注释', confirmLabel: '应用并备份' }
+      { title: '应用', hint: '在目标配置中保留其它已有设置与注释', confirmLabel: '应用' }
     );
     if (!ok) return;
     ui.busy[key] = true;
@@ -142,12 +116,17 @@
 
   // 预览：写之前先看看会改哪些文件、动哪些行。
   // 只算不写，用的是和真正应用完全相同的计算路径。
+  // 预览是只读的，不刷新全局状态：否则状态一变就会再触发一次预览，来回打后端。
+  let lastPreviewStamp = '';
   async function previewHarness(h) {
     if (!h) return;
     const key = previewKey(h);
     if (ui.busy[key]) return;
+    const stamp = previewStampFor(h);
+    // 同一份输入已经算过就别再算。
+    if (lastPreviewStamp === stamp && ui.previewResults[h.id]?.sig === h.sig) return;
+    lastPreviewStamp = stamp;
     ui.busy[key] = true;
-    delete ui.previewResults[h.id];
     try {
       const res = await window.go.main.App.PreviewHarness(h.id, exportPathOf(h), hasTargets(h) ? '' : configPathOf(h));
       ui.previewResults[h.id] = { files: res?.files || [], err: '', sig: res?.sig || h.sig };
@@ -156,7 +135,18 @@
     } finally {
       delete ui.busy[key];
     }
-    await refresh();
+  }
+
+  // 预览的输入指纹：Harness、内容指纹、两条路径、勾选的目标，任一变了都要重算。
+  function previewStampFor(h) {
+    if (!h) return '';
+    return [
+      h.id,
+      h.sig,
+      exportPathOf(h),
+      configPathOf(h),
+      selectedTargets(h).map((t) => t.path).join(',')
+    ].join('|');
   }
 
   // 查看导出文件在磁盘上的真实内容：导出页不再列模型，
@@ -231,7 +221,6 @@
 
   let harnesses = $derived(ui.state?.harnesses || []);
   let current = $derived(harnesses.find((h) => h.id === ui.activeHarness) || harnesses[0] || null);
-  let isExporting = $derived(Boolean(current && ui.busy[busyKey(current)]));
   let isApplying = $derived(Boolean(current && ui.busy[applyKey(current)]));
   let pathValue = $derived(current ? exportPathOf(current) : '');
   let configPathValue = $derived(current ? configPathOf(current) : '');
@@ -245,27 +234,49 @@
   let backups = $derived(current?.backups || []);
   let disabled = $derived(!(current?.modelCount || 0));
   let guide = $derived(current && current.id === 'codex' ? codexConfigGuideContent(pathValue) : null);
+  // 手动配置参考只在"没接上"的时候才是救命稻草：平时不占版面。
+  let guideVisible = $derived(Boolean(result && !result.ok) || Boolean(verifyResult && verifyResult.status !== 'ok'));
   // 自动同步开关用 bind:checked 双向绑定：
   // 只写 checked=... 的话，用户点过之后开关的画面会停在旧状态（后端改了也不动）。
   let autoSyncOn = $state(false);
   $effect(() => {
     autoSyncOn = Boolean(current?.autoSyncEnabled);
   });
+
+  // 预览自动更新：内容、路径、勾选的目标任一变了就重算（去抖 300ms，别在打字时反复打后端）。
+  // 只在"还没应用 / 应用已过期"时算：应用成功后磁盘上已经是最新的一份，
+  // 再挂一个"与磁盘一致"的预览只是噪音。
+  let previewTimer = null;
+  $effect(() => {
+    const h = current;
+    if (!h) return;
+    const stamp = previewStampFor(h);
+    const wantPreview = !h.applied || h.appliedStale;
+    if (!wantPreview || disabled) return;
+    if (previewTimer) clearTimeout(previewTimer);
+    previewTimer = setTimeout(() => { void previewHarness(h); }, 300);
+    return () => {
+      if (previewTimer) {
+        clearTimeout(previewTimer);
+        previewTimer = null;
+      }
+    };
+  });
 </script>
 
 <section class="harness-view" aria-labelledby="harnessExportsTitle">
   <PageHeader id="harnessExportsTitle" title="Harness 导出"
-    subtitle="按当前已启用的模型直接维护客户端配置：自动备份原文件、一键应用与还原。">
+    subtitle="把当前已启用的模型写进客户端配置，客户端里就能直接选到；改前自动备份，可一键还原。">
     {#if current}
-      <button type="button" class="btn btn-primary" title={current.hint || '直接修改 Harness 配置并自动备份'} disabled={disabled || isApplying || isExporting} onclick={() => applyHarness(current)}>
+      <button type="button" class="btn btn-primary" title={current.hint || '写好导出文件并接到客户端配置上，改前自动备份'} disabled={disabled || isApplying} onclick={() => applyHarness(current)}>
         <Icon name="download" size={14} />
-        <span>{disabled ? '没有已启用的模型' : isApplying ? '应用中…' : '应用并备份'}</span>
+        <span>{disabled ? '没有已启用的模型' : isApplying ? '应用中…' : '应用'}</span>
       </button>
     {/if}
   </PageHeader>
 
   {#if harnesses.length}
-    <div class="harness-tabs" role="tablist" aria-label="选择 Harness" tabindex="0" onkeydown={onTabKeydown}>
+    <div class="harness-tabs" role="tablist" aria-label="选择 Harness" tabindex="-1" onkeydown={onTabKeydown}>
       {#each harnesses as h (h.id)}
         <button type="button" id={'harness-tab-' + h.id} class={"harness-tab" + (current && h.id === current.id ? " is-active" : "")} role="tab"
           aria-selected={current && h.id === current.id ? 'true' : 'false'} aria-controls="harnessPanel"
@@ -282,9 +293,9 @@
             <div class="harness-identity">
               <div class="harness-title-row">
                 <h2>{current.name || current.id}</h2>
-                <span class="chip">{current.format || ''}</span>
+                {#if current.format}<span class="chip">{current.format}</span>{/if}
                 {#if current.appliedStale}
-                  <span class="chip chip-warn" title="已应用的配置还是旧内容（模型、网关地址或密钥变了）。重新点「应用并备份」把它更新成最新的。">需重新应用</span>
+                  <span class="chip chip-warn" title="已应用的配置还是旧内容（模型、网关地址或密钥变了）。重新点「应用」把它更新成最新的。">需重新应用</span>
                 {:else if current.applied}
                   <span class="chip chip-success">已应用</span>
                 {/if}
@@ -313,11 +324,11 @@
             {#if hasTargets(current)}
               <section class="harness-targets" aria-label="导出到哪些 DSH 应用">
                 <div class="harness-targets-head">
-                  <h3 title="DSH 的配置按应用分开：勾上哪个应用，「应用并备份」就把这份配置写进那个应用自己的 cordis.patch.yml（文件里的其它内容原样保留）。勾选只是记住你的选择，真正写盘要再点「应用并备份」。某个应用若没有开启配置热监视（dsh-hmr），改动要重启 DSH 才生效。">导出到哪些 DSH 应用</h3>
+                  <h3 title="DSH 的配置按应用分开：勾上哪个应用，「应用」就把这份配置写进那个应用自己的 cordis.patch.yml（文件里的其它内容原样保留）。勾选只是记住你的选择，真正写盘要再点「应用」。某个应用若没有开启配置热监视（dsh-hmr），改动要重启 DSH 才生效。">导出到哪些 DSH 应用</h3>
                 </div>
                 <div class="harness-target-list">
                   {#each current.targets as t (t.path)}
-                    <label class="harness-target" class:is-custom={t.kind !== 'profile'} title={(t.kind === 'profile' && t.label !== targetLabel(t) ? t.label + ' · ' : '') + t.path}>
+                    <label class={'harness-target' + (t.kind !== 'profile' ? ' is-custom' : '')} title={(t.kind === 'profile' && t.label !== targetLabel(t) ? t.label + ' · ' : '') + t.path}>
                       <input type="checkbox" checked={t.selected} onchange={(ev) => toggleTarget(current, t, ev.currentTarget.checked)} />
                       <span class="harness-target-name">{targetLabel(t)}</span>
                       {#if t.kind !== 'profile'}<span class="harness-target-path">{shortPath(t.path)}</span>{/if}
@@ -332,8 +343,8 @@
                   oninput={(ev) => { ui.harnessConfigPaths[current.id] = ev.currentTarget.value; delete ui.exportResults[current.id]; delete ui.previewResults[current.id]; delete ui.exportFileResults[current.id]; }} />
               </label>
             {/if}
-            {#if guide}
-              <details class="config-guide-details">
+            {#if guide && guideVisible}
+              <details class="config-guide-details" open>
                 <summary>查看手动配置参考（{current.configPath || 'config.toml'}）</summary>
                 <div class="harness-config-guide">
                   <div class="harness-config-head">
@@ -348,13 +359,6 @@
               </details>
             {/if}
             <div class="harness-actions">
-              <button type="button" class="btn btn-small" disabled={disabled || isExporting} onclick={() => exportHarness(current)}>
-                <Icon name="download" size={13} />{isExporting ? '导出中…' : '仅导出文件（同样自动备份）'}
-              </button>
-              <button type="button" class="btn btn-small" title="写之前先看看会改哪些文件、动哪些行（只算不写）"
-                disabled={Boolean(ui.busy[previewKey(current)])} onclick={() => previewHarness(current)}>
-                <Icon name="eye" size={13} />{ui.busy[previewKey(current)] ? '预览中…' : '预览将写入的内容'}
-              </button>
               <button type="button" class="btn btn-small" title="看导出文件在磁盘上的真实内容"
                 disabled={Boolean(ui.busy[fileKey(current)])} onclick={() => showExportFile(current)}>
                 <Icon name="card" size={13} />{ui.busy[fileKey(current)] ? '读取中…' : '查看导出文件'}
@@ -367,17 +371,17 @@
               {/if}
             </div>
             {#if previewResult || previewStale}
-              <div class="export-result verify-result is-skip preview-panel" role="status">
+              <div class="export-result is-skip preview-panel" role="status">
                 <Icon name="info" size={14} />
                 <div class="preview-body">
                   {#if previewStale}
-                    <strong>这份预览已过期：</strong>
-                    <p class="preview-note">模型或设置已经变了，重新点一次「预览将写入的内容」看最新改动。</p>
+                    <strong>内容变了，正在重新计算：</strong>
+                    <p class="preview-note">模型或设置刚变过，预览稍后会自己更新。</p>
                   {:else if previewResult?.err}
                     <strong>预览失败：</strong>
                     <p class="preview-err">{previewResult.err}</p>
                   {:else}
-                    <strong>点「应用并备份」将写入：</strong>
+                    <strong>点「应用」将写入：</strong>
                     <p class="preview-note">磁盘现状以预览这一刻为准；真正写入前会再核对一遍。</p>
                     {#each previewResult.files as file (file.path)}
                     <div class="preview-file">
@@ -422,7 +426,7 @@
               </div>
             {/if}
             {#if fileResult}
-              <div class="export-result verify-result is-skip preview-panel" role="status">
+              <div class="export-result is-skip preview-panel" role="status">
                 <Icon name="info" size={14} />
                 <div class="preview-body">
                   {#if fileResult.err}
@@ -430,7 +434,7 @@
                     <p class="preview-err">{fileResult.err}</p>
                   {:else if !fileResult.exists}
                     <strong>导出文件还不存在：</strong>
-                    <p class="preview-note"><code>{fileResult.path || '导出文件路径'}</code><br />点「仅导出文件」生成它。</p>
+                    <p class="preview-note"><code>{fileResult.path || '导出文件路径'}</code><br />点「应用」就会写好它。</p>
                   {:else}
                     <div class="harness-config-head">
                       <span>磁盘上的导出文件</span>
@@ -459,7 +463,7 @@
               </div>
             {/if}
             {#if verifyResult}
-              <div class={"export-result verify-result " + (verifyResult.status === 'ok' ? "is-ok" : verifyResult.status === 'mismatch' ? "is-error" : "is-skip")} role={verifyResult.status === 'mismatch' ? 'alert' : 'status'}>
+              <div class={"export-result " + (verifyResult.status === 'ok' ? "is-ok" : verifyResult.status === 'mismatch' ? "is-error" : "is-skip")} role={verifyResult.status === 'mismatch' ? 'alert' : 'status'}>
                 <Icon name={verifyResult.status === 'ok' ? 'checkCircle' : verifyResult.status === 'mismatch' ? 'alert' : 'info'} size={14} />
                 <div>
                   <strong>校验结果：</strong>{verifyResult.msg}
@@ -508,7 +512,7 @@
           <div class="harness-backups-head">
             <div>
               <h3 id={'harnessBackupsTitle-' + current.id}>备份历史</h3>
-              <p>每次应用、覆盖导出或还原前自动创建备份，文件保存在 {shortPath(current.backupDir || '~/.provider-gateway/backups')} 下，最多保留 20 份；每份备份一个文件夹，里面是改动前的原文件。</p>
+              <p>每次应用或还原前自动创建备份，文件保存在 {shortPath(current.backupDir || '~/.provider-gateway/backups')} 下，最多保留 20 份；每份备份一个文件夹，里面是改动前的原文件。</p>
             </div>
             <span class="chip">{backups.length} 份</span>
           </div>
@@ -527,18 +531,16 @@
                       {/each}
                     </ul>
                   </div>
-                  <button type="button" class="btn btn-small" disabled={Boolean(ui.busy[restoreKey(current, backup)])} onclick={() => restoreBackup(current, backup)}>
+                  <button type="button" class="btn btn-small btn-ghost text-danger" disabled={Boolean(ui.busy[restoreKey(current, backup)])} onclick={() => restoreBackup(current, backup)}>
                     {ui.busy[restoreKey(current, backup)] ? '还原中…' : '还原'}
                   </button>
                 </div>
               {/each}
             </div>
           {:else}
-            <p class="backup-empty">还没有备份。点击右上角「应用并备份」或下方「仅导出文件」时会自动备份原文件，之后可在这里一键还原。</p>
+            <p class="backup-empty">还没有备份。点右上角「应用」时会自动备份原文件，之后可在这里一键还原。</p>
           {/if}
         </section>
-      {:else}
-        <div class="card empty"><div class="empty-title">暂无可导出的客户端</div><div class="empty-sub">配置好客户端后会显示在这里。</div></div>
       {/if}
     </div>
   {:else}

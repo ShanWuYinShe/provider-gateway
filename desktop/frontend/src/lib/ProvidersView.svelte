@@ -280,7 +280,7 @@
       <input type="checkbox" checked={p.enabled} aria-label={'启用渠道 ' + p.name}
         onchange={(ev) => call(() => window.go.main.App.SetProviderEnabled(p.name, ev.currentTarget.checked))} />
       <span class="switch-track" aria-hidden="true"></span>
-      <span class="switch-text">渠道启用</span>
+      <span>渠道启用</span>
     </label>
     <button type="button" class="btn" disabled={Boolean(ui.busy[p.name + ':refreshCatalog'])} onclick={() => refreshCatalog(p)}>
       <Icon name="refresh" size={14} />{ui.busy[p.name + ':refreshCatalog'] ? '刷新中…' : '刷新模型列表'}
@@ -376,9 +376,9 @@
 
     <section class="card model-panel" aria-label={p.name + ' 模型列表'}>
       <div class="model-toolbar">
-        <label class="search-field" for="searchInput">
+        <div class="search-field">
           <span class="search-icon" aria-hidden="true"><Icon name="search" size={15} /></span>
-          <input id="searchInput" type="text" placeholder={'搜索 ' + p.name + ' 的模型…'}
+          <input id="searchInput" type="text" aria-label={'搜索 ' + p.name + ' 的模型'} placeholder={'搜索 ' + p.name + ' 的模型…'}
             spellcheck="false" autocomplete="off"
             bind:value={ui.searchText}
             oninput={() => { if (p) ui.providerSearchText[p.name] = ui.searchText; ui.modelLimit = MODEL_PAGE_SIZE; }}
@@ -388,14 +388,14 @@
               <Icon name="x" size={13} />
             </button>
           {/if}
-        </label>
+        </div>
         <label class="filter-toggle" title="只显示当前渠道已启用的模型">
           <input id="enabledOnlyToggle" type="checkbox" bind:checked={ui.onlyEnabled} onchange={() => {
             try { localStorage.setItem('providerGateway.onlyEnabled', ui.onlyEnabled ? '1' : '0'); } catch {}
             ui.modelLimit = MODEL_PAGE_SIZE;
           }} />
           <span class="switch-track" aria-hidden="true"></span>
-          <span class="filter-toggle-text">只显示已启用</span>
+          <span>只显示已启用</span>
         </label>
         <div class="toolbar-actions">
           {#if query && toolbarStats?.matches.length}
@@ -414,8 +414,8 @@
       {#if models.length}
         <div class="model-list">
           {#each models as m (m.id)}
-            <div class={"model-row" + (m.enabled ? " is-enabled" : " disabled")}>
-              <input type="checkbox" class="row-check" checked={m.enabled} aria-label={'启用模型 ' + m.publicId}
+            <div class={"model-row" + (m.enabled ? "" : " disabled")}>
+              <input type="checkbox" class="row-check" checked={m.enabled} aria-label={'启用模型 ' + routeId(p, m)}
                 onchange={(ev) => call(() => window.go.main.App.SetModelEnabled(p.name, m.id, ev.currentTarget.checked))} />
               <div class="m-main">
                 <div class="m-id" title={'模型 ID：' + routeId(p, m)}>
@@ -425,27 +425,27 @@
                 </div>
                 <div class="m-meta">
                   {#if contextOptionsOf(m).length}
-                    <button type="button" class="m-ctx-btn"
-                      aria-label={'设置 ' + m.publicId + ' 的上下文大小'}
+                    <span class="m-meta-item"><button type="button" class="m-ctx-btn"
+                      aria-label={'设置 ' + routeId(p, m) + ' 的上下文大小'}
                       title={'该模型支持的上下文大小：' + contextOptionsOf(m).map((v) => fmtCtx(v)).join(' / ') + '（点击选择导出时使用的默认值）'}
-                      onclick={() => openContextDialog(p, m)}>上下文 {fmtCtx(effectiveContext(m))}{#if contextOptionsOf(m).length > 1}<span class="m-ctx-caret" aria-hidden="true">▾</span>{/if}</button>
+                      onclick={() => openContextDialog(p, m)}>上下文 {fmtCtx(effectiveContext(m))}{#if contextOptionsOf(m).length > 1}<span class="m-ctx-caret" aria-hidden="true">▾</span>{/if}</button></span>
                   {:else}
-                    <span class="m-ctx-unknown" title="上游没报这个模型的上下文大小：导出时不写这个字段，由客户端用自己的默认值">上下文 未提供</span>
+                    <span class="m-meta-item"><span class="m-ctx-unknown" title="上游没报这个模型的上下文大小：导出时不写这个字段，由客户端用自己的默认值">上下文 未提供</span></span>
                   {/if}
                   {#if m.maxTokens}
-                    <span>输出 {fmtCtx(m.maxTokens)}</span>
+                    <span class="m-meta-item">输出 {fmtCtx(m.maxTokens)}</span>
                   {:else}
-                    <span class="m-ctx-unknown" title="上游没报这个模型的输出上限：导出时不写这个字段，由客户端用自己的默认值">输出 未提供</span>
+                    <span class="m-meta-item"><span class="m-ctx-unknown" title="上游没报这个模型的输出上限：导出时不写这个字段，由客户端用自己的默认值">输出 未提供</span></span>
                   {/if}
-                  {#if (m.input || []).includes('image')}<span>图像输入</span>{/if}
-                  {#if m.reasoning}<span>推理</span>{/if}
+                  {#if (m.input || []).includes('image')}<span class="m-meta-item">图像输入</span>{/if}
+                  {#if m.reasoning}<span class="m-meta-item">推理</span>{/if}
                   {#if (m.formats || []).length}
-                    <span class="m-formats" title={'直通协议：' + formatLabels(m.formats).join(' · ')}>直通 {formatLabels(m.formats).join('·')}</span>
+                    <span class="m-meta-item m-formats" title={'直通协议：' + formatLabels(m.formats).join(' · ')}>直通 {formatLabels(m.formats).join(' · ')}</span>
                   {/if}
                 </div>
               </div>
               <div class="m-actions">
-                <button type="button" class="btn btn-ghost btn-small" aria-label={'设置模型别名 ' + m.publicId} title="设置展示别名（不影响路由 ID）" onclick={() => openAliasDialog(p, m)}><Icon name="edit" size={12} />别名</button>
+                <button type="button" class="btn btn-ghost btn-small" aria-label={'设置模型别名 ' + routeId(p, m)} title="设置展示别名（不影响路由 ID）" onclick={() => openAliasDialog(p, m)}><Icon name="edit" size={12} />别名</button>
                 <button type="button" class="btn btn-ghost btn-small" aria-label={'复制可路由模型 ID ' + routeId(p, m)} title={'复制模型 ID：' + routeId(p, m)} onclick={() => copyText(routeId(p, m), 'model:' + p.name + ':' + m.id)}><Icon name="copy" size={12} />{ui.copied['model:' + p.name + ':' + m.id] ? '已复制' : '复制 ID'}</button>
               </div>
             </div>

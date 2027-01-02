@@ -11,6 +11,7 @@ function writeLocal(key, value) {
 
 export const ui = $state({
   state: null,
+  stateUpdatedAt: '',
   activeView: ['providers', 'quotas', 'monitor', 'exports', 'settings'].includes(readLocal('providerGateway.activeView', 'providers')) ? readLocal('providerGateway.activeView', 'providers') : 'providers',
   activeProvider: readLocal('providerGateway.activeProvider', ''),
   onlyEnabled: readLocal('providerGateway.onlyEnabled', '0') === '1',
@@ -61,6 +62,8 @@ export const MODEL_PAGE_SIZE = MODEL_PAGE;
 
 export async function refresh() {
   try { ui.state = await api().GetState(); } catch { return; }
+  // 记下这次取状态的时间：监控页的「更新于」用它。
+  ui.stateUpdatedAt = new Date().toISOString();
   if (!['providers', 'quotas', 'monitor', 'exports', 'settings'].includes(ui.activeView)) setView('providers');
   const providers = ui.state?.providers || [];
   if (providers.length && !providers.some((p) => p.name === ui.activeProvider)) {

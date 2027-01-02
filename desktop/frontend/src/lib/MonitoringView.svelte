@@ -1,6 +1,6 @@
 <script>
   import { ui, displayModelName, showDialog } from './store.svelte.js';
-  import { providerTypeLabel } from './utils.js';
+  import { providerTypeLabel, fmtQuotaTime } from './utils.js';
   import PageHeader from './PageHeader.svelte';
 
   const empty = { recentLimit: 100, totalRequests: 0, providers: [], clients: [], recent: [] };
@@ -87,26 +87,26 @@
 
 <section class="monitor-view" aria-labelledby="monitorViewTitle">
   <PageHeader id="monitorViewTitle" title="调用监控" subtitle="本次运行的请求统计、Token 用量与缓存命中率（重启应用后清空）">
-    <span class="meta-inline"><span class="mini-dot is-on"></span>每 4 秒自动刷新</span>
+    <span class="meta-inline"><span class="mini-dot is-on"></span>更新于 {fmtQuotaTime(ui.stateUpdatedAt)} · 每 4 秒自动刷新</span>
   </PageHeader>
 
   <div class="monitor-summary">
-    <div class="card monitor-summary-card">
+    <div class="card monitor-summary-card" title={summary.requests ? '本次运行期间观测到的请求总数' : '还没有观测到任何请求'}>
       <span class="monitor-summary-label">累计请求</span>
       <strong>{fmtCompact(summary.requests)}</strong>
       <span class="monitor-summary-sub">成功率 {fmtRate(summary.successRate)}</span>
     </div>
-    <div class="card monitor-summary-card">
+    <div class="card monitor-summary-card" title={summary.avgDuration == null ? '还没有请求，算不出平均耗时' : '每次请求的平均处理耗时'}>
       <span class="monitor-summary-label">平均耗时</span>
       <strong>{fmtDuration(summary.avgDuration)}</strong>
       <span class="monitor-summary-sub">请求处理耗时</span>
     </div>
-    <div class="card monitor-summary-card">
+    <div class="card monitor-summary-card" title={summary.input + summary.output ? '本次运行期间消耗的 Token 总数' : '还没有消耗 Token（没有请求，或请求没有上报用量）'}>
       <span class="monitor-summary-label">Token 消耗</span>
       <strong>{fmtCompact((summary.input || 0) + (summary.output || 0))}</strong>
       <span class="monitor-summary-sub">入 {fmtCompact(summary.input)} / 出 {fmtCompact(summary.output)}</span>
     </div>
-    <div class="card monitor-summary-card">
+    <div class="card monitor-summary-card" title={summary.cacheHitRate == null ? '还没有可用的缓存数据' : '按服务商返回数据计算'}>
       <span class="monitor-summary-label">缓存命中率</span>
       <strong>{fmtCacheRate(summary.cacheHitRate)}</strong>
       <span class="monitor-summary-sub">按服务商返回数据计算</span>
@@ -190,7 +190,10 @@
         </table>
       </div>
     {:else}
-      <div class="monitor-empty">还没有客户端请求。</div>
+      <div class="empty">
+        <div class="empty-title">还没有客户端请求</div>
+        <div class="empty-sub">调用网关后，这里会按客户端统计请求数、成功率与 Token 用量。</div>
+      </div>
     {/if}
   </section>
 
@@ -218,7 +221,7 @@
           <tbody>
             {#each monitoring.recent as r (r.id)}
               <tr>
-                <td class="mono">{fmtAt(r.startedAt).split(' ').pop()}</td>
+                <td class="mono">{fmtAt(r.startedAt)}</td>
                 <td>
                   <div class="monitor-primary cell-ellipsis model-cell" title={displayModelName(ui.state, r.provider, r.model)}><span class="mono">{displayModelName(ui.state, r.provider, r.model)}</span></div>
                   <div class="monitor-secondary">{protocolLabel(r.protocol)} · {r.stream ? '流式' : '非流式'}</div>
@@ -241,7 +244,10 @@
         </table>
       </div>
     {:else}
-      <div class="monitor-empty">还没有模型请求。启动网关并调用任意已启用模型后，这里会显示最近请求。</div>
+      <div class="empty">
+        <div class="empty-title">还没有模型请求</div>
+        <div class="empty-sub">启动网关并调用任意已启用模型后，这里会显示最近请求。</div>
+      </div>
     {/if}
   </section>
 </section>
