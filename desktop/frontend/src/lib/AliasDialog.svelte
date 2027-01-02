@@ -20,6 +20,12 @@
     if (ui.aliasDialogOpen && ui.aliasEditing && !dialogEl.open) dialogEl.showModal();
   });
 
+  // 可路由模型 ID：publicId 可能为空（上游没给），这时退回「渠道/模型名」。
+  function editingRouteId() {
+    const target = ui.aliasEditing || {};
+    return target.publicId || (target.provider ? target.provider + '/' + target.id : '');
+  }
+
   function onClose() {
     if (ui.aliasDialogOpen) {
       ui.aliasDialogOpen = false;
@@ -72,12 +78,12 @@
         <label class="form-field" for="aliasInput">
           <span>展示别名</span>
           <input id="aliasInput" bind:this={inputEl} type="text" maxlength="80" spellcheck="false" autocomplete="off"
-            bind:value={ui.aliasValue} placeholder={'留空恢复默认：' + ui.aliasEditing.publicId} />
+            bind:value={ui.aliasValue} placeholder={'留空恢复默认：' + editingRouteId()} />
           <small>留空并保存可恢复默认模型名；费率后缀会自动附加在别名后。</small>
         </label>
         <div class="alias-meta">
           <span>实际模型 ID</span>
-          <code>{ui.aliasEditing.publicId}</code>
+          <code>{editingRouteId()}</code>
         </div>
         {#if ui.aliasEditing.price}
           <div class="alias-meta">

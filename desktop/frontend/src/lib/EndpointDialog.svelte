@@ -57,7 +57,12 @@
     if (!dialogEl) return;
     if (ui.endpointDialogOpen && !dialogEl.open) {
       dialogEl.showModal();
-      tick().then(() => (document.getElementById('epName') || document.getElementById('epBaseUrl'))?.focus());
+      tick().then(() => {
+        // 编辑态渠道名称是禁用的，焦点落在禁用元素上等于没聚焦：退到地址栏。
+        const nameEl = document.getElementById('epName');
+        const target = nameEl && !nameEl.disabled ? nameEl : document.getElementById('epBaseUrl');
+        target?.focus();
+      });
     } else if (!ui.endpointDialogOpen && dialogEl.open) dialogEl.close();
   });
 
@@ -203,7 +208,7 @@
     <div class="dialog-head">
       <div>
         <h2 id="endpointDialogTitle">{ui.endpointEditingName ? '编辑自定义 API 端点' : '添加自定义 API 端点'}</h2>
-        <p class="dialog-hint">填写服务商提供的接口信息，保存后即可在网关中使用它的模型与余额。</p>
+        <p class="dialog-hint">填写服务商提供的接口信息，保存后即可在网关中使用它的模型与余额。带 * 的为必填项，其余可留空。</p>
       </div>
       <button type="button" class="btn btn-ghost btn-icon" aria-label="关闭对话框" onclick={() => ui.endpointDialogOpen = false}>
         <Icon name="x" size={16} />
@@ -224,7 +229,7 @@
             {:else}仅限字母（大小写均可）、数字、点、下划线和连字符，并以字母或数字开头。{/if}
           </small>
         </label>
-        <div class="form-field" id="epKeyRow">
+        <div class="form-field">
           <label for="epKey">{ui.endpointEditingName ? 'API 密钥' : 'API 密钥（可选）'}</label>
           <KeyField id="epKey"
             mode={endpointKeyMode}
@@ -250,7 +255,7 @@
       </div>
 
       <div class="form-section" role="group" aria-labelledby="epProtocolTitle">
-        <div class="form-section-title" id="epProtocolTitle">支持协议 *（可多选）</div>
+        <div class="form-section-title" id="epProtocolTitle">支持协议 *</div>
         <div class="protocol-options">
           {#each PROTOCOLS as [proto, label, hint] (proto)}
             <label class={"protocol-option" + (ui.endpointForm.protocols.includes(proto) ? " is-checked" : "")}>
@@ -271,7 +276,8 @@
       <details class="advanced-fields" id="epAdvancedFields" bind:open={advancedOpen}>
         <summary>高级设置（独立协议地址、模型/额度接口与解析格式）</summary>
         <div class="advanced-fields-body">
-          <div class="sub-section-title">各协议 Base URL（可选，留空使用统一 Base URL）</div>
+          <div class="sub-section-title">各协议 Base URL（可选）</div>
+            <small class="form-hint">留空时使用上方的统一 Base URL。</small>
           {#if selectedProtocols.length}
             <div class="form-grid">
               {#each selectedProtocols as [proto, label, , urlPlaceholder] (proto)}

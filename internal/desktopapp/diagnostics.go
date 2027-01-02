@@ -142,7 +142,9 @@ func (a *App) diagnoseHarnessesLocked() []DiagnosticItem {
 			for _, p := range st.ConfigPaths {
 				labels = append(labels, dshTargetLabel(p))
 			}
-			title = ex.name + "（" + strings.Join(labels, "、") + "）"
+			// 名字里已经带了缩写（DeepSeek Harness (DSH)），profile 名再写一遍
+			// 会变成「（DSH 网页版）」：这里去掉缩写，只留 profile 名。
+			title = strings.TrimSuffix(ex.name, " (DSH)") + "（" + strings.Join(labels, "、") + "）"
 		}
 		// 文件还在不在：指纹对得上不代表文件还在（用户或 DSH 可能把它删了）。
 		if item, bad := diagnoseAppliedFiles(ex, st, title); bad {
