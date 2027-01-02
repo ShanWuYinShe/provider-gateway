@@ -16,11 +16,15 @@
   --ink-3: #5f6661;
 
   --brand: #1d6b5f;
-  --brand-hover: #165349;
   --brand-ink: #ffffff;
   --brand-text: #1d6b5f;
   --brand-soft: rgba(29, 107, 95, 0.09);
   --brand-border: rgba(29, 107, 95, 0.28);
+  /* 按钮底色：主按钮这类「大块实心 + 白字」的底色。
+     与 --brand（文字/描边语义）分开，因为深色主题下同一个色值
+     无法同时托住白字（需 >= 3:1）又能在深底上当文字（需 >= 4.5:1）。 */
+  --brand-solid: #1d6b5f;
+  --brand-solid-hover: #165349;
 
   --success: #256344;
   --success-soft: rgba(37, 99, 68, 0.09);
@@ -32,9 +36,11 @@
   --danger: #b42318;
   --danger-soft: rgba(217, 45, 32, 0.08);
   --danger-border: rgba(180, 35, 24, 0.26);
-  --danger-hover: #9a1d14;
   --danger-ink: #ffffff;
   --danger-text-hover: #8c1b12;
+  /* 同 --brand-solid：危险按钮的实心底色，与 --danger 的文字语义分开。 */
+  --danger-solid: #b42318;
+  --danger-solid-hover: #9a1d14;
   --info: #3b5568;
   --info-soft: rgba(59, 85, 104, 0.08);
   --info-border: rgba(59, 85, 104, 0.22);
@@ -111,8 +117,74 @@
 /* 非 macOS：原生标题栏在内容之上，侧栏首行不需要给交通灯让位。 */
 html[data-platform="other"] { --traffic-light-inset: 16px; }
 
+/* 暗色主题：跟随系统外观（main.js 用 matchMedia 写 data-theme）。
+   只覆盖颜色类令牌 —— 间距、字号、圆角、控件高度与主题无关。
+   取值不是简单反色：深底上文字要更亮才够对比度，实心按钮底色要压暗才托得住白字，
+   两类语义因此分开（--brand 文字 vs --brand-solid 按钮底色）。
+   每一组前景/背景都过 contrast-check 的 WCAG AA 门槛。 */
+html[data-theme="dark"] {
+  --bg: #1b1e1d;
+  --bg-sidebar: #141716;
+  --bg-surface: #222625;
+  --bg-subtle: #1f2322;
+  --bg-hover: rgba(230, 234, 232, 0.06);
+  --bg-code: rgba(230, 234, 232, 0.07);
+  --bg-skeleton: rgba(230, 234, 232, 0.07);
+  --line: #2f3433;
+  --line-soft: #272b2a;
+  --line-strong: #414745;
+
+  --ink: #e6eae8;
+  --ink-2: #bcc4c1;
+  --ink-3: #98a29f;
+
+  --brand: #5cc4ae;
+  --brand-ink: #ffffff;
+  --brand-text: #5cc4ae;
+  --brand-soft: rgba(92, 196, 174, 0.14);
+  --brand-border: rgba(92, 196, 174, 0.36);
+  --brand-solid: #2f8574;
+  --brand-solid-hover: #276f61;
+
+  --success: #4f9e70;
+  --success-soft: rgba(79, 158, 112, 0.10);
+  --success-border: rgba(79, 158, 112, 0.34);
+  --warn: #d9a441;
+  --warn-soft: rgba(217, 164, 65, 0.16);
+  --warn-border: rgba(217, 164, 65, 0.34);
+  --warn-bar: #d9a441;
+  --danger: #f08a80;
+  --danger-soft: rgba(240, 138, 128, 0.16);
+  --danger-border: rgba(240, 138, 128, 0.36);
+  --danger-ink: #ffffff;
+  --danger-text-hover: #f7a099;
+  --danger-solid: #b8433a;
+  --danger-solid-hover: #a03a32;
+  --info: #8fb8d4;
+  --info-soft: rgba(143, 184, 212, 0.16);
+  --info-border: rgba(143, 184, 212, 0.34);
+
+  /* 控件与遮罩：轨道/滑块、滚动条、对话框遮罩。 */
+  --switch-track: #4a504e;
+  --switch-knob: #e6eae8;
+  --scrollbar-thumb: rgba(230, 234, 232, 0.24);
+  --backdrop: rgba(0, 0, 0, 0.55);
+
+  /* 深色下的阴影：浅色主题那套是「很淡的压深」，深底上要更重的黑才有层次。 */
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --shadow-pop: 0 18px 48px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.4);
+  --shadow-switch: inset 0 0 0 1px rgba(230, 234, 232, 0.10);
+  --shadow-knob: 0 1px 2px rgba(0, 0, 0, 0.5);
+
+  /* 自绘窗口按钮：描边与符号在深底上要更亮，否则看不清。 */
+  --win-btn-edge: rgba(0, 0, 0, 0.42);
+  --win-btn-glyph: rgba(0, 0, 0, 0.62);
+}
+
 * { box-sizing: border-box; }
-html { color-scheme: light; }
+/* 让原生控件（滚动条、选区、caret、输入框）跟着系统外观走：
+   只声明 light 时深色下这些控件会是一块块浅色。 */
+html { color-scheme: light dark; }
 html, body { height: 100%; }
 body {
   margin: 0;
@@ -507,11 +579,11 @@ html[data-platform="darwin"] .topbar .api-chip { --wails-draggable: no-drag; }
 .btn:hover { background: var(--bg-subtle); border-color: var(--line-strong); color: var(--ink); }
 .btn:disabled { opacity: 0.48; cursor: not-allowed; }
 .btn:disabled:hover { background: var(--bg-surface); border-color: var(--line); color: var(--ink-2); }
-.btn-primary { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); font-weight: 600; }
-.btn-primary:hover { background: var(--brand-hover); border-color: var(--brand-hover); color: var(--brand-ink); }
+.btn-primary { background: var(--brand-solid); border-color: var(--brand-solid); color: var(--brand-ink); font-weight: 600; }
+.btn-primary:hover { background: var(--brand-solid-hover); border-color: var(--brand-solid-hover); color: var(--brand-ink); }
 .btn-primary:disabled, .btn-primary:disabled:hover { background: var(--bg-sidebar); border-color: var(--line); color: var(--ink-3); opacity: 0.75; }
-.btn-danger-solid { background: var(--danger); border-color: var(--danger); color: var(--danger-ink); font-weight: 600; }
-.btn-danger-solid:hover, .btn-danger-solid:disabled:hover { background: var(--danger-hover); border-color: var(--danger-hover); color: var(--danger-ink); }
+.btn-danger-solid { background: var(--danger-solid); border-color: var(--danger-solid); color: var(--danger-ink); font-weight: 600; }
+.btn-danger-solid:hover, .btn-danger-solid:disabled:hover { background: var(--danger-solid-hover); border-color: var(--danger-solid-hover); color: var(--danger-ink); }
 .btn-small { height: var(--control-h-sm); min-height: var(--control-h-sm); padding: 0 var(--sp-2-5); font-size: var(--fs-sm); }
 .btn-icon { width: var(--control-h-sm); padding: 0; flex-shrink: 0; }
 .topbar .btn-icon { width: var(--control-h-xs); height: var(--control-h-xs); min-height: var(--control-h-xs); }

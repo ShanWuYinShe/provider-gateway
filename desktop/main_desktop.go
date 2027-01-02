@@ -15,6 +15,18 @@ import (
 	"providergateway/internal/desktopapp"
 )
 
+// windowBackgroundColour 窗口底色跟着系统外观走。
+// webview 出图前窗口底色就得定下来，所以这里只在启动时读一次系统外观；
+// 运行中切换外观时界面里的 CSS 会立刻跟随（matchMedia 监听），
+// 底色要等下次启动才同步 —— 但 webview 铺满整窗，底色基本看不见。
+// 取值对应 style.css 里的 --bg：浅色 #f6f5f1，深色 #1b1e1d。
+func windowBackgroundColour() *options.RGBA {
+	if systemIsDark() {
+		return &options.RGBA{R: 27, G: 30, B: 29, A: 255}
+	}
+	return &options.RGBA{R: 246, G: 245, B: 241, A: 255}
+}
+
 // autostartRequested 判断这次是不是登录项拉起的启动。
 func autostartRequested() bool {
 	for _, arg := range os.Args[1:] {
@@ -45,7 +57,7 @@ func run() {
 		// 用户想看界面可以从托盘点开。
 		StartHidden:      autostartRequested(),
 		AssetServer:      &assetserver.Options{Assets: assets},
-		BackgroundColour: &options.RGBA{R: 246, G: 245, B: 241, A: 255},
+		BackgroundColour: windowBackgroundColour(),
 		Mac: &mac.Options{
 			// 透明无标题 + 内容铺满整窗：侧栏背景 seamless 融入标题栏。
 			// 系统交通灯会被藏掉（见 window_darwin.go）：透明标题栏窗口里原生按钮

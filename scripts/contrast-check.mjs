@@ -19,10 +19,10 @@ const PAIRS = [
   { fg: 'ink-3', bg: 'bg-sidebar', note: '侧栏弱化文字' },
   { fg: 'brand-text', bg: 'bg', note: '品牌文字' },
   { fg: 'brand-text', bg: 'bg-surface', note: '卡片里的品牌文字' },
-  { fg: 'brand-ink', bg: 'brand', note: '主按钮文字', large: true },
-  { fg: 'brand-ink', bg: 'brand-hover', note: '主按钮 hover 文字', large: true },
-  { fg: 'danger-ink', bg: 'danger', note: '危险按钮文字', large: true },
-  { fg: 'danger-ink', bg: 'danger-hover', note: '危险按钮 hover 文字', large: true },
+  { fg: 'brand-ink', bg: 'brand-solid', note: '主按钮文字', large: true },
+  { fg: 'brand-ink', bg: 'brand-solid-hover', note: '主按钮 hover 文字', large: true },
+  { fg: 'danger-ink', bg: 'danger-solid', note: '危险按钮文字', large: true },
+  { fg: 'danger-ink', bg: 'danger-solid-hover', note: '危险按钮 hover 文字', large: true },
   { fg: 'success', bg: 'bg', note: '成功状态文字' },
   { fg: 'success', bg: 'success-soft', note: '成功状态标签' },
   { fg: 'warn', bg: 'bg', note: '警告状态文字' },
@@ -86,38 +86,68 @@ try {
   throw e;
 }
 
-const byToken = new Map();
-for (const v of tokens.variables) byToken.set(v.token, v.source);
-for (const item of tokens.cssOnly) byToken.set(item.token, item.value);
+// 每套主题一张令牌表：基础表 + 该主题的覆盖。
+// 主题块（html[data-theme="dark"]）只覆盖部分令牌，其余沿用基础表 —— 与浏览器里的
+// 级联行为一致，所以这里不能只取主题块，必须先铺基础表再盖覆盖。
+const baseTokens = new Map();
+for (const v of tokens.variables) baseTokens.set(v.token, v.source);
+for (const item of tokens.cssOnly) baseTokens.set(item.token, item.value);
 
-const page = parseColor(byToken.get('bg') || '#ffffff');
+const themes = [{ name: '浅色', selector: null }];
+const themeBlocks = new Map();
+for (const ov of tokens.overrides) {
+  if (ov.kind !== 'theme') continue;
+  if (!themeBlocks.has(ov.selector)) themeBlocks.set(ov.selector, []);
+  themeBlocks.get(ov.selector).push(ov);
+}
+for (const [selector, list] of themeBlocks) {
+  const raw = selector.replace(/^html\[data-theme="([a-z]+)"\]$/, '$1');
+  // 主题名用中文，报告里两套并排看得懂。
+  const label = { dark: '暗色', light: '浅色' };
+  const name = label[raw] || raw;
+  themes.push({ name, selector, overrides: list });
+}
+
 const failures = [];
-const rows = [];
+const themeSummaries = [];
 
-for (const pair of PAIRS) {
-  const fgRaw = byToken.get(pair.fg);
-  const bgRaw = byToken.get(pair.bg);
-  if (!fgRaw || !bgRaw) {
-    failures.push(`令牌缺失：--${!fgRaw ? pair.fg : pair.bg}（配对 ${pair.fg} on ${pair.bg}）`);
-    continue;
+for (const theme of themes) {
+  const byToken = new Map(baseTokens);
+  if (theme.overrides) {
+    for (const ov of theme.overrides) byToken.set(ov.token, ov.source);
   }
-  const fg = parseColor(fgRaw);
-  const bg = parseColor(bgRaw);
-  if (!fg || !bg) {
-    failures.push(`无法解析颜色：--${pair.fg}=${fgRaw} / --${pair.bg}=${bgRaw}`);
-    continue;
+  const page = parseColor(byToken.get('bg') || '#ffffff');
+  const rows = [];
+
+  for (const pair of PAIRS) {
+    const fgRaw = byToken.get(pair.fg);
+    const bgRaw = byToken.get(pair.bg);
+    if (!fgRaw || !bgRaw) {
+      failures.push(`[${theme.name}] 令牌缺失：--${!fgRaw ? pair.fg : pair.bg}（配对 ${pair.fg} on ${pair.bg}）`);
+      continue;
+    }
+    const fg = parseColor(fgRaw);
+    const bg = parseColor(bgRaw);
+    if (!fg || !bg) {
+      failures.push(`[${theme.name}] 无法解析颜色：--${pair.fg}=${fgRaw} / --${pair.bg}=${bgRaw}`);
+      continue;
+    }
+    // 背景若带透明度，先叠到页面底色上，得到真实显示色。
+    const effectiveBg = bg.a < 1 ? composite(bg, page.rgb) : bg.rgb;
+    const effectiveFg = fg.a < 1 ? composite(fg, effectiveBg) : fg.rgb;
+    const ratio = contrastRatio(effectiveFg, effectiveBg);
+    const min = pair.large ? 3 : 4.5;
+    const ok = ratio >= min;
+    rows.push({ pair, ratio, min, ok });
+    if (!ok) {
+      failures.push(
+        `[${theme.name}] --${pair.fg} on --${pair.bg}（${pair.note}）对比度 ${ratio.toFixed(2)}:1，低于 ${min}:1`
+      );
+    }
   }
-  // 背景若带透明度，先叠到页面底色上，得到真实显示色。
-  const effectiveBg = bg.a < 1 ? composite(bg, page.rgb) : bg.rgb;
-  const effectiveFg = fg.a < 1 ? composite(fg, effectiveBg) : fg.rgb;
-  const ratio = contrastRatio(effectiveFg, effectiveBg);
-  const min = pair.large ? 3 : 4.5;
-  const ok = ratio >= min;
-  rows.push({ pair, ratio, min, ok });
-  if (!ok) {
-    failures.push(
-      `--${pair.fg} on --${pair.bg}（${pair.note}）对比度 ${ratio.toFixed(2)}:1，低于 ${min}:1`
-    );
+  if (rows.length) {
+    const worst = rows.reduce((m, r) => (r.ratio < m.ratio ? r : m), rows[0]);
+    themeSummaries.push({ name: theme.name, count: rows.length, worst });
   }
 }
 
@@ -127,7 +157,9 @@ if (failures.length) {
   process.exit(1);
 }
 
-const worst = rows.reduce((m, r) => (r.ratio < m.ratio ? r : m), rows[0]);
+const summary = themeSummaries
+  .map((t) => `${t.name} ${t.count} 组最低 ${t.worst.ratio.toFixed(2)}:1（--${t.worst.pair.fg} on --${t.worst.pair.bg}）`)
+  .join('；');
 console.log(
-  `contrast-check: 通过（${rows.length} 组前景/背景配色全部达到 WCAG AA，最低 ${worst.ratio.toFixed(2)}:1 —— --${worst.pair.fg} on --${worst.pair.bg}）`
+  `contrast-check: 通过（${themeSummaries.length} 套主题：${summary}）`
 );

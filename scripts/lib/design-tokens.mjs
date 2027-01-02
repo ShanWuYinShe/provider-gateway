@@ -123,7 +123,9 @@ export function parseTokens(cssText) {
     }
   }
 
-  // 平台覆盖块（如 html[data-platform="other"]）单独建模，不并进主表。
+  // 覆盖块（平台差异 / 主题差异）单独建模，不并进主表。
+  // 平台块：html[data-platform="xxx"]；主题块：html[data-theme="dark"]。
+  // 两者形状一样，区别只在语义：平台块改的是度量，主题块改的是颜色。
   const overrides = [];
   for (const block of varBlocks) {
     if (block.selector === ':root') continue;
@@ -135,21 +137,25 @@ export function parseTokens(cssText) {
       decls.push({ name: om[1], raw: om[2].trim(), offset: om.index });
     }
     if (!decls.length) continue; // 只声明了 Wails 运行时属性的块与令牌无关
-    if (!/^html\[data-platform="[a-z]+"\]$/.test(block.selector)) {
-      throw new TokenError(`发现未知的 CSS 块 ${block.selector}，请在解析器里显式处理`, block.line);
+    const isPlatform = /^html\[data-platform="[a-z]+"\]$/.test(block.selector);
+    const isTheme = /^html\[data-theme="[a-z]+"\]$/.test(block.selector);
+    if (!isPlatform && !isTheme) {
+      throw new TokenError('发现未知的 CSS 块 ' + block.selector + '，请在解析器里显式处理', block.line);
     }
     for (const decl of decls) {
       const name = decl.name;
       const raw = decl.raw;
       const line = block.line + block.body.slice(0, decl.offset).split('\n').length;
       const kind = classify(raw);
-      if (kind !== 'length' && kind !== 'number' && kind !== 'color') {
-        throw new TokenError(`平台覆盖值无法解析：${raw}`, line);
+      // 主题块里可以覆盖阴影令牌（多段值），它们是合法的整段值。
+      if (kind !== 'length' && kind !== 'number' && kind !== 'color' && kind !== 'shadow') {
+        throw new TokenError('覆盖值无法解析：' + raw, line);
       }
       overrides.push({
         selector: block.selector,
+        kind: isTheme ? 'theme' : 'platform',
         token: name,
-        value: kind === 'color' ? toColorValue(raw) : Number(raw.replace('px', '').trim()),
+        value: kind === 'color' ? toColorValue(raw) : (kind === 'length' || kind === 'number') ? Number(raw.replace('px', '').trim()) : raw,
         source: raw
       });
     }

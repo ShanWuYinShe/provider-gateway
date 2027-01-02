@@ -25,8 +25,9 @@ function stripComments(css) {
 function outsideTokenBlocks(css) {
   const stripped = stripComments(css);
   const lines = stripped.split('\n');
-  // 令牌块的选择器：:root 与 html[data-platform="xxx"]。
-  const TOKEN_BLOCK = /(:root|html\[data-platform="[a-z]+"\])\s*\{/g;
+  // 令牌块的选择器：:root、平台覆盖块 html[data-platform="xxx"]、
+  // 主题覆盖块 html[data-theme="xxx"]。三者内部允许出现颜色字面量。
+  const TOKEN_BLOCK = /(:root|html\[data-platform="[a-z]+"\]|html\[data-theme="[a-z]+"\])\s*\{/g;
   const ranges = [];
   let m;
   while ((m = TOKEN_BLOCK.exec(stripped))) {
@@ -157,7 +158,29 @@ for (const file of walk(svelteDir, '.svelte')) {
   }
 }
 
-// 4) 报告：定义了但没被任何地方使用的令牌（多半是改完 CSS 留下的孤儿）
+// 4) 暗色主题块必须存在，且必须覆盖全部颜色令牌
+//
+// 理由：主题块整个删掉时，令牌表里只剩浅色一套，界面会静默退回浅色而没有任何
+// 门禁报错；某个颜色漏写时，它会沿用浅色取值，在深色底上对比度往往不达标，
+// 但只有正好撞上被检查的那几组才会被发现。
+// 少数颜色两套主题本来就该相同（macOS 固定的三色交通灯），列在 SAME_ACROSS_THEMES 里。
+const SAME_ACROSS_THEMES = new Set(['win-btn-close', 'win-btn-min', 'win-btn-zoom']);
+const DARK_SELECTOR = 'html[data-theme="dark"]';
+const darkOverrides = new Set(
+  tokens.overrides.filter((o) => o.kind === 'theme' && o.selector === DARK_SELECTOR).map((o) => o.token)
+);
+if (darkOverrides.size === 0) {
+  problems.push(`style.css 缺少 ${DARK_SELECTOR} 主题块：暗色模式会静默失效，界面退回浅色`);
+}
+for (const v of tokens.variables) {
+  if (v.type !== 'COLOR') continue;
+  if (SAME_ACROSS_THEMES.has(v.token)) continue;
+  if (!darkOverrides.has(v.token)) {
+    problems.push(`暗色主题没有覆盖颜色令牌 --${v.token}：会沿用浅色取值`);
+  }
+}
+
+// 5) 报告：定义了但没被任何地方使用的令牌（多半是改完 CSS 留下的孤儿）
 const allUsed = new Set(used);
 for (const file of walk(svelteDir, '.svelte')) {
   for (const m of readFileSync(file, 'utf8').matchAll(/var\(\s*--([a-zA-Z0-9-]+)/g)) allUsed.add(m[1]);
@@ -169,7 +192,7 @@ for (const v of tokens.variables) {
 if (problems.length) {
   console.error('style-lint: 发现 ' + problems.length + ' 处问题：');
   for (const p of problems) console.error('  - ' + p);
-  console.error('  修复：颜色请先加进 style.css 的 :root 令牌区，再引用 var(--token)。');
+  console.error('  修复：颜色请先加进 style.css 的 :root 令牌区（主题差异写进 html[data-theme="..."] 块），再引用 var(--token)。');
   process.exit(1);
 }
 
