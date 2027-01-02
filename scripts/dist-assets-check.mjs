@@ -12,9 +12,13 @@
 // 之所以要遍历而不是"看 HTML 引用了谁"，是因为将来有人写动态 import 时，额外的
 // chunk 由 JS 引用、不出现在 HTML 里，只按 HTML 判会误报。
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const REPO = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+// 仓库根目录必须用 fileURLToPath 换算，不能直接取 URL 的 pathname：
+// pathname 在 Windows 上是 "/D:/a/repo/scripts/..." 这种带前导斜杠的盘符路径，
+// 拼出来的路径 existsSync 恒为 false —— 门禁会「什么都没查到」却照样通过。
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = join(REPO, 'desktop/frontend/dist');
 const ASSETS = join(DIST, 'assets');
 const HTML = join(DIST, 'index.html');
@@ -33,14 +37,22 @@ function collectRefs(text) {
   return names;
 }
 
-if (!existsSync(ASSETS)) {
-  // 全新 clone：前端还没构建过，dist 里只有 .gitkeep，没有产物可查。
-  console.log('dist-assets-check: 跳过（没有 desktop/frontend/dist/assets，前端还没构建）');
-  process.exit(0);
+// dist 目录本身是版本控制的（里面有 .gitkeep），任何 checkout 都该有它。
+// 没有的话不是「还没构建」，而是路径解析出了问题 —— 必须报错，
+// 不能静默放过，否则门禁在 Windows 上会一路假装通过。
+if (!existsSync(DIST)) {
+  console.error('dist-assets-check: 找不到 desktop/frontend/dist —— 路径解析有问题');
+  process.exit(1);
 }
 
 if (!existsSync(HTML)) {
-  console.error('dist-assets-check: 缺少 desktop/frontend/dist/index.html，产物不完整');
+  // 全新 clone：前端还没构建过，dist 里只有 .gitkeep，没有产物可查。
+  console.log('dist-assets-check: 跳过（没有 desktop/frontend/dist/index.html，前端还没构建）');
+  process.exit(0);
+}
+
+if (!existsSync(ASSETS)) {
+  console.error('dist-assets-check: 有 index.html 却没有 assets 目录，产物不完整');
   process.exit(1);
 }
 

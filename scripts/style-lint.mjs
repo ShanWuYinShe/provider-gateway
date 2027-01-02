@@ -6,13 +6,14 @@
 // 所以这里要求：:root 之外不得出现任何颜色字面量；组件里也不得写死颜色。
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { parseTokens, readCss, TokenError } from './lib/design-tokens.mjs';
+// 仓库根目录统一从 lib 里取：它用 fileURLToPath 换算过，Windows 上也拿得到。
+// 这里原先用 URL 的 pathname，在 Windows 上拼出来的路径不存在，
+// 组件扫描会扫不到任何文件，门禁变成只会检查 style.css 的假通过。
+import { parseTokens, readCss, TokenError, REPO } from './lib/design-tokens.mjs';
 
 // 颜色字面量：hex、rgb()/rgba()/hsl()/hsla()。不含 transparent/currentColor 等关键字，
 // 它们是"没有颜色"，语义上等于 var(--transparent)，不构成漂移源。
 const COLOR_LITERAL = /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/;
-
-const REPO = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 
 function stripComments(css) {
   return css.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
