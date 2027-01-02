@@ -482,6 +482,8 @@ VERSION=v0.8.0 make mac   # 手动指定版本（默认取 git tag，无 tag 为
 
 Makefile 会在需要时自动安装与 `desktop/go.mod` 匹配的 Wails CLI；Linux 主机需先安装 `libgtk-3-dev libwebkit2gtk-4.0-dev build-essential pkg-config`（Ubuntu 22.04 验证），Wails 不支持从其它系统交叉编译 Linux。GitHub Actions 的 CI 与 Release 也已改为复用同一套 Makefile target。
 
+前端产物文件名带内容哈希，每次构建都换名字，旧的那份不会自动消失。`desktop/frontend/vite.config.js` 的 `clean-stale-dist` 插件会在构建前清掉 `desktop/frontend/dist` 下除 `.gitkeep` 以外的所有条目；`make check` 里的 `make dist-assets-check` 再核对一遍 `dist/assets` 里没有当前构建用不到的文件。这些文件本来会被 `desktop/main.go` 的 `//go:embed all:frontend/dist` 一起塞进二进制 —— 运行时没人加载，只白占体积，还会把早已删掉的文案留在包里。
+
 macOS 桌面构建固定使用 Go 1.26.12（最后支持 macOS 12 的版本），并把 Go、Wails、CLI 与 `Info.plist` 的最低系统版本统一为 12.0；需要其它目标时可执行 `make mac MACOS_DEPLOYMENT_TARGET=<版本>`（不得低于所用 Go 工具链支持的最低 macOS 版本）。当前 Wails 2.15 要求 Go 1.25+，因此 12.0 是保留现有依赖时的兼容下限。
 
 结构：`cmd/gateway` 入口；`internal/config` 配置；`internal/registry` 模型注册与路由；`internal/providers` 三家渠道（WorkBuddy 的凭据/解密/目录/整形/签到分别在 `wb_auth.go`、`wb_token.go`、`wb_catalog.go`、`wb_prepare.go`、`wb_checkin.go`）；`internal/checkin` 每日自动签到调度与状态；`internal/translate` 跨格式翻译与流式转换；`internal/server` HTTP 服务与分发；`internal/upstream` 上游客户端；`scripts/refresh-opencode-go-models.py` OpenCode Go 目录刷新脚本。
@@ -519,7 +521,7 @@ make contrast-check   # 对比度门禁（WCAG AA）
 ### CI（`.github/workflows/ci.yml`）
 
 - 触发：`push` 到 `main`、`pull_request`、手动 `workflow_dispatch`；也被 Release 通过 `workflow_call` 复用。PR 分支不再额外触发重复的 push run。
-- `core (ubuntu)`：`make check`（gofmt 零输出 + 根模块与 desktop 模块的 vet / test + 令牌覆盖 / 对比度门禁）。
+- `core (ubuntu)`：`make check`（gofmt 零输出 + 根模块与 desktop 模块的 vet / test + 令牌覆盖 / 对比度 / 产物卫生门禁）。
 - `desktop (macos / windows / linux)`：三平台 matrix。`desktop/` 模块的 `go vet ./...` / `go test ./...`，然后通过 `make mac` / `make windows` / `make linux` 验证桌面构建与打包；Linux 先安装 `libgtk-3-dev libwebkit2gtk-4.0-dev build-essential pkg-config`。
 - 同 workflow/ref 的旧 run 会被 `concurrency` 取消；手动重跑可从 Actions 页面或 `gh workflow run CI`。
 
