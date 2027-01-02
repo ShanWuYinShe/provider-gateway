@@ -1,4 +1,4 @@
-import { api, fmtQuotaReset } from './utils.js';
+import { api, fmtQuotaReset, tomlPathLiteral, tomlBasicString } from './utils.js';
 
 const MODEL_PAGE = 60;
 
@@ -379,12 +379,12 @@ export function codexConfigGuideContent(pathValue) {
   const model = firstEnabledModel(ui.state) || 'provider/model';
   const lines = [
     'model_provider = "provider-gateway"',
-    'model_catalog_json = ' + tomlPathLiteralLocal(catalog),
-    'model = ' + tomlBasicStringLocal(model),
+    'model_catalog_json = ' + tomlPathLiteral(catalog),
+    'model = ' + tomlBasicString(model),
     '',
     '[model_providers.provider-gateway]',
     'name = "Provider Gateway"',
-    'base_url = ' + tomlBasicStringLocal(baseUrl),
+    'base_url = ' + tomlBasicString(baseUrl),
     'wire_api = "responses"',
   ];
   if (gatewayKeySet) lines.push('http_headers = { Authorization = "Bearer <网关 key>" }');
@@ -393,13 +393,6 @@ export function codexConfigGuideContent(pathValue) {
     ? '把 <网关 key> 换成网关密钥（网关设置中可重新设置），重启 Codex 即可在模型列表中选择导出的模型。'
     : '网关当前未设置密钥，无需 http_headers；重启 Codex 即可在模型列表中选择导出的模型。';
   return { snippet: lines.join('\n'), note };
-}
-function tomlPathLiteralLocal(s) {
-  if (s && !s.includes("'") && !/[\r\n]/.test(s)) return "'" + s + "'";
-  return '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r/g, '\\r').replace(/\n/g, '\\n') + '"';
-}
-function tomlBasicStringLocal(s) {
-  return '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r/g, '\\r').replace(/\n/g, '\\n') + '"';
 }
 
 export async function copyText(text, key) {

@@ -48,6 +48,11 @@
     return raw;
   }
   function hasCheckin(p) { return Boolean(p.isWorkBuddy && p.dailyCheckin); }
+  // 渠道类型行的完整文案：截断时用 title 兜底。
+  function quotaTypeText(p) {
+    const t = providerTypeLabel(p);
+    return t && t !== p.name && t !== (p.label || p.name) ? p.name + ' · ' + t : p.name;
+  }
   function busyKey(name) { return 'quota:' + name; }
   function valuesEntries(q) {
     return q && q.values ? Object.entries(q.values) : [];
@@ -79,7 +84,7 @@
 
 <section class="quota-view" aria-labelledby="quotaViewTitle">
   <PageHeader id="quotaViewTitle" title="额度总览" subtitle="实时查看各渠道剩余额度、周期限额与每日签到状态">
-    <span class="meta-inline">
+    <span class="meta-inline"><span class="mini-dot is-on"></span>
       更新于 {fmtQuotaTime(ui.state?.quotaUpdatedAt)}{#if ui.state?.quotaRefreshIntervalSeconds} · 每 {Math.round(ui.state.quotaRefreshIntervalSeconds / 60)} 分钟自动刷新{/if}
     </span>
     <button id="btnRefreshQuotas" type="button" class="btn btn-primary" disabled={Boolean(ui.busy[busyKey('all')])} onclick={refreshQuotas}>
@@ -93,8 +98,8 @@
       <article class="card quota-card" aria-label={p.name + ' 额度'}>
         <div class="quota-card-head">
           <div class="quota-title-box">
-            <div class="quota-provider">{p.label || p.name}</div>
-            <div class="quota-type">{p.name}{#if providerTypeLabel(p) !== p.name && providerTypeLabel(p) !== (p.label || p.name)} · {providerTypeLabel(p)}{/if}</div>
+            <div class="quota-provider" title={p.label || p.name}>{p.label || p.name}</div>
+            <div class="quota-type" title={quotaTypeText(p)}>{quotaTypeText(p)}</div>
           </div>
           <span class={"chip " + statusOf(quotaOf(p))[1]}>{statusOf(quotaOf(p))[0]}</span>
         </div>
@@ -191,7 +196,7 @@
                 disabled={isCheckinBusy(p.name, 'run') || isDailyCheckinDone(p.dailyCheckin)}
                 title={isDailyCheckinDone(p.dailyCheckin) ? '今日已签到或活动已结束，无需重复领取' : '使用当前 WorkBuddy 桌面登录态立即签到（北京时间）'}
                 onclick={() => runWorkBuddyCheckin(p.name)}>
-                {isCheckinBusy(p.name, 'run') ? '签到中…' : '立即签到'}
+                {isCheckinBusy(p.name, 'run') ? '签到中…' : isDailyCheckinDone(p.dailyCheckin) ? '今日无需签到' : '立即签到'}
               </button>
             </div>
           </div>
