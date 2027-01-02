@@ -4,6 +4,38 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Provider Gateway</title>
+<script>
+  // 主题与平台标记必须赶在首帧之前定下来。
+  //
+  // 为什么在这里（<head> 里的同步内联脚本）而不是 main.js：
+  // main.js 是 module 脚本，deferred —— 等它执行时页面已经按 :root 的浅色令牌
+  // 画过一帧，系统是深色外观时那一帧是白的。在 <head> 里同步定好，body 还没建，
+  // 属性就已经写上，首帧必然是正确主题。
+  //
+  // 为什么不用 @media (prefers-color-scheme) 直接写：
+  // 令牌解析脚本按「块」解析 CSS，嵌套在 @media 里的块会被误认成 :root，
+  // 两套门禁脚本对同一个文件的理解就会打架。所以由 JS 判断系统外观，
+  // 写成与平台标记同形状的 data-theme 属性。
+  (function () {
+    var d = document.documentElement;
+    function sync() {
+      // macOS 的原生标题栏是透明且内容铺满整窗，交通灯压在侧栏首行左侧；
+      // 其它平台的原生标题栏在内容上方，不需要为交通灯让位。
+      var platform = navigator.platform || '';
+      var mac = /Mac/i.test(platform) || /Mac/i.test(navigator.userAgent || '');
+      d.dataset.platform = mac ? 'darwin' : 'other';
+      var dark = typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches;
+      d.dataset.theme = dark ? 'dark' : 'light';
+    }
+    sync();
+    if (typeof matchMedia === 'function') {
+      // 系统外观在运行中切换时要立刻跟上。
+      var q = matchMedia('(prefers-color-scheme: dark)');
+      if (q.addEventListener) q.addEventListener('change', sync);
+      else if (q.addListener) q.addListener(sync);
+    }
+  })();
+</script>
 </head>
 <body>
 <div id="app"></div>
