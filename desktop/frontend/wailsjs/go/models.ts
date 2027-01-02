@@ -317,40 +317,6 @@ export namespace desktopapp {
 		    return a;
 		}
 	}
-	export class HarnessExportFileView {
-	    id: string;
-	    name: string;
-	    path: string;
-	    pathSource?: string;
-	    exists: boolean;
-	    content?: string;
-	    bytes: number;
-	    truncated?: boolean;
-	    masked?: boolean;
-	    stale?: boolean;
-	    expectedBytes?: number;
-	    modifiedAt?: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new HarnessExportFileView(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.id = source["id"];
-	        this.name = source["name"];
-	        this.path = source["path"];
-	        this.pathSource = source["pathSource"];
-	        this.exists = source["exists"];
-	        this.content = source["content"];
-	        this.bytes = source["bytes"];
-	        this.truncated = source["truncated"];
-	        this.masked = source["masked"];
-	        this.stale = source["stale"];
-	        this.expectedBytes = source["expectedBytes"];
-	        this.modifiedAt = source["modifiedAt"];
-	    }
-	}
 	export class HarnessExportResult {
 	    id: string;
 	    name: string;

@@ -76,11 +76,6 @@ func (a *App) ApplyHarness(id, exportPath, configPath string) (desktopapp.Harnes
 	return a.core.ApplyHarness(id, exportPath, configPath)
 }
 
-// ExportFileContent 读出导出文件在磁盘上的真实内容。
-func (a *App) ExportFileContent(id string) (desktopapp.HarnessExportFileView, error) {
-	return a.core.ExportFileContent(id)
-}
-
 // PreviewHarness 预览这次导出/应用会写哪些文件、改动在哪。只算不写。
 // 算的是和应用完全同一份逻辑，所以预览到的就是会写下的。
 func (a *App) PreviewHarness(id, exportPath, configPath string) (desktopapp.HarnessPreview, error) {
