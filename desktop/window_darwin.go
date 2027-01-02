@@ -108,6 +108,15 @@ static void pg_hide_native_buttons(void) {
 }
 
 // 收进托盘：与系统关闭按钮在 HideWindowOnClose 下的行为一致（隐藏应用，后台继续跑网关）。
+// 读系统外观（深色 / 浅色）。
+// NSUserDefaults 的 AppleInterfaceStyle 里存在 "Dark" 就是深色；没有这个键就是浅色。
+// 不起 defaults 子进程：NSUserDefaults 直接读，省一次进程启动。
+static int pg_system_is_dark(void) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSString *style = [defaults stringForKey:@"AppleInterfaceStyle"];
+    return style != nil && [style caseInsensitiveCompare:@"Dark"] == NSOrderedSame ? 1 : 0;
+}
+
 static void pg_hide_app(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         [NSApp hide:nil];
@@ -145,6 +154,14 @@ static void pg_install_dock_observer(void) {
 }
 */
 import "C"
+
+// systemIsDark 系统当前是不是深色外观。
+// 窗口底色要在 webview 出图前就定下来，所以只能在启动时读一次；
+// 运行中切换系统外观时界面内的 CSS 会立刻跟随（matchMedia 监听），
+// 窗口底色要等下次启动才同步 —— 但 webview 铺满整窗，底色基本看不见。
+func systemIsDark() bool {
+	return C.pg_system_is_dark() != 0
+}
 
 // hideNativeWindowButtons 隐藏系统交通灯，界面里改用自绘的窗口按钮。
 func hideNativeWindowButtons() {

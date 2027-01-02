@@ -11,6 +11,9 @@ import (
 // hideNativeWindowButtons 非 macOS 平台用系统原生标题栏，无需自绘窗口按钮。
 func hideNativeWindowButtons() {}
 
+// systemIsDark 非 macOS 平台不区分系统外观，一律按浅色处理。
+func systemIsDark() bool { return false }
+
 // hideWindowToTray 隐藏窗口（收进托盘继续运行）。
 func hideWindowToTray(ctx context.Context) {
 	if ctx == nil {
