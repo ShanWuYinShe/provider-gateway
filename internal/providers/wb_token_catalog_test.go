@@ -206,17 +206,24 @@ func TestStaticFallbackRegions(t *testing.T) {
 }
 
 func TestBuildRejectsUnknownProviderType(t *testing.T) {
+	// 渠道地址指向本地服务器：Build 会给渠道建 runtime，而 runtime 会起目录发现的
+	// 后台 goroutine —— 地址要是真实域名，单测就会连公网把线上目录拉下来。
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":{"message":"no models here"}}`, http.StatusServiceUnavailable)
+	}))
+	defer up.Close()
+
 	cfg := &config.Config{
 		Listen: "127.0.0.1:11435",
 		Providers: map[string]config.ProviderConfig{
-			"acme": {Type: "bogus", BaseURL: "https://example.com"},
+			"acme": {Type: "bogus", BaseURL: up.URL},
 		},
 	}
 	if _, _, err := Build(cfg); err == nil || !strings.Contains(err.Error(), "unknown type") {
 		t.Fatalf("Build must reject unknown type, err = %v", err)
 	}
 	delete(cfg.Providers, "acme")
-	cfg.Providers["deepseek"] = config.ProviderConfig{Type: "deepseek", BaseURL: "https://example.com"}
+	cfg.Providers["deepseek"] = config.ProviderConfig{Type: "deepseek", BaseURL: up.URL}
 	_, runtimes, err := Build(cfg)
 	if err != nil {
 		t.Fatal(err)
