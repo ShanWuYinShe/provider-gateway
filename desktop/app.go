@@ -23,8 +23,9 @@ func (a *App) startup(ctx context.Context) {
 	windowVisible.mu.Lock()
 	windowVisible.ok = true
 	windowVisible.mu.Unlock()
-	// macOS：系统交通灯在透明标题栏窗口失焦时根本不绘制，改为界面自绘窗口按钮，
-	// 这里把原生按钮藏起来，避免聚焦时两套并存。
+	// macOS：系统交通灯在透明标题栏窗口里始终会被画出来（失焦时是很淡的灰影，
+	// 聚焦时是实心红黄绿），和界面自绘的那套叠在一起就是"两层灯"。
+	// 这里把原生按钮藏掉，只留自绘那套（任何时候都看得见、行为也可控）。
 	hideNativeWindowButtons()
 	// Dock 图标跟随窗口开合：应用隐藏（收进托盘）时不占 Dock，窗口打开时回到 Dock。
 	installDockObserver()

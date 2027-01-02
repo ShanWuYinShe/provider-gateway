@@ -10,34 +10,101 @@ import "context"
 #import <AppKit/AppKit.h>
 #import <dispatch/dispatch.h>
 
-// 找到应用主窗口：优先 key window，其次 main window，最后第一个可见窗口。
-static NSWindow *pg_main_window(void) {
+// 找到本应用的 Wails 主窗口。
+// 旧写法是 keyWindow → mainWindow → 第一个可见窗口，启动那一刻没能把原生按钮藏掉
+// （具体是哪一条落空没有钉死），原生交通灯就和界面自绘的那套叠成了两层。
+// 现在改成按窗口类名定位：Wails 建的窗口固定是 WailsWindow 子类，
+// 与焦点、可见性都无关。
+static NSWindow *pg_app_window(void) {
+    Class wailsWindow = NSClassFromString(@"WailsWindow");
+    if (wailsWindow != nil) {
+        for (NSWindow *w in [[NSApplication sharedApplication] windows]) {
+            if ([w isKindOfClass:wailsWindow]) {
+                return w;
+            }
+        }
+    }
     NSWindow *win = [[NSApplication sharedApplication] keyWindow];
     if (win == nil) {
         win = [[NSApplication sharedApplication] mainWindow];
     }
-    if (win == nil) {
-        for (NSWindow *candidate in [[NSApplication sharedApplication] windows]) {
-            if ([candidate isVisible]) {
-                win = candidate;
-                break;
-            }
-        }
-    }
     return win;
 }
 
-// 隐藏系统交通灯：界面里自绘窗口按钮，隐藏原生按钮避免两套并存。
-// 原生按钮还有更实际的问题——macOS 对透明标题栏窗口，失焦时根本不画这三个按钮，
-// 用户会以为按钮消失（Electron 为此自建了 WindowButtonsProxy）。
+// 藏掉窗口的系统交通灯（关闭 / 最小化 / 缩放）。
+static void pg_hide_buttons_in(NSWindow *win) {
+    if (win == nil) return;
+    NSButton *buttons[3];
+    buttons[0] = [win standardWindowButton:NSWindowCloseButton];
+    buttons[1] = [win standardWindowButton:NSWindowMiniaturizeButton];
+    buttons[2] = [win standardWindowButton:NSWindowZoomButton];
+    for (int i = 0; i < 3; i++) {
+        if (buttons[i] != nil) {
+            [buttons[i] setHidden:YES];
+        }
+    }
+}
+
+static void pg_hide_native_buttons_now(void) {
+    pg_hide_buttons_in(pg_app_window());
+}
+
+// 装上"再藏一次"的钩子：窗口每次拿到焦点、App 每次变活跃，
+// AppKit 都可能把系统按钮重新摆出来，这些时机都要补藏一次。
+static void pg_install_button_watcher(void) {
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    [center addObserverForName:@"NSWindowDidBecomeKeyNotification"
+                        object:nil
+                         queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification *note) {
+        // 只处理本应用的 WailsWindow：note.object 可能是托盘菜单之类的
+        // 无边框窗口，对它们调 standardWindowButton: 没有意义。
+        pg_hide_native_buttons_now();
+    }];
+    // 全屏进出是唯一可能让 AppKit 重建标题栏、而上面几条又覆盖不到的路径。
+    [center addObserverForName:@"NSWindowDidEnterFullScreenNotification"
+                        object:nil
+                         queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification *note) {
+        pg_hide_native_buttons_now();
+    }];
+    [center addObserverForName:@"NSWindowDidExitFullScreenNotification"
+                        object:nil
+                         queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification *note) {
+        pg_hide_native_buttons_now();
+    }];
+    [center addObserverForName:@"NSApplicationDidBecomeActiveNotification"
+                        object:nil
+                         queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification *note) {
+        pg_hide_native_buttons_now();
+    }];
+    // 从托盘把窗口放回来时也补藏一次：这条路径不一定经过"拿到焦点"。
+    [center addObserverForName:@"NSApplicationDidUnhideNotification"
+                        object:nil
+                         queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification *note) {
+        pg_hide_native_buttons_now();
+    }];
+}
+
+// 隐藏系统交通灯：原生那套在透明标题栏窗口里始终会被画出来
+//（失焦时是很淡的灰影，聚焦时是实心红黄绿），和界面自绘的那套叠在一起
+// 就是"两层灯"。这里把原生那层藏掉，只留自绘那套。
 static void pg_hide_native_buttons(void) {
+    // 窗口操作必须在主线程：Wails 的 startup 回调不在主线程上，
+    // 直接 setHidden: 会抛 "NSWindow geometry should only be modified on the main thread!"。
+    // 先排一轮主队列：启动那会儿窗口可能还没建好/还没显示。
     dispatch_async(dispatch_get_main_queue(), ^{
-        NSWindow *win = pg_main_window();
-        if (win == nil) return;
-        [[win standardWindowButton:NSWindowCloseButton] setHidden:YES];
-        [[win standardWindowButton:NSWindowMiniaturizeButton] setHidden:YES];
-        [[win standardWindowButton:NSWindowZoomButton] setHidden:YES];
+        pg_hide_native_buttons_now();
     });
+    // 再补一轮延迟的：等窗口真正出现。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        pg_hide_native_buttons_now();
+    });
+    pg_install_button_watcher();
 }
 
 // 收进托盘：与系统关闭按钮在 HideWindowOnClose 下的行为一致（隐藏应用，后台继续跑网关）。
@@ -79,7 +146,7 @@ static void pg_install_dock_observer(void) {
 */
 import "C"
 
-// hideNativeWindowButtons 隐藏系统交通灯，改用界面里自绘的窗口按钮。
+// hideNativeWindowButtons 隐藏系统交通灯，界面里改用自绘的窗口按钮。
 func hideNativeWindowButtons() {
 	C.pg_hide_native_buttons()
 }
