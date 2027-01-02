@@ -2,6 +2,7 @@
   import { ui, refresh, call, copyText, showError, confirmDialog } from './store.svelte.js';
   import KeyField from './KeyField.svelte';
   import PageHeader from './PageHeader.svelte';
+  import Icon from './Icon.svelte';
 
   let listenInput = $state('');
   let listenDirty = $state(false);
@@ -69,7 +70,7 @@
 
   async function saveGatewayKey() {
     const value = gatewayKey.trim();
-    if (!value) { await showError('无法保存网关密钥', '新密钥不能为空；如需移除已保存的密钥请点击「清除」'); return; }
+    if (!value) { await showError('无法保存网关密钥', '新密钥不能为空；如需移除已保存的密钥请点击「清除密钥」'); return; }
     try {
       await window.go.main.App.SetGatewayAPIKey(value);
       cancelEditGatewayKey();
@@ -176,8 +177,8 @@
             oninput={(v) => { gatewayKey = v; gatewayKeyDirty = true; }}
             ontoggle={toggleGatewayKey} />
           {#if ui.state?.gatewayKeySet && !gatewayKeyEditing}
-            <button id="btnKeyEdit" type="button" class="btn" onclick={startEditGatewayKey}>修改</button>
-            <button id="btnKeyClear" type="button" class="btn btn-ghost text-danger" onclick={clearGatewayKey}>清除</button>
+            <button id="btnKeyEdit" type="button" class="btn" onclick={startEditGatewayKey}>修改密钥</button>
+            <button id="btnKeyClear" type="button" class="btn btn-ghost text-danger" onclick={clearGatewayKey}>清除密钥</button>
           {:else}
             <button id="btnKey" type="button" class="btn btn-primary" aria-label="保存网关密钥" disabled={!gatewayKeyDraft || !gatewayKeyDirty} onclick={saveGatewayKey}>保存</button>
             {#if gatewayKeyEditing}
@@ -185,7 +186,7 @@
             {/if}
           {/if}
         </div>
-        <p class="settings-hint">已配置密钥时点眼睛可显示明文，「修改」可替换、「清除」会移除；客户端使用 <code>Authorization: Bearer &lt;key&gt;</code> 或 <code>x-api-key</code> 调用。</p>
+        <p class="settings-hint">已配置密钥时点眼睛可显示明文，「修改密钥」可替换、「清除密钥」会移除；客户端使用 <code>Authorization: Bearer &lt;key&gt;</code> 或 <code>x-api-key</code> 调用。</p>
       </div>
     </article>
 
@@ -230,6 +231,7 @@
           <p>所有设置自动写入此本地配置文件，CLI 与桌面端可共用。</p>
         </div>
         <button type="button" class="btn btn-small" onclick={() => ui.state?.configPath && copyText(ui.state.configPath, 'config-path')}>
+          <Icon name={ui.copied['config-path'] ? 'check' : 'copy'} size={13} />
           {ui.copied['config-path'] ? '已复制' : '复制路径'}
         </button>
       </div>

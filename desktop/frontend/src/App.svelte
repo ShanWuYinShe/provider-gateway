@@ -39,6 +39,8 @@
   onfocusout={() => ui.appFocus = false}>
   <Sidebar />
   <div class="main">
+    <!-- 标题栏双击是系统惯例（缩放窗口），不是交互控件，所以不给它加 ARIA 角色。 -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
     <header class="topbar" ondblclick={onTitleBarDoubleClick}>
       <div class="topbar-left">
         {#if !ui.state}
@@ -55,20 +57,23 @@
         <!-- 地址可以选中复制，但它不是拖拽区，双击它也不该缩放窗口。 -->
         <div class="api-chip" data-no-zoom title={ui.state?.apiBase || ''}>
           <span class="api-label">统一 API</span>
-          <code id="apiBaseText">{ui.state?.apiBase || '—'}</code>
-          <button id="btnCopyApi" type="button" class="btn btn-ghost btn-icon" aria-label="复制统一 API 地址" title="复制统一 API 地址"
+          <code id="apiBaseText" title={ui.state?.apiBase || ''}>{ui.state?.apiBase || '—'}</code>
+          <button id="btnCopyApi" type="button" class="btn btn-ghost btn-small"
+            aria-label={ui.copied['api-base'] ? '已复制统一 API 地址' : '复制统一 API 地址'}
+            title={ui.copied['api-base'] ? '已复制' : '复制统一 API 地址'}
             disabled={!ui.state?.apiBase}
             onclick={() => ui.state?.apiBase && copyText(ui.state.apiBase, 'api-base')}>
-            {#if ui.copied['api-base']}<Icon name="check" size={14} />{:else}<Icon name="copy" size={14} />{/if}
+            <Icon name={ui.copied['api-base'] ? 'check' : 'copy'} size={13} />
+            <span>{ui.copied['api-base'] ? '已复制' : '复制'}</span>
           </button>
         </div>
       </div>
       <div class="topbar-right">
         {#if ui.state}
           <button id="btnRunCheck" type="button" class="btn" aria-label="检查一下：看一遍网关与各处配置有没有对不上的地方" title="检查一下：看一遍网关与各处配置有没有对不上的地方" onclick={() => openCheck()}>
-            <Icon name="zap" size={15} /><span class="btn-check-label">检查一下</span>
+            <Icon name="zap" size={15} /><span>检查一下</span>
           </button>
-          <button id="btnToggleGateway" type="button" class={"btn " + (ui.state.running ? "" : "btn-primary")}
+          <button id="btnToggleGateway" type="button" class={"btn " + (ui.state.running ? "btn-ghost text-danger" : "btn-primary")}
             aria-label={ui.state.running ? '停止网关（网关运行中）' : '启动网关（网关未启动）'}
             onclick={() => call(() => ui.state?.running ? window.go.main.App.StopGateway() : window.go.main.App.StartGateway())}>
             {ui.state.running ? '停止网关' : '启动网关'}
@@ -103,20 +108,20 @@
         </div>
       </div>
     {:else}
-      <main id="providersEl" class={"view-scroll providers-view" + (ui.activeView !== 'providers' ? " hidden" : "")}>
+      <main id="providersEl" class={"view-scroll" + (ui.activeView !== 'providers' ? " hidden" : "")}>
         <ProvidersView />
       </main>
       {#if ui.activeView === 'quotas'}
-        <div class="view-scroll quota-scroll"><QuotaView /></div>
+        <div class="view-scroll"><QuotaView /></div>
       {/if}
       {#if ui.activeView === 'monitor'}
-        <div class="view-scroll monitor-scroll"><MonitoringView /></div>
+        <div class="view-scroll"><MonitoringView /></div>
       {/if}
       {#if ui.activeView === 'exports'}
-        <div class="view-scroll exports-scroll"><HarnessView /></div>
+        <div class="view-scroll"><HarnessView /></div>
       {/if}
       {#if ui.activeView === 'settings'}
-        <div class="view-scroll settings-scroll"><SettingsView /></div>
+        <div class="view-scroll"><SettingsView /></div>
       {/if}
     {/if}
   </div>

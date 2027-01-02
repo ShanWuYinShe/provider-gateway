@@ -19,7 +19,9 @@
   }
   function onNavKeydown(ev) {
     if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
-    const items = Array.from(ev.currentTarget.querySelectorAll('button[data-provider]'));
+    const nav = ev.currentTarget.closest('.providers-scroll');
+    if (!nav) return;
+    const items = Array.from(nav.querySelectorAll('button[data-provider]'));
     const i = items.indexOf(document.activeElement);
     if (i < 0) return;
     let j = i;
@@ -34,6 +36,8 @@
 </script>
 
 <aside class="sidebar" aria-label="渠道与工作区导航">
+  <!-- 同顶栏：双击标题区是缩放窗口，不是交互控件。 -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="brand" ondblclick={onTitleBarDoubleClick}>
     <WindowControls />
     <div class="title">Provider Gateway</div>
@@ -47,6 +51,7 @@
           class={"provider-tab" + (p.name === ui.activeProvider && ui.activeView === 'providers' ? " is-active" : "")}
           aria-current={p.name === ui.activeProvider && ui.activeView === 'providers' ? 'page' : undefined}
           title={p.name + ' · ' + (p.enabled ? '已启用' : '已停用') + ' · 已启用 ' + enabledCountOf(p) + ' / ' + (p.models || []).length + ' 个模型'}
+          onkeydown={onNavKeydown}
           onclick={() => selectProvider(p.name)}>
           <span class={"tab-dot " + dotClass(p)} aria-hidden="true"></span>
           <span class="tab-info">
