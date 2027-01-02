@@ -36,7 +36,7 @@ endif
 
 .PHONY: all test vet fmt check cli cli-linux cli-darwin cli-windows cli-one \
         mac darwin macos windows linux desktop desktop-one dist clean help wails \
-        design-lint contrast-check
+        design-lint contrast-check dist-assets-check
 
 all: cli desktop
 
@@ -67,7 +67,7 @@ test:
 
 check:
 	@test -z "$$(gofmt -l .)" || { echo 'gofmt 未通过:'; gofmt -l .; exit 1; }
-	$(MAKE) vet test design-lint contrast-check
+	$(MAKE) vet test design-lint contrast-check dist-assets-check
 
 # ---------- 设计令牌门禁 ----------
 # style.css 的 :root 是设计令牌唯一的事实源；下面两道门禁纯从它算，不需要任何外部工具。
@@ -79,6 +79,10 @@ design-lint:
 # 对比度门禁：从令牌纯计算 WCAG 对比度，防止改主题色时悄悄破坏可读性。
 contrast-check:
 	node scripts/contrast-check.mjs
+
+# 产物卫生门禁：dist/assets 里不允许有当前构建用不到的旧 chunk（它们会被 go:embed 塞进二进制）。
+dist-assets-check:
+	node scripts/dist-assets-check.mjs
 
 # 确保 Wails CLI 存在且版本与 desktop/go.mod 一致
 wails:
@@ -153,6 +157,7 @@ desktop-one:
 	    rm -f desktop/build/darwin/Info.plist.bak; \
 	  fi; \
 	  (cd desktop && wails build -platform $(PLATFORM) -clean -m -nosyncgomod)
+	@node scripts/dist-assets-check.mjs
 
 dist: cli mac windows linux
 
