@@ -7,7 +7,6 @@
   function applyKey(h) { return 'harness-apply:' + h.id; }
   function verifyKey(h) { return 'harness-verify:' + h.id; }
   function previewKey(h) { return 'harness-preview:' + h.id; }
-  function fileKey(h) { return 'harness-file:' + h.id; }
   function restoreKey(h, b) { return 'harness-restore:' + h.id + ':' + b.id; }
   function hasOwn(obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); }
   // 路径字段的初值：用户在本次会话里改过的优先；否则用视图给的路径
@@ -80,7 +79,6 @@
       // 应用后磁盘现状变了，预览与校验结果都是针对旧内容的，不再作数。
       delete ui.previewResults[h.id];
       delete ui.verifyResults[h.id];
-      delete ui.exportFileResults[h.id];
       ui.exportResults[h.id] = {
         ok: true,
         msg: resultMessage(res, '已应用到 ' + (h.name || h.id) + (res.backupId ? '，修改前状态已备份（' + res.backupId + '）' : ''))
@@ -149,35 +147,6 @@
     ].join('|');
   }
 
-  // 查看导出文件在磁盘上的真实内容：导出页不再列模型，
-  // 这里给的是「磁盘上现在是什么」——与即将写入的内容对不上时一眼能看出来。
-  async function showExportFile(h) {
-    if (!h) return;
-    const key = fileKey(h);
-    if (ui.busy[key]) return;
-    ui.busy[key] = true;
-    delete ui.exportFileResults[h.id];
-    try {
-      const res = await window.go.main.App.ExportFileContent(h.id);
-      ui.exportFileResults[h.id] = {
-        path: res?.path || '',
-        exists: Boolean(res?.exists),
-        content: res?.content || '',
-        bytes: res?.bytes || 0,
-        truncated: Boolean(res?.truncated),
-        masked: Boolean(res?.masked),
-        stale: Boolean(res?.stale),
-        expectedBytes: res?.expectedBytes || 0,
-        modifiedAt: res?.modifiedAt || '',
-        err: ''
-      };
-    } catch (e) {
-      ui.exportFileResults[h.id] = { path: '', exists: false, content: '', bytes: 0, truncated: false, masked: false, stale: false, expectedBytes: 0, modifiedAt: '', err: '读取失败: ' + (e?.message || e) };
-    } finally {
-      delete ui.busy[key];
-    }
-  }
-
   async function restoreBackup(h, backup) {
     if (!h || !backup) return;
     const key = restoreKey(h, backup);
@@ -227,7 +196,6 @@
   let result = $derived(current ? ui.exportResults[current.id] : null);
   let verifyResult = $derived(current ? ui.verifyResults[current.id] : null);
   let previewStored = $derived(current ? ui.previewResults[current.id] : null);
-  let fileResult = $derived(current ? ui.exportFileResults[current.id] : null);
   // 指纹由后端给（导出内容、网关地址、密钥都在里面）：对不上说明内容变了，这份预览已过期。
   let previewResult = $derived(previewStored && previewStored.sig === current?.sig ? previewStored : null);
   let previewStale = $derived(Boolean(previewStored) && !previewResult);
@@ -319,7 +287,7 @@
             <label class="harness-field" for={'harness-path-' + current.id}><span>导出文件路径</span>
               <input id={'harness-path-' + current.id} type="text" spellcheck="false" autocomplete="off"
                 value={pathValue} placeholder={current.defaultPath || ''} title={exportFieldHint(current)}
-                oninput={(ev) => { ui.exportPaths[current.id] = ev.currentTarget.value; delete ui.exportResults[current.id]; delete ui.previewResults[current.id]; delete ui.exportFileResults[current.id]; }} />
+                oninput={(ev) => { ui.exportPaths[current.id] = ev.currentTarget.value; delete ui.exportResults[current.id]; delete ui.previewResults[current.id]; }} />
             </label>
             {#if hasTargets(current)}
               <section class="harness-targets" aria-label="导出到哪些 DSH 应用">
@@ -340,7 +308,7 @@
               <label class="harness-field" for={'harness-config-path-' + current.id}><span>Harness 配置文件（直接修改，自动备份）</span>
                 <input id={'harness-config-path-' + current.id} type="text" spellcheck="false" autocomplete="off"
                   value={configPathValue} placeholder={current.configPath || ''} title={configFieldHint(current)}
-                  oninput={(ev) => { ui.harnessConfigPaths[current.id] = ev.currentTarget.value; delete ui.exportResults[current.id]; delete ui.previewResults[current.id]; delete ui.exportFileResults[current.id]; }} />
+                  oninput={(ev) => { ui.harnessConfigPaths[current.id] = ev.currentTarget.value; delete ui.exportResults[current.id]; delete ui.previewResults[current.id]; }} />
               </label>
             {/if}
             {#if guide && guideVisible}
@@ -359,10 +327,6 @@
               </details>
             {/if}
             <div class="harness-actions">
-              <button type="button" class="btn btn-small" title="看导出文件在磁盘上的真实内容"
-                disabled={Boolean(ui.busy[fileKey(current)])} onclick={() => showExportFile(current)}>
-                <Icon name="card" size={13} />{ui.busy[fileKey(current)] ? '读取中…' : '查看导出文件'}
-              </button>
               {#if current.verifyLabel}
                 <button type="button" class="btn btn-small" title={current.verifyHint || '用真实客户端校验导出结果'}
                   disabled={Boolean(ui.busy[verifyKey(current)])} onclick={() => verifyHarness(current)}>
@@ -411,7 +375,7 @@
                         </ul>
                         {#if file.truncated}<p class="preview-note">差异行数过多，只列了前一部分。</p>{/if}
                       {:else if file.role === 'export'}
-                        <p class="preview-note">整份由本应用生成，内容见「查看导出文件」。</p>
+                        <p class="preview-note">整份由本应用生成，写入后 {fmtBytes(file.bytes)}{file.existed ? '，会整个覆盖磁盘上那份' : '（磁盘上还没有这个文件）'}。</p>
                       {:else if file.blockAdded}
                         <p class="preview-note">这一段以外的内容不变。</p>
                       {:else if file.changed}
@@ -421,43 +385,6 @@
                       {/if}
                     </div>
                   {/each}
-                  {/if}
-                </div>
-              </div>
-            {/if}
-            {#if fileResult}
-              <div class="export-result is-skip preview-panel" role="status">
-                <Icon name="info" size={14} />
-                <div class="preview-body">
-                  {#if fileResult.err}
-                    <strong>读取导出文件失败：</strong>
-                    <p class="preview-err">{fileResult.err}</p>
-                  {:else if !fileResult.exists}
-                    <strong>导出文件还不存在：</strong>
-                    <p class="preview-note"><code>{fileResult.path || '导出文件路径'}</code><br />点「应用」就会写好它。</p>
-                  {:else}
-                    <div class="harness-config-head">
-                      <span>磁盘上的导出文件</span>
-                      <button type="button" class="btn btn-small btn-ghost" onclick={() => copyText(fileResult.content, 'export-file-' + current.id)}>
-                        <Icon name="copy" size={13} />{ui.copied['export-file-' + current.id] ? '已复制' : (fileResult.masked ? '复制（已遮住）' : fileResult.truncated ? '复制（前段）' : '复制')}
-                      </button>
-                    </div>
-                    <p class="preview-note"><code>{fileResult.path}</code> · {fmtBytes(fileResult.bytes)}{fileResult.modifiedAt ? ' · 修改于 ' + fileResult.modifiedAt : ''}</p>
-                    {#if fileResult.pathSource === 'applied'}
-                      <p class="preview-note">这是「已应用」记录里的路径。</p>
-                    {:else if fileResult.pathSource === 'default'}
-                      <p class="preview-note">这是该 Harness 的默认路径。</p>
-                    {/if}
-                    {#if fileResult.expectedBytes}
-                      {#if fileResult.stale}
-                        <p class="preview-note preview-stale"><strong>这份导出文件与当前设置不一致：</strong>模型或设置变了，或文件被别处改过。重新导出或重新应用即可更新。</p>
-                      {:else}
-                        <p class="preview-note">这份导出文件与当前设置一致。</p>
-                      {/if}
-                    {/if}
-                    <pre class="preview-code export-file-content"><code>{fileResult.content}</code></pre>
-                    {#if fileResult.masked}<p class="preview-note">磁盘上写的是真实网关密钥，界面与复制出来的内容里已遮成 ***。</p>{/if}
-                    {#if fileResult.truncated}<p class="preview-note">文件太长，只显示了前一段，复制出去的也只是前一段。</p>{/if}
                   {/if}
                 </div>
               </div>

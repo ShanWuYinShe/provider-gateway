@@ -14,8 +14,6 @@ export function CopyText(arg1:string):Promise<void>;
 
 export function DeleteCustomEndpoint(arg1:string):Promise<void>;
 
-export function ExportFileContent(arg1:string):Promise<desktopapp.HarnessExportFileView>;
-
 export function ExportHarness(arg1:string,arg2:string):Promise<desktopapp.HarnessExportResult>;
 
 export function GetGatewayAPIKey():Promise<string>;

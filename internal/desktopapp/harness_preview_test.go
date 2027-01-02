@@ -190,3 +190,17 @@ func TestPreviewLineChangesKeepsFileOrder(t *testing.T) {
 		t.Fatalf("删除行 = %v, want 空", removed)
 	}
 }
+
+// 预览里不能出现网关密钥：DSH 补丁与 Codex 配置里都带着它。
+func TestMaskGatewayKeyHidesKey(t *testing.T) {
+	if got := maskGatewayKey("key = super-secret-key\n", "super-secret-key"); strings.Contains(got, "super-secret-key") {
+		t.Fatalf("密钥没有被遮住：%q", got)
+	}
+	if got := maskGatewayKey("key = super-secret-key\n", "super-secret-key"); !strings.Contains(got, "***") {
+		t.Fatalf("密钥没有被替换成占位符：%q", got)
+	}
+	// 没设密钥时内容原样返回：不该凭空多出占位符。
+	if got := maskGatewayKey("plain content\n", ""); got != "plain content\n" {
+		t.Fatalf("空密钥时内容被改了：%q", got)
+	}
+}

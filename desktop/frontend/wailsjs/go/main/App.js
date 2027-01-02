@@ -26,10 +26,6 @@ export function DeleteCustomEndpoint(arg1) {
   return window['go']['main']['App']['DeleteCustomEndpoint'](arg1);
 }
 
-export function ExportFileContent(arg1) {
-  return window['go']['main']['App']['ExportFileContent'](arg1);
-}
-
 export function ExportHarness(arg1, arg2) {
   return window['go']['main']['App']['ExportHarness'](arg1, arg2);
 }

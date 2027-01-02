@@ -32,7 +32,6 @@ export const ui = $state({
   exportResults: {},
   verifyResults: {},
   previewResults: {},
-  exportFileResults: {},
   endpointEditingName: null,
   endpointError: '',
   endpointDialogOpen: false,

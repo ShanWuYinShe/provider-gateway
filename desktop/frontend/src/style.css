@@ -999,7 +999,6 @@ input:focus-visible + .switch-track { outline: 2px solid var(--brand); outline-o
 .preview-block { margin-top: var(--sp-1-5); }
 .preview-block summary { font-size: var(--fs-sm); color: var(--ink-2); cursor: pointer; }
 .preview-code { margin: var(--sp-1-5) 0 0; padding: var(--sp-2) var(--sp-2-5); max-height: 220px; overflow: auto; border: 1px solid var(--line-soft); border-radius: var(--r-md); background: var(--bg-subtle); font-size: var(--fs-xs); line-height: 1.5; }
-.export-file-content { max-height: 340px; }
 .preview-lines { margin: var(--sp-1-5) 0 0; padding: 0; list-style: none; font-size: var(--fs-xs); line-height: 1.55; }
 .preview-lines li { overflow-wrap: anywhere; color: var(--ink-2); }
 .preview-lines li.is-add { color: var(--success); }

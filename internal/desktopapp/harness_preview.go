@@ -183,6 +183,16 @@ func (a *App) harnessContentSigLocked(exporterID string) string {
 	return harnessSigVersion + hex.EncodeToString(h.Sum(nil))
 }
 
+// maskGatewayKey 把内容里出现的网关密钥换成占位符。
+// 导出文件里本来只有环境变量名，但万一混进了密钥，也不该在界面上明文显示。
+func maskGatewayKey(content, key string) string {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return content
+	}
+	return strings.ReplaceAll(content, key, "***")
+}
+
 // previewMaskKeyLines 把预览行里的网关密钥换成占位符。
 func previewMaskKeyLines(lines []string, key string) []string {
 	if strings.TrimSpace(key) == "" || len(lines) == 0 {
